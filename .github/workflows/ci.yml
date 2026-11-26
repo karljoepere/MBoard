@@ -17,7 +17,7 @@ jobs:
   verify:
     name: Verify workspace
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Check out repository
@@ -37,6 +37,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Generate isolated local configuration
+        run: pnpm db:setup
+
+      - name: Start localhost PostgreSQL
+        run: pnpm db:up
+
+      - name: Apply development migrations
+        run: pnpm db:migrate
+
       - name: Check formatting
         run: pnpm format:check
 
@@ -49,6 +58,9 @@ jobs:
       - name: Run unit tests
         run: pnpm test:unit
 
+      - name: Run PostgreSQL integration tests
+        run: pnpm test:integration
+
       - name: Build production application
         run: pnpm build
 
@@ -57,3 +69,10 @@ jobs:
 
       - name: Run browser smoke tests
         run: pnpm test:e2e
+
+      - name: Check patch whitespace
+        run: git diff --check
+
+      - name: Stop local services
+        if: always()
+        run: pnpm db:down

@@ -1,0 +1,19 @@
+import type { Page, TestInfo } from "@playwright/test";
+import { expect } from "@playwright/test";
+
+export const e2ePassword = "E2E-synthetic-password-123";
+
+export function accountEmail(
+  kind: "isolation-attacker" | "isolation-owner" | "security" | "shell" | "workflow",
+  testInfo: TestInfo
+): string {
+  return `e2e-${kind}-${testInfo.project.name}@example.invalid`;
+}
+
+export async function signIn(page: Page, email: string): Promise<void> {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(e2ePassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}

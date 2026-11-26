@@ -1,10 +1,22 @@
-import type { OverviewSnapshot } from "@mboard/domain";
 import { RadioTower } from "lucide-react";
 import Link from "next/link";
 
 import { Card } from "@/components/ui/card";
 
-export function OverviewHero({ overview }: { overview: OverviewSnapshot }) {
+export function OverviewHero({
+  vehicle
+}: {
+  vehicle: {
+    nickname: string;
+    model: string | null;
+    chassis: string | null;
+    modelYear: number | null;
+    engine: string | null;
+  };
+}) {
+  const identity = [vehicle.model, vehicle.chassis, vehicle.modelYear, vehicle.engine]
+    .filter((value) => value !== null)
+    .join(" · ");
   return (
     <Card className="relative isolate mb-3 min-h-48 overflow-hidden p-4 sm:p-6">
       <div
@@ -21,18 +33,15 @@ export function OverviewHero({ overview }: { overview: OverviewSnapshot }) {
       </div>
       <div className="max-w-xl">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-          Fictional demo
+          Selected vehicle
         </p>
         <h2 className="mt-2 max-w-[85%] text-2xl font-bold tracking-tight sm:text-3xl">
-          {overview.vehicle.model}
+          {vehicle.nickname}
         </h2>
-        <p className="mt-1.5 text-sm text-muted">
-          {overview.vehicle.chassis} <span aria-hidden="true">·</span> {overview.vehicle.year}{" "}
-          <span aria-hidden="true">·</span> Engine not recorded
-        </p>
+        <p className="mt-1.5 text-sm text-muted">{identity || "Identity details not recorded"}</p>
         <div className="mt-4 inline-flex min-h-9 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-background/60 px-3 py-1.5 text-xs font-medium text-foreground">
           <RadioTower className="size-4 text-muted" aria-hidden="true" />
-          No live connection
+          Manual mode
         </div>
         <div className="mt-3">
           <Link
