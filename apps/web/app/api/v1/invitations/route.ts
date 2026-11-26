@@ -1,0 +1,52 @@
+import { DatabaseRateLimiter, InvitationRepository } from "@mboard/db";
+
+import { apiError, invalidRequest, requestAddress } from "@/lib/server/api";
+import { database } from "@/lib/server/database";
+import { getServerEnvironment } from "@/lib/server/env";
+import { requireAdministrator } from "@/lib/server/session";
+import { invitationIssueSchema } from "@/lib/server/validation";
+
+const invitations = new InvitationRepository(database.db);
+const limiter = new DatabaseRateLimiter(database.db);
+
+export async function GET(): Promise<Response> {
+  const administrator = await requireAdministrator();
+  if (!administrator) return apiError(403, "forbidden", "Administrator permission is required.");
+  return Response.json({ data: await invitations.listForAdministration() });
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const administrator = await requireAdministrator();
+  if (!administrator) return apiError(403, "forbidden", "Administrator permission is required.");
+  try {
+    const allowed = await limiter.take({
+      key: `${administrator.userId}:${requestAddress(request)}`,
+      bucket: "invitation-issuance",
+      max: 10,
+      windowSeconds: 60
+    });
+    if (!allowed) return apiError(429, "rate_limited", "Too many invitations. Try again later.");
+    const body = invitationIssueSchema.parse(await request.json());
+    const invitation = await invitations.issue({
+      email: body.email,
+      expiresAt: new Date(Date.now() + body.expiresInHours * 60 * 60 * 1000),
+      inviterUserId: administrator.userId
+    });
+    const url = new URL("/accept-invitation", getServerEnvironment().APP_BASE_URL);
+    url.searchParams.set("email", invitation.email);
+    url.searchParams.set("token", invitation.token);
+    return Response.json(
+      {
+        data: {
+          id: invitation.id,
+          email: invitation.email,
+          expiresAt: invitation.expiresAt,
+          invitationUrl: url.toString()
+        }
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    return invalidRequest(error);
+  }
+}

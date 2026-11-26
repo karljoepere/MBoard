@@ -1,0 +1,29 @@
+name: mboard
+
+services:
+  postgres:
+    image: postgres:18.7-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mboard_dev
+      POSTGRES_USER: ${MBOARD_DB_MIGRATOR_USER:?Run pnpm db:setup first}
+      POSTGRES_PASSWORD: ${MBOARD_DB_MIGRATOR_PASSWORD:?Run pnpm db:setup first}
+      MBOARD_DB_RUNTIME_USER: ${MBOARD_DB_RUNTIME_USER:?Run pnpm db:setup first}
+      MBOARD_DB_RUNTIME_PASSWORD: ${MBOARD_DB_RUNTIME_PASSWORD:?Run pnpm db:setup first}
+      MBOARD_DB_TEST_RUNTIME_USER: ${MBOARD_DB_TEST_RUNTIME_USER:?Run pnpm db:setup first}
+      MBOARD_DB_TEST_RUNTIME_PASSWORD: ${MBOARD_DB_TEST_RUNTIME_PASSWORD:?Run pnpm db:setup first}
+    ports:
+      - "127.0.0.1:54329:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    volumes:
+      - mboard_postgres_data:/var/lib/postgresql
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-mboard-databases.sh:ro
+
+volumes:
+  mboard_postgres_data:
+    name: mboard_postgres_data

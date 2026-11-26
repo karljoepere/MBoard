@@ -18,3 +18,9 @@ Vitest domain tests, PostgreSQL integration tests (real migrations and constrain
 | Ops | worker restart without duplicate session, restore DB/files to fresh environment, key rotation/recovery, disk threshold, rollback migration plan, no secrets in logs |
 
 Live acceptance after owner explicitly enables: repeat Python-like baseline/mapping/container snapshot; MQTT start/end of normal drive; compare DB/vehicle display and timestamp; test token refresh across expiry and reconnect; verify no extra connections and no excessive REST requests. Do not assume 34 attributes available. Before friend beta manual use: auth, isolation, upload, sharing, deletion, backup restore, legal notice. BMW friend beta separate legal gate.
+
+## Milestone 2 automated coverage
+
+`pnpm test:integration` first refuses any non-test target, drops only schemas in a database whose name ends `_test`, applies every committed migration, then executes against real PostgreSQL runtime and migration roles. Coverage includes public signup denial; invite expiry/revocation/replay/concurrent reservation; required email verification; password reset and existing-session revocation; session persistence; member/member and administrator/member read/write/archive/select denial; a raw RLS-forged child write; context-free RLS reads; vehicle create/update/archive/reselection; null versus zero; non-negative odometer enforcement; append-only history; chronological review; and cross-tenant odometer denial.
+
+Playwright uses four synthetic verified accounts in `mboard_test`, never development data. Desktop/mobile coverage includes anonymous redirect, login, empty-garage onboarding, vehicle creation, odometer entry, persisted Overview display, all eleven protected routes, mobile dialogs/navigation, no Diagnostics route, and overflow/metric layout at 320, 390, and 1440 pixels. BMW and external email/network services are not used.

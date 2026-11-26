@@ -7,6 +7,16 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "db:generate": "drizzle-kit generate --config drizzle.config.ts",
     "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@mboard/domain": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.15.6"
   }
 }

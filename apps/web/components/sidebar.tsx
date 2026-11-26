@@ -4,17 +4,29 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { Brand } from "@/components/brand";
-import { DemoStatus } from "@/components/demo-status";
+import { AccountStatus } from "@/components/account-status";
 import { navigationIcons } from "@/components/icon-map";
 import { isNavigationItemActive, navigationItems } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
+import { VehicleSelector } from "@/components/vehicle-selector";
 
-export function Sidebar() {
+export function Sidebar({
+  email,
+  selectedId,
+  vehicles
+}: {
+  email: string;
+  selectedId: string | null;
+  vehicles: Array<{ id: string; nickname: string }>;
+}) {
   const pathname = usePathname();
 
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[232px] flex-col border-r border-border/70 bg-sidebar px-3 py-6 md:flex">
       <Brand className="px-3" />
+      <div className="mt-5 px-3">
+        <VehicleSelector vehicles={vehicles} selectedId={selectedId} />
+      </div>
       <nav className="mt-8 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" aria-label="Primary">
         {navigationItems.map((item, index) => {
           const Icon = navigationIcons[item.icon];
@@ -37,7 +49,7 @@ export function Sidebar() {
           );
         })}
       </nav>
-      <DemoStatus />
+      <AccountStatus email={email} />
     </aside>
   );
 }

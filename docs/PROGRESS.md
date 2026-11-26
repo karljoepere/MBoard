@@ -1,14 +1,14 @@
 # Development progress
 
-Last implementation update: 2026-11-26. Milestone 1 and its requested review fixes are implemented locally on `feat/bootstrap`; automated and visual checks pass, and final owner approval is pending.
+Last implementation update: 2026-11-26. Milestone 1 was approved, passed GitHub Actions, and merged through PR #1 at baseline `e469990`. Milestone 2 is implemented locally on `feat/identity-database`; automated checks pass and owner review is pending.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data and actual MQTT messages received. Production refresh/reconnect not proven.
 - [x] Technical architecture selected in principle (modular monolith, web + worker, PostgreSQL, private EU VPS later).
 - [x] Documentation and initial local project package assembled.
 - [x] Repository initialized with remote `origin`, initial handoff commit `c36f414`, and `feat/bootstrap` branch.
-- [ ] 1 Bootstrap — implementation and checks complete; owner UI/code review still required before definition of done.
-- [ ] 2 Identity/database and tenant isolation.
+- [x] 1 Bootstrap — approved and merged through PR #1.
+- [ ] 2 Identity/database and tenant isolation — implementation/checks complete; owner review pending.
 - [ ] 3 BMW mock then owner-only live adapter.
 - [ ] 4 Overview.
 - [ ] 5 Maintenance + History.
@@ -23,6 +23,21 @@ Last implementation update: 2026-11-26. Milestone 1 and its requested review fix
 
 ## Session log template
 Date / milestone / branch / files changed / actual commands and outcomes / screenshots or manual test steps / unresolved risks / migration impact / user review status / next approved task.
+
+## Session log — 2026-11-26 / Milestone 2
+
+- Branch and baseline: `feat/identity-database` from approved/merged `e469990`; worktree was clean before implementation. No commit, push, merge, deployment, paid resource, private import, or live BMW request was made.
+- Infrastructure: pinned `postgres:18.7-bookworm`; localhost-only `127.0.0.1:54329`; health check; persistent `mboard_postgres_data`; separate development/test databases and non-owner runtime roles; unique ignored local/test secrets generated without printing. `db:down` preserves the volume; test reset refuses non-test database names.
+- Schema/migrations: Better Auth core tables; user profiles/roles; invitations; vehicles; selected vehicle; manual odometer; minimal audit/email-capture/rate-limit tables. Composite tenant foreign keys, constraints/indexes, per-owner VIN uniqueness, forced RLS on domain content, and transaction-local owner context are implemented. `0001_complete_bucky.sql` adds auth UUID defaults discovered by integration testing and was applied as a forward development migration.
+- Authentication: Better Auth 1.7.27 transactional Drizzle adapter; email/password; verified email; database sessions; login/logout/list/revoke; password reset with session revocation; server-side signup blockade; invitation-only registration with intended-email match, hashed token, lease, expiry/revocation/single use; safe first-admin CLI; local-only capture adapter. Production config fails closed; external delivery is deliberately unavailable.
+- Domain/UI/API: protected dashboard; actual selected-vehicle Overview; empty garage onboarding; add/edit/select/archive and archived history; append-only manual odometer with own timestamps/provenance and chronological review; administrator invitation controls; `/api/v1` contracts; session controls. Fictional telemetry is not mixed with user vehicles; BMW remains disabled.
+- Dependencies: added Better Auth 1.7.27, Drizzle ORM 0.45.4, Drizzle Kit 0.31.11, pg 8.23.1, Zod 4.6.7, dotenv 18.0.10, and `@types/pg` 8.15.6. Better Auth 1.7.28 was under the existing one-day package-age policy, so 1.7.27 was pinned. Official Better Auth PostgreSQL/Drizzle, hooks, email/password, verification/reset, transaction, and rate-limit documentation was checked before implementation. Lockfile policy passed 624/624 entries.
+- Final local verification: `pnpm install --frozen-lockfile` passed with the 624-entry supply-chain policy; `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` passed; `pnpm test:unit` passed 3 files/15 tests; `pnpm test:integration` reset the guarded `_test` database, applied both migrations, and passed 2 files/7 tests against real PostgreSQL; `pnpm build` passed; installed-Chrome Playwright passed 13 tests with one expected desktop-only skip across desktop/mobile; `git diff --check` passed with Windows line-ending notices only. The browser suite includes a real foreign vehicle ID and denies forged update/archive/select/odometer requests for the second tenant.
+- Local command checks: the fictional seed succeeded against the disposable test database; first-administrator bootstrap succeeded once with an in-memory generated password and a second bootstrap was refused. No owner credential or development administrator was created.
+- Visual review: populated Overview captures were inspected at 1440 x 900 and 390 x 844. The actual entered identity/odometer and explicit unavailable states were readable; desktop spacing and mobile 2 x 2 metrics were contained; automated 320/390/1440 checks found no horizontal overflow. The fixed mobile navigation appears once in Playwright's stitched full-page image by design.
+- Migration/data impact: two new committed migrations were applied to the local development database. No existing volume or user data was deleted. The isolated test schema was reset repeatedly by the guarded test command. The optional fictional seed was not served by authenticated runtime pages and has no credentials.
+- Known limitations/risks: production email adapter, HTTPS/proxy, backups/restore, deployment, account deletion, MFA, captured-email retention, and invitation crash reconciliation remain unimplemented/out of scope. RLS protects current domain tables, while auth/invitation metadata relies on server-only access and authorization. Odometer conflicts are preserved/flagged but have no correction UI yet. The admin bootstrap was not run against development because no owner credential was supplied. Remote GitHub Actions was authored but not run in this local session. An initial local forged-API browser run reused the onboarding fixture and hit the login rate limit; dedicated actors/client buckets corrected that test-only collision, and the final suite passed.
+- Review status: implementation is ready for owner code/security/UI review; milestone is not marked done until that review. Next single milestone remains Milestone 3 only after explicit approval; do not start automatically.
 
 ## Review fixes — 2026-11-26 / Milestone 1
 

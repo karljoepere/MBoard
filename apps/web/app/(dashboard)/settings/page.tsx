@@ -1,19 +1,108 @@
-import { Settings } from "lucide-react";
+import { InvitationRepository } from "@mboard/db";
 
-import { PlaceholderPage } from "@/components/placeholder-page";
+import { GarageManager } from "@/components/garage-manager";
+import { InvitationManager } from "@/components/invitation-manager";
+import { PageHeader } from "@/components/page-header";
+import { SessionManager } from "@/components/session-manager";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { database } from "@/lib/server/database";
+import { requirePrincipal } from "@/lib/server/session";
+import { vehicleService } from "@/lib/server/services";
 
-export default function SettingsPage() {
+export default async function SettingsPage() {
+  const principal = await requirePrincipal();
+  const [vehicles, selected] = await Promise.all([
+    vehicleService.list(principal, true),
+    vehicleService.selected(principal)
+  ]);
+  const histories = await Promise.all(
+    vehicles.map(
+      async (vehicle) =>
+        [vehicle.id, await vehicleService.odometerHistory(principal, vehicle.id)] as const
+    )
+  );
+  const readingMap = Object.fromEntries(
+    histories.map(([vehicleId, readings]) => [
+      vehicleId,
+      readings.map((reading) => ({
+        id: reading.id,
+        km: reading.km,
+        measuredAt: reading.measuredAt.toISOString(),
+        provenance: reading.provenance,
+        reviewStatus: reading.reviewStatus
+      }))
+    ])
+  );
+  const vehicleData = vehicles.map((vehicle) => ({
+    ...vehicle,
+    archivedAt: vehicle.archivedAt?.toISOString() ?? null,
+    createdAt: vehicle.createdAt.toISOString(),
+    updatedAt: vehicle.updatedAt.toISOString()
+  }));
+  const invitationData =
+    principal.role === "administrator"
+      ? (await new InvitationRepository(database.db).listForAdministration()).map((invitation) => ({
+          ...invitation,
+          expiresAt: invitation.expiresAt.toISOString(),
+          revokedAt: invitation.revokedAt?.toISOString() ?? null,
+          consumedAt: invitation.consumedAt?.toISOString() ?? null,
+          createdAt: invitation.createdAt.toISOString()
+        }))
+      : [];
+
   return (
-    <PlaceholderPage
-      title="Settings"
-      description="Account, garage, connection, notification, privacy, storage, and export controls."
-      icon={Settings}
-      milestone="Milestone 11"
-      planned={[
-        "Server-enforced account, vehicle, and preference settings",
-        "Scoped expiring sharing and explicit sensitive-data grants",
-        "Separate photo and document storage reporting"
-      ]}
-    />
+    <>
+      <PageHeader
+        title="Settings"
+        description="Milestone 2 account, session, garage, odometer, and invitation controls."
+      />
+      <div className="space-y-4">
+        <Card>
+          <CardHeader>
+            <div>
+              <h2 className="text-lg font-semibold">Account</h2>
+              <p className="mt-1 text-sm text-muted">
+                {principal.email} ·{" "}
+                {principal.role === "administrator" ? "Administrator" : "Member"}
+              </p>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <h3 className="mb-3 font-semibold">Active sessions</h3>
+            <SessionManager />
+          </CardContent>
+        </Card>
+        <section aria-labelledby="garage-heading">
+          <h2 id="garage-heading" className="mb-3 text-xl font-semibold">
+            My Garage
+          </h2>
+          <GarageManager
+            vehicles={vehicleData}
+            selectedId={selected?.id ?? null}
+            readings={readingMap}
+          />
+        </section>
+        {principal.role === "administrator" ? (
+          <InvitationManager invitations={invitationData} />
+        ) : null}
+        <Card>
+          <CardHeader>
+            <div>
+              <h2 className="text-lg font-semibold">Deferred settings</h2>
+              <p className="mt-1 text-sm text-muted">
+                BMW CarData, notifications, sharing, appearance, storage, exports, and deletion
+                remain scoped to later milestones.
+              </p>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm text-muted">
+              BMW live connectivity remains disabled. This page does not expose placeholder controls
+              for unavailable actions.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    </>
   );
 }

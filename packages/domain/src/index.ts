@@ -40,3 +40,5 @@ export interface OverviewSnapshot {
 export interface OverviewProvider {
   getOverview(vehicleId: string): Promise<OverviewSnapshot | null>;
 }
+
+export * from "./vehicle-service";

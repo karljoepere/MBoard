@@ -1,0 +1,59 @@
+import { expect, test } from "@playwright/test";
+
+import { accountEmail, signIn } from "./helpers";
+
+const validVehicleWrite = {
+  nickname: "Forged update",
+  registrationNumber: null,
+  vin: null,
+  model: null,
+  chassis: null,
+  modelYear: null,
+  engine: null,
+  fuelType: null,
+  preferredFuelGrade: null,
+  fuelTankLiters: null,
+  acquiredOn: null,
+  acquisitionKm: null,
+  acquisitionPriceEurCents: null
+};
+
+test("guessed cross-tenant IDs are denied by the versioned API", async ({ page }, testInfo) => {
+  await page.setExtraHTTPHeaders({
+    "x-real-ip": testInfo.project.name === "mobile" ? "192.0.2.41" : "192.0.2.40"
+  });
+  await signIn(page, accountEmail("isolation-owner", testInfo));
+  const ownerResponse = await page.request.get("/api/v1/vehicles");
+  expect(ownerResponse.status()).toBe(200);
+  const ownerVehicles = (await ownerResponse.json()) as { data: Array<{ id: string }> };
+  const foreignVehicleId = ownerVehicles.data[0]?.id;
+  expect(foreignVehicleId).toBeTruthy();
+
+  await page.context().clearCookies();
+  await signIn(page, accountEmail("isolation-attacker", testInfo));
+  const ownResponse = await page.request.get("/api/v1/vehicles");
+  expect(await ownResponse.json()).toEqual({ data: [] });
+
+  const update = await page.request.patch(`/api/v1/vehicles/${foreignVehicleId}`, {
+    data: validVehicleWrite
+  });
+  expect(update.status()).toBe(404);
+
+  const archive = await page.request.delete(`/api/v1/vehicles/${foreignVehicleId}`);
+  expect(archive.status()).toBe(404);
+
+  const select = await page.request.post(`/api/v1/vehicles/${foreignVehicleId}/select`);
+  expect(select.status()).toBe(404);
+
+  const odometerWrite = await page.request.post(
+    `/api/v1/vehicles/${foreignVehicleId}/odometer-readings`,
+    { data: { km: 1, measuredAt: "2026-11-26T12:30:00.000Z" } }
+  );
+  expect(odometerWrite.status()).toBe(404);
+
+  const odometerRead = await page.request.get(
+    `/api/v1/vehicles/${foreignVehicleId}/odometer-readings`
+  );
+  expect(odometerRead.status()).toBe(200);
+  expect(await odometerRead.json()).toEqual({ data: [] });
+});
