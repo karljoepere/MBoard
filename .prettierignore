@@ -1,0 +1,14 @@
+.next
+**/README.md
+AGENTS.md
+coverage
+docs
+design/mockups
+infra
+node_modules
+playwright-report
+pnpm-lock.yaml
+private
+reference
+seed-data
+test-results

@@ -1,2 +1,4 @@
-# packages/db
-Reserved for implementation in the roadmap. No runnable application code yet. See AGENTS.md and docs/ARCHITECTURE.md.
+# @mboard/db
+
+Reserved database boundary. Drizzle, PostgreSQL schema, migrations, and scoped repositories begin in
+Milestone 2; this package intentionally contains no database client or connection code yet.

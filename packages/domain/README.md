@@ -1,2 +1,5 @@
-# packages/domain
-Reserved for implementation in the roadmap. No runnable application code yet. See AGENTS.md and docs/ARCHITECTURE.md.
+# @mboard/domain
+
+Framework-independent contracts and domain rules. Milestone 1 contains only the typed Overview
+read model/provider boundary; later business rules must remain server-side and receive their own
+tests.

@@ -1,2 +1,5 @@
-# apps/worker
-Reserved for implementation in the roadmap. No runnable application code yet. See AGENTS.md and docs/ARCHITECTURE.md.
+# @mboard/worker
+
+Long-lived worker boundary. It is intentionally disabled in Milestone 1: no scheduler, BMW session,
+outbox, database, or network behavior is implemented. Functional worker work begins only in its
+approved roadmap milestone.

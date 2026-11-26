@@ -1,0 +1,29 @@
+{
+  "name": "@mboard/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "start": "next start",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@mboard/domain": "workspace:*",
+    "@mboard/integrations": "workspace:*",
+    "@radix-ui/react-dialog": "1.3.1",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.80.0",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "tailwind-merge": "3.7.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}
