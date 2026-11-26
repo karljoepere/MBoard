@@ -18,11 +18,12 @@ process.env.APP_BASE_URL = testBaseUrl;
 process.env.BETTER_AUTH_URL = testBaseUrl;
 
 export default defineConfig({
-  expect: { timeout: 5_000 },
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
+  timeout: process.env.CI ? 90_000 : 30_000,
   fullyParallel: false,
   reporter: "list",
   testDir: "./e2e",
-  workers: 4,
+  workers: process.env.CI ? 1 : 4,
   use: {
     baseURL: testBaseUrl,
     ...(localChannel ? { channel: localChannel } : {}),
