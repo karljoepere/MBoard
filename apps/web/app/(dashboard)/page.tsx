@@ -1,6 +1,6 @@
 import {
   BatteryMedium,
-  CalendarClock,
+  Disc3,
   Fuel,
   Gauge,
   MapPin,
@@ -37,49 +37,51 @@ export default async function OverviewPage() {
     <>
       <PageHeader
         title="Overview"
-        description="Your selected vehicle at a glance, with source-aware values and honest unknown states."
-        eyebrow="Fictional demo"
+        description="Key readings and ownership context for the selected vehicle."
       />
       <OverviewHero overview={overview} />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div data-testid="primary-metrics" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <MetricCard
           icon={Gauge}
           label="Odometer"
           value={overview.odometerKm ? `${formatNumber(overview.odometerKm.value)} km` : "Unknown"}
-          detail={
-            measuredAt ? `Fictional reading · ${formatDate(measuredAt)}` : "No reading recorded"
-          }
+          detail={measuredAt ? `Snapshot · ${formatDate(measuredAt)}` : "No reading recorded"}
         />
         <MetricCard
           icon={Fuel}
           label="Fuel level"
           value={overview.fuelLiters ? `${formatNumber(overview.fuelLiters.value)} L` : "Unknown"}
-          detail="Fictional reading · percentage not calculated"
+          detail="Tank percentage unavailable"
         />
         <MetricCard
           icon={MapPin}
           label="Remaining range"
           value={overview.rangeKm ? `${formatNumber(overview.rangeKm.value)} km` : "Unknown"}
-          detail="Fictional provider value"
+          detail={measuredAt ? `Snapshot · ${formatDate(measuredAt)}` : "No reading recorded"}
         />
         <MetricCard
+          icon={BatteryMedium}
+          label="Battery voltage"
+          value="Unavailable"
+          detail="No measurement supplied"
+        />
+      </div>
+
+      <div data-testid="secondary-metrics" className="mt-2 grid gap-2 sm:grid-cols-2">
+        <MetricCard
+          secondary
           icon={Wrench}
           label="Next custom service"
           value="Not calculated"
           detail="Requires schedules and confirmed work"
         />
         <MetricCard
-          icon={CalendarClock}
+          secondary
+          icon={Disc3}
           label="Active tire set"
           value="Not recorded"
           detail="Unknown is kept distinct from zero"
-        />
-        <MetricCard
-          icon={BatteryMedium}
-          label="Battery voltage"
-          value="Unavailable"
-          detail="No demo measurement supplied"
         />
       </div>
 
@@ -88,7 +90,7 @@ export default async function OverviewPage() {
           <div>
             <h2 className="text-lg font-semibold">Quick actions</h2>
             <p className="mt-1 text-sm text-muted">
-              Visible for navigation review; saving unlocks in later milestones.
+              These actions become available in later milestones.
             </p>
           </div>
         </CardHeader>
@@ -102,12 +104,12 @@ export default async function OverviewPage() {
           <CardHeader>
             <div>
               <h2 className="text-lg font-semibold">Upcoming maintenance</h2>
-              <p className="mt-1 text-sm text-muted">No schedule has been configured.</p>
+              <p className="mt-1 text-sm text-muted">No schedule configured.</p>
             </div>
           </CardHeader>
           <CardContent>
             <div className="rounded-xl border border-dashed border-border p-4 text-sm leading-6 text-muted">
-              Maintenance intervals and due-state calculation begin in Milestone 5.
+              Service due states are unavailable until schedules exist.
             </div>
           </CardContent>
         </Card>
@@ -116,7 +118,7 @@ export default async function OverviewPage() {
           <CardHeader>
             <div>
               <h2 className="text-lg font-semibold">Recent events</h2>
-              <p className="mt-1 text-sm text-muted">One explicit fictional fixture.</p>
+              <p className="mt-1 text-sm text-muted">Latest recorded item.</p>
             </div>
           </CardHeader>
           <CardContent>
@@ -128,9 +130,7 @@ export default async function OverviewPage() {
                 <Clock3 className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden="true" />
                 <div>
                   <p className="font-medium">{event.title}</p>
-                  <p className="mt-1 text-xs text-muted">
-                    {formatDate(event.occurredOn)} · Fictional demo
-                  </p>
+                  <p className="mt-1 text-xs text-muted">{formatDate(event.occurredOn)}</p>
                 </div>
               </div>
             ))}
@@ -141,7 +141,7 @@ export default async function OverviewPage() {
           <CardHeader>
             <div>
               <h2 className="text-lg font-semibold">Action items</h2>
-              <p className="mt-1 text-sm text-muted">Issue and task remain distinct types.</p>
+              <p className="mt-1 text-sm text-muted">Open items.</p>
             </div>
           </CardHeader>
           <CardContent>
@@ -153,7 +153,7 @@ export default async function OverviewPage() {
                 <CircleCheckBig className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden="true" />
                 <div>
                   <p className="font-medium">{item.title}</p>
-                  <p className="mt-1 text-xs capitalize text-muted">{item.type} · Fictional demo</p>
+                  <p className="mt-1 text-xs capitalize text-muted">{item.type}</p>
                 </div>
               </div>
             ))}

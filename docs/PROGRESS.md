@@ -1,6 +1,6 @@
 # Development progress
 
-Last implementation update: 2026-11-26. Milestone 1 is implemented locally on `feat/bootstrap`; automated checks pass and owner review is pending.
+Last implementation update: 2026-11-26. Milestone 1 and its requested review fixes are implemented locally on `feat/bootstrap`; automated and visual checks pass, and final owner approval is pending.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data and actual MQTT messages received. Production refresh/reconnect not proven.
@@ -23,6 +23,25 @@ Last implementation update: 2026-11-26. Milestone 1 is implemented locally on `f
 
 ## Session log template
 Date / milestone / branch / files changed / actual commands and outcomes / screenshots or manual test steps / unresolved risks / migration impact / user review status / next approved task.
+
+## Review fixes — 2026-11-26 / Milestone 1
+
+- Review status: implemented the limited owner-review fixes without starting Milestone 2. No dependency, architecture, package-manager, route-scope, or data-boundary change was made.
+- Overview density: the primary readings are now four compact cards on wide desktop and a 2×2 grid on phone widths. Maintenance and tire states occupy a separate secondary row. Cards, hero spacing, and decorative stripes were reduced while retaining accessible text and explicit unknown states.
+- Demo presentation: retained clear `Fictional demo` and `No live connection` provenance while removing repeated developer-facing explanations. No vehicle image or replacement logo was added; both remain deferred.
+- Navigation matching: active items now match only an exact route or a slash-delimited nested route. Unit coverage includes valid nested paths, trailing slashes, arbitrary-prefix negatives, root behavior, and the approved route list.
+- Foundational tests: replaced the type-only fixture assertion with provider behavior and isolation checks; browser coverage now verifies actual mobile route changes, dialog closure, responsive primary-metric layout, horizontal overflow at 320×720, 390×844, and 1440×900, and a 404 response for `/diagnostics`.
+- `pnpm format` — passed and formatted the changed source/test files.
+- `pnpm format:check` — passed.
+- `pnpm lint` — passed with zero warnings.
+- `pnpm typecheck` — passed for web, worker, domain, integrations, and database packages.
+- `pnpm test:unit` — passed: 2 files, 13 tests.
+- `pnpm build` — passed with Next.js 16.4.6; the approved routes and not-found page were generated, with no Diagnostics route.
+- `$env:PLAYWRIGHT_CHANNEL = "chrome"; pnpm test:e2e` — passed in installed Chrome: 7 passed, 1 expected desktop skip. The suite ran desktop and mobile projects and covered the new route, dialog, layout, overflow, and missing-route assertions.
+- Visual review: captured and inspected Overview at 320×720, 390×844, and 1440×900. The phone cards remain readable and contained at 320 px; the normal phone layout is 2×2; the desktop primary row contains all four metrics; no horizontal overflow was observed.
+- Data/migration impact: none. No private files, live services, vehicle imagery, secrets, database migrations, or real records were accessed or introduced.
+- Remaining limitations: Overview remains a fictional Milestone 1 shell, not the final Milestone 4 implementation; mutations and feature routes remain intentionally disabled/placeholders; the final logo and vehicle imagery remain deferred; worker and database packages remain intentionally non-functional; remote CI was not run.
+- Next single milestone: Milestone 2 identity/database and tenant isolation, only after final owner approval and explicit authorization. Do not start it automatically.
 
 ## Session log — 2026-11-26 / Milestone 1
 

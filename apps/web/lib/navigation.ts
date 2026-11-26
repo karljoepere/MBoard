@@ -20,5 +20,9 @@ export const persistentMobileItems = navigationItems.slice(0, 3);
 export const moreMobileItems = navigationItems.slice(3);
 
 export function isNavigationItemActive(pathname: string, href: string): boolean {
-  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+  if (href === "/") {
+    return pathname === href;
+  }
+
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
