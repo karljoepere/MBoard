@@ -1,0 +1,45 @@
+# Secrets and local data
+.env
+.env.*
+!.env.example
+private/
+*.pem
+*.key
+*.pfx
+*.log
+*.jsonl
+bmw_rest_snapshot.json
+bmw_telemetry.jsonl
+uploads/
+backups/
+*.sql.gz
+# Build/cache
+node_modules/
+.next/
+.turbo/
+dist/
+coverage/
+playwright-report/
+test-results/
+__pycache__/
+.venv/
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+
+# Private archives and raw original documents, including accidental copies
+MBoard-private*.zip
+*.pdf
+*.PDF
+*.m4a
+*.mp4
+*.mov
+*.heic
+*.HEIC
+# No accidental local databases or generated archives
+*.sqlite
+*.sqlite3
+*.dump
+*.backup
+*.tgz
+.envrc

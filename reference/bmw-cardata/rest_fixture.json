@@ -1,0 +1,20 @@
+{
+  "fixture": "fictional",
+  "telematicData": {
+    "vehicle.vehicle.travelledDistance": {
+      "timestamp": "2026-01-10T10:00:00Z",
+      "unit": "km",
+      "value": "64000"
+    },
+    "vehicle.drivetrain.fuelSystem.remainingFuel": {
+      "timestamp": "2026-01-10T10:00:00Z",
+      "unit": null,
+      "value": "31"
+    },
+    "vehicle.electricalSystem.battery.stateOfCharge": {
+      "timestamp": null,
+      "unit": "%",
+      "value": null
+    }
+  }
+}
