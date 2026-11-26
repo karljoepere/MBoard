@@ -1,0 +1,191 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  BmwProviderError,
+  DeterministicMockBmwProvider,
+  PersonalBmwCarDataProvider,
+  createPkce
+} from "./bmw-provider";
+
+function json(body: unknown, status = 200, headers?: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...headers }
+  });
+}
+
+function jwt(exp: number): string {
+  return `header.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.signature`;
+}
+
+describe("BMW personal provider", () => {
+  it("generates a cryptographically shaped S256 PKCE pair", () => {
+    const first = createPkce();
+    const second = createPkce();
+    expect(first.verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
+    expect(first.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(first.verifier).not.toBe(second.verifier);
+  });
+
+  it("initiates device authorization and validates the verification destination", async () => {
+    const transport = vi.fn(async (url: string, init: RequestInit) => {
+      void url;
+      void init;
+      return json({
+        device_code: "server-device-code",
+        user_code: "ABCD-EFGH",
+        verification_uri: "https://customer.bmwgroup.com/device",
+        interval: 5,
+        expires_in: 600
+      });
+    });
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
+    const authorization = await provider.initiateDeviceAuthorization(
+      new Date("2026-11-26T10:00:00Z")
+    );
+    expect(authorization).toMatchObject({ userCode: "ABCD-EFGH", pollIntervalSeconds: 5 });
+    expect(authorization.expiresAt.toISOString()).toBe("2026-11-26T10:10:00.000Z");
+    const firstCall = transport.mock.calls[0];
+    expect(String(firstCall?.[1].body)).not.toContain(authorization.codeVerifier);
+
+    const malicious = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({
+        device_code: "device",
+        user_code: "code",
+        verification_uri: "https://attacker.invalid/device",
+        interval: 5,
+        expires_in: 600
+      })
+    );
+    await expect(malicious.initiateDeviceAuthorization()).rejects.toThrow(/unapproved URL/i);
+  });
+
+  it.each([
+    ["authorization_pending", { pending: true, slowDownSeconds: 0 }],
+    ["slow_down", { pending: true, slowDownSeconds: 5 }]
+  ])("handles %s polling responses", async (error, expected) => {
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({ error }, 400)
+    );
+    await expect(
+      provider.pollDeviceAuthorization(
+        {
+          deviceCode: "device",
+          codeVerifier: "verifier",
+          expiresAt: new Date("2026-11-26T10:10:00Z")
+        },
+        new Date("2026-11-26T10:00:00Z")
+      )
+    ).resolves.toEqual(expected);
+  });
+
+  it.each([
+    ["access_denied", "access_denied"],
+    ["expired_token", "expired_token"]
+  ])("fails closed for %s", async (error, code) => {
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({ error }, 400)
+    );
+    await expect(
+      provider.pollDeviceAuthorization(
+        {
+          deviceCode: "device",
+          codeVerifier: "verifier",
+          expiresAt: new Date("2026-11-26T10:10:00Z")
+        },
+        new Date("2026-11-26T10:00:00Z")
+      )
+    ).rejects.toMatchObject({ code });
+  });
+
+  it("preserves an existing refresh token if refresh omits a replacement", async () => {
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({
+        access_token: "new-access",
+        id_token: jwt(1_795_691_600),
+        expires_in: 3600,
+        gcid: "synthetic-account",
+        scope: "openid cardata:api:read"
+      })
+    );
+    const tokens = await provider.refreshTokens(
+      "existing-refresh",
+      new Date("2026-11-26T10:00:00Z")
+    );
+    expect(tokens.refreshToken).toBe("existing-refresh");
+    expect(tokens.accessTokenExpiresAt.toISOString()).toBe("2026-11-26T11:00:00.000Z");
+  });
+
+  it("honors Retry-After and requires explicit container creation", async () => {
+    const rateLimited = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({}, 429, { "retry-after": "30" })
+    );
+    await expect(rateLimited.listVehicleMappings("token")).rejects.toMatchObject({
+      code: "rate_limited",
+      retryAfterSeconds: 30
+    });
+
+    const noContainers = new PersonalBmwCarDataProvider("synthetic-client", async () => json([]));
+    await expect(
+      noContainers.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: ["vehicle.vehicle.travelledDistance"],
+        allowCreate: false
+      })
+    ).rejects.toBeInstanceOf(BmwProviderError);
+  });
+
+  it.each([
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [503, "provider_unavailable"]
+  ])("maps REST HTTP %i to %s", async (status, code) => {
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({ error: "synthetic" }, status)
+    );
+    await expect(
+      provider.getSnapshot("synthetic-access", "WBADUMMY000000001", "synthetic-container")
+    ).rejects.toMatchObject({ code });
+  });
+
+  it("reuses a compatible active container and filters non-primary mappings", async () => {
+    const transport = vi.fn(async (url: string) =>
+      url.endsWith("/mappings")
+        ? json([
+            { vin: "WBADUMMY000000001", mappingType: "PRIMARY" },
+            { vin: "WBADUMMY000000002", mappingType: "SECONDARY" }
+          ])
+        : json([
+            {
+              id: "compatible",
+              name: "Existing",
+              state: "ACTIVE",
+              technicalDescriptors: ["vehicle.vehicle.travelledDistance"]
+            }
+          ])
+    );
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
+    expect(await provider.listVehicleMappings("token")).toHaveLength(1);
+    expect(
+      await provider.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: ["vehicle.vehicle.travelledDistance"],
+        allowCreate: false
+      })
+    ).toMatchObject({ id: "compatible" });
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("deterministic mock BMW provider", () => {
+  it("is repeatable and rejects an unrelated VIN", async () => {
+    const provider = new DeterministicMockBmwProvider();
+    const mapping = (await provider.listVehicleMappings())[0]!;
+    expect(await provider.getSnapshot("", mapping.vin)).toEqual(
+      await provider.getSnapshot("", mapping.vin)
+    );
+    await expect(provider.getSnapshot("", "WBADUMMY000000009")).rejects.toMatchObject({
+      code: "forbidden"
+    });
+  });
+});

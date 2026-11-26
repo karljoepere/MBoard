@@ -3,10 +3,9 @@ import { expect, test } from "@playwright/test";
 import { accountEmail, signIn } from "./helpers";
 
 const validVehicleWrite = {
-  nickname: "Forged update",
   registrationNumber: null,
   vin: null,
-  model: null,
+  model: "Forged update",
   chassis: null,
   modelYear: null,
   engine: null,
@@ -65,4 +64,14 @@ test("guessed cross-tenant IDs are denied by the versioned API", async ({ page }
   );
   expect(odometerRead.status()).toBe(200);
   expect(await odometerRead.json()).toEqual({ data: [] });
+
+  const telemetryRead = await page.request.get(`/api/v1/vehicles/${foreignVehicleId}/telemetry`);
+  expect(telemetryRead.status()).toBe(200);
+  expect(await telemetryRead.json()).toEqual({ data: [] });
+
+  const mockConnection = await page.request.post("/api/v1/bmw/connections", {
+    data: { vehicleId: foreignVehicleId },
+    headers: { origin }
+  });
+  expect(mockConnection.status()).toBe(404);
 });

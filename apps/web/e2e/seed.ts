@@ -53,7 +53,6 @@ async function main() {
       if (account.vehicle) {
         const garage = new GarageRepository(database.db);
         const vehicle = await garage.create(result.user.id, {
-          nickname: "Synthetic shell car",
           registrationNumber: null,
           vin: null,
           model: "Demo BMW M2",

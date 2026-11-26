@@ -7,7 +7,7 @@ export function VehicleSelector({
   vehicles,
   selectedId
 }: {
-  vehicles: Array<{ id: string; nickname: string }>;
+  vehicles: Array<{ id: string; label: string }>;
   selectedId: string | null;
 }) {
   const router = useRouter();
@@ -15,9 +15,7 @@ export function VehicleSelector({
   if (vehicles.length === 0)
     return <p className="truncate text-xs text-muted">No vehicle selected</p>;
   if (vehicles.length === 1)
-    return (
-      <p className="truncate text-xs font-semibold text-foreground">{vehicles[0]?.nickname}</p>
-    );
+    return <p className="truncate text-xs font-semibold text-foreground">{vehicles[0]?.label}</p>;
   return (
     <label className="block text-[11px] font-medium uppercase tracking-wide text-muted">
       Vehicle
@@ -35,7 +33,7 @@ export function VehicleSelector({
       >
         {vehicles.map((vehicle) => (
           <option key={vehicle.id} value={vehicle.id}>
-            {vehicle.nickname}
+            {vehicle.label}
           </option>
         ))}
       </select>

@@ -22,6 +22,13 @@
       "when": 1795726029103,
       "tag": "0002_magical_bastion",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795730102140,
+      "tag": "0003_gorgeous_ultimates",
+      "breakpoints": true
     }
   ]
 }

@@ -42,3 +42,4 @@ export interface OverviewProvider {
 }
 
 export * from "./vehicle-service";
+export * from "./bmw-service";

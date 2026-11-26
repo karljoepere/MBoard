@@ -1,0 +1,83 @@
+import type { ApplicationPrincipal } from "./vehicle-service";
+
+export type SafeBmwConnection = {
+  id: string;
+  providerMode: "mock" | "personal";
+  status:
+    | "disabled"
+    | "authorization_pending"
+    | "mapping_required"
+    | "ready"
+    | "reauthorization_required"
+    | "disconnected"
+    | "error";
+  streamStatus:
+    | "stopped"
+    | "connecting"
+    | "connected"
+    | "subscribed"
+    | "backoff"
+    | "authorization_failed"
+    | "error";
+  lastSuccessfulSyncAt: Date | null;
+  lastMeasurementAt: Date | null;
+  lastErrorCode: string | null;
+};
+
+export type SafeAuthorizationAttempt = {
+  id: string;
+  status: "pending" | "authorized" | "denied" | "expired" | "cancelled" | "failed";
+  userCode: string;
+  verificationUri: string;
+  pollIntervalSeconds: number;
+  expiresAt: Date;
+};
+
+export type NormalizedTelemetryInput = {
+  descriptor: string;
+  measuredAt: Date;
+  providerEnvelopeAt: Date | null;
+  normalizedValue: number | null;
+  canonicalUnit: "km" | "litres" | "percent" | "volts" | null;
+  originalValue: string | null;
+  originalUnit: string | null;
+  availability: "available" | "unavailable" | "quarantined";
+  reason: string | null;
+  dedupKey: string;
+};
+
+export type LatestTelemetryRecord = {
+  descriptor: string;
+  measuredAt: Date;
+  receivedAt: Date;
+  normalizedValue: string;
+  canonicalUnit: string | null;
+  source: "mock" | "bmw_rest" | "bmw_mqtt";
+};
+
+export interface BmwConnectionRepositoryPort {
+  listSafe(ownerId: string): Promise<SafeBmwConnection[]>;
+  createMock(ownerId: string, vehicleId: string): Promise<SafeBmwConnection | null>;
+  disconnect(ownerId: string, connectionId: string): Promise<boolean>;
+  requestSync(ownerId: string, connectionId: string, vehicleId: string): Promise<boolean>;
+}
+
+export class BmwService {
+  constructor(private readonly connections: BmwConnectionRepositoryPort) {}
+
+  list(principal: ApplicationPrincipal): Promise<SafeBmwConnection[]> {
+    return this.connections.listSafe(principal.userId);
+  }
+
+  connectMock(principal: ApplicationPrincipal, vehicleId: string) {
+    return this.connections.createMock(principal.userId, vehicleId);
+  }
+
+  disconnect(principal: ApplicationPrincipal, connectionId: string) {
+    return this.connections.disconnect(principal.userId, connectionId);
+  }
+
+  requestSync(principal: ApplicationPrincipal, connectionId: string, vehicleId: string) {
+    return this.connections.requestSync(principal.userId, connectionId, vehicleId);
+  }
+}

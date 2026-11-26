@@ -15,6 +15,8 @@
     "db:down": "docker compose --env-file .env.local down",
     "db:generate": "pnpm --filter @mboard/db db:generate",
     "db:migrate": "node --env-file=.env.local --import tsx packages/db/src/cli/migrate.ts",
+    "db:provision-worker": "node --env-file=.env.local --import tsx packages/db/src/cli/provision-worker.ts",
+    "db:vehicle-model-preflight": "node --env-file=.env.local --import tsx packages/db/src/cli/vehicle-model-preflight.ts",
     "db:seed": "node --env-file=.env.local --import tsx packages/db/src/cli/seed.ts",
     "db:setup": "node --import tsx scripts/setup-local-env.ts",
     "db:up": "docker compose --env-file .env.local up -d --wait postgres",
@@ -25,9 +27,10 @@
     "test": "pnpm test:unit",
     "test:e2e": "pnpm e2e:prepare && pnpm --filter @mboard/web test:e2e",
     "e2e:prepare": "node --env-file-if-exists=.env.test.local --import tsx packages/db/src/cli/reset-test.ts && pnpm --filter @mboard/web e2e:seed",
-    "test:integration": "node --env-file-if-exists=.env.test.local --import tsx packages/db/src/cli/reset-test.ts && node --env-file-if-exists=.env.test.local ./node_modules/vitest/vitest.mjs run --config vitest.integration.config.ts",
+    "test:integration": "node --env-file-if-exists=.env.test.local --import tsx packages/db/src/cli/test-upgrade-migration.ts && node --env-file-if-exists=.env.test.local --import tsx packages/db/src/cli/reset-test.ts && node --env-file-if-exists=.env.test.local ./node_modules/vitest/vitest.mjs run --config vitest.integration.config.ts",
     "test:unit": "vitest run",
-    "typecheck": "pnpm -r --if-present typecheck"
+    "typecheck": "pnpm -r --if-present typecheck",
+    "worker": "pnpm --filter @mboard/worker dev"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

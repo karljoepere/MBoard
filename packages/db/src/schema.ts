@@ -6,6 +6,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   numeric,
   pgEnum,
   pgTable,
@@ -23,6 +24,54 @@ export const appRole = pgEnum("app_role", ["member", "administrator"]);
 export const fuelType = pgEnum("fuel_type", ["gasoline", "diesel", "electric", "hybrid", "other"]);
 export const odometerProvenance = pgEnum("odometer_provenance", ["manual", "bmw"]);
 export const odometerReviewStatus = pgEnum("odometer_review_status", ["accepted", "needs_review"]);
+export const bmwProviderMode = pgEnum("bmw_provider_mode", ["mock", "personal"]);
+export const bmwConnectionStatus = pgEnum("bmw_connection_status", [
+  "disabled",
+  "authorization_pending",
+  "mapping_required",
+  "ready",
+  "reauthorization_required",
+  "disconnected",
+  "error"
+]);
+export const bmwAuthorizationStatus = pgEnum("bmw_authorization_status", [
+  "pending",
+  "authorized",
+  "denied",
+  "expired",
+  "cancelled",
+  "failed"
+]);
+export const telemetrySource = pgEnum("telemetry_source", ["mock", "bmw_rest", "bmw_mqtt"]);
+export const telemetryAvailabilityState = pgEnum("telemetry_availability_state", [
+  "available",
+  "unavailable",
+  "quarantined",
+  "conflict"
+]);
+export const bmwStreamStatus = pgEnum("bmw_stream_status", [
+  "stopped",
+  "connecting",
+  "connected",
+  "subscribed",
+  "backoff",
+  "authorization_failed",
+  "error"
+]);
+export const syncRunKind = pgEnum("sync_run_kind", [
+  "initial_snapshot",
+  "manual_snapshot",
+  "reconcile",
+  "retention"
+]);
+export const syncRunStatus = pgEnum("sync_run_status", [
+  "requested",
+  "running",
+  "succeeded",
+  "failed",
+  "coalesced",
+  "cancelled"
+]);
 
 // Better Auth core schema. Property names intentionally follow its adapter contract.
 export const users = pgTable(
@@ -153,10 +202,9 @@ export const vehicles = pgTable(
     ownerId: uuid("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
-    nickname: text("nickname").notNull(),
     registrationNumber: text("registration_number"),
     vin: text("vin"),
-    model: text("model"),
+    model: text("model").notNull(),
     chassis: text("chassis"),
     modelYear: integer("model_year"),
     engine: text("engine"),
@@ -176,7 +224,7 @@ export const vehicles = pgTable(
       .on(table.ownerId, table.vin)
       .where(sql`${table.vin} is not null`),
     index("vehicles_owner_archived_idx").on(table.ownerId, table.archivedAt),
-    check("vehicles_nickname_not_blank", sql`length(btrim(${table.nickname})) between 1 and 80`),
+    check("vehicles_model_not_blank", sql`length(btrim(${table.model})) between 1 and 120`),
     check(
       "vehicles_model_year_valid",
       sql`${table.modelYear} is null or ${table.modelYear} between 1886 and 2200`
@@ -299,6 +347,287 @@ export const endpointRateLimits = pgTable(
     primaryKey({ columns: [table.keyHash, table.bucket, table.windowStartedAt] }),
     index("endpoint_rate_limits_expiry_idx").on(table.expiresAt),
     check("endpoint_rate_limits_attempts_positive", sql`${table.attempts} > 0`)
+  ]
+);
+
+export const bmwConnections = pgTable(
+  "bmw_connections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    providerMode: bmwProviderMode("provider_mode").notNull(),
+    status: bmwConnectionStatus("status").default("disabled").notNull(),
+    liveEnabled: boolean("live_enabled").default(false).notNull(),
+    encryptedClientId: text("encrypted_client_id"),
+    encryptedStreamingUsername: text("encrypted_streaming_username"),
+    externalAccountHash: text("external_account_hash"),
+    encryptedAccessToken: text("encrypted_access_token"),
+    encryptedIdToken: text("encrypted_id_token"),
+    encryptedRefreshToken: text("encrypted_refresh_token"),
+    accessTokenExpiresAt: utcTimestamp("access_token_expires_at"),
+    idTokenExpiresAt: utcTimestamp("id_token_expires_at"),
+    refreshTokenExpiresAt: utcTimestamp("refresh_token_expires_at"),
+    tokenVersion: integer("token_version").default(0).notNull(),
+    streamStatus: bmwStreamStatus("stream_status").default("stopped").notNull(),
+    leaseOwner: text("lease_owner"),
+    leaseExpiresAt: utcTimestamp("lease_expires_at"),
+    leaseGeneration: integer("lease_generation").default(0).notNull(),
+    lastSuccessfulSyncAt: utcTimestamp("last_successful_sync_at"),
+    lastMeasurementAt: utcTimestamp("last_measurement_at"),
+    lastErrorCode: text("last_error_code"),
+    consentedAt: utcTimestamp("consented_at"),
+    disconnectedAt: utcTimestamp("disconnected_at"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    unique("bmw_connections_owner_id_id_unique").on(table.ownerId, table.id),
+    unique("bmw_connections_owner_mode_unique").on(table.ownerId, table.providerMode),
+    uniqueIndex("bmw_connections_external_account_unique")
+      .on(table.externalAccountHash)
+      .where(sql`${table.externalAccountHash} is not null`),
+    index("bmw_connections_lease_idx").on(table.status, table.leaseExpiresAt),
+    check("bmw_connections_token_version_nonnegative", sql`${table.tokenVersion} >= 0`),
+    check("bmw_connections_lease_generation_nonnegative", sql`${table.leaseGeneration} >= 0`),
+    check(
+      "bmw_connections_lease_pair",
+      sql`(${table.leaseOwner} is null) = (${table.leaseExpiresAt} is null)`
+    ),
+    check(
+      "bmw_connections_live_personal_only",
+      sql`not ${table.liveEnabled} or ${table.providerMode} = 'personal'`
+    )
+  ]
+);
+
+export const bmwAuthorizationAttempts = pgTable(
+  "bmw_authorization_attempts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    intendedVehicleId: uuid("intended_vehicle_id").notNull(),
+    status: bmwAuthorizationStatus("status").default("pending").notNull(),
+    encryptedDeviceCode: text("encrypted_device_code").notNull(),
+    encryptedCodeVerifier: text("encrypted_code_verifier").notNull(),
+    encryptedUserCode: text("encrypted_user_code").notNull(),
+    verificationUri: text("verification_uri").notNull(),
+    pollIntervalSeconds: integer("poll_interval_seconds").notNull(),
+    expiresAt: utcTimestamp("expires_at").notNull(),
+    lastPolledAt: utcTimestamp("last_polled_at"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.connectionId],
+      foreignColumns: [bmwConnections.ownerId, bmwConnections.id],
+      name: "bmw_authorization_owner_connection_fk"
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.ownerId, table.intendedVehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "bmw_authorization_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    index("bmw_authorization_owner_status_idx").on(table.ownerId, table.status, table.expiresAt),
+    check("bmw_authorization_poll_interval_positive", sql`${table.pollIntervalSeconds} > 0`)
+  ]
+);
+
+export const bmwVehicleLinks = pgTable(
+  "bmw_vehicle_links",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    externalVin: text("external_vin").notNull(),
+    containerId: text("container_id"),
+    enabled: boolean("enabled").default(false).notNull(),
+    verifiedAt: utcTimestamp("verified_at").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "bmw_vehicle_links_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.connectionId],
+      foreignColumns: [bmwConnections.ownerId, bmwConnections.id],
+      name: "bmw_vehicle_links_owner_connection_fk"
+    }).onDelete("cascade"),
+    unique("bmw_vehicle_links_owner_vehicle_unique").on(table.ownerId, table.vehicleId),
+    unique("bmw_vehicle_links_connection_vin_unique").on(table.connectionId, table.externalVin),
+    index("bmw_vehicle_links_owner_connection_idx").on(table.ownerId, table.connectionId),
+    check("bmw_vehicle_links_vin_valid", sql`${table.externalVin} ~ '^[A-HJ-NPR-Z0-9]{17}$'`)
+  ]
+);
+
+export const telemetryRaw = pgTable(
+  "telemetry_raw",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    source: telemetrySource("source").notNull(),
+    sanitizedPayload: jsonb("sanitized_payload").notNull(),
+    byteCount: integer("byte_count").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    providerEnvelopeAt: utcTimestamp("provider_envelope_at"),
+    receivedAt: utcTimestamp("received_at").notNull(),
+    expiresAt: utcTimestamp("expires_at").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "telemetry_raw_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("telemetry_raw_owner_fingerprint_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.source,
+      table.fingerprint
+    ),
+    index("telemetry_raw_expiry_idx").on(table.expiresAt),
+    check("telemetry_raw_size_bounded", sql`${table.byteCount} between 2 and 262144`)
+  ]
+);
+
+export const telemetrySamples = pgTable(
+  "telemetry_samples",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    connectionId: uuid("connection_id"),
+    descriptor: text("descriptor").notNull(),
+    measuredAt: utcTimestamp("measured_at").notNull(),
+    providerEnvelopeAt: utcTimestamp("provider_envelope_at"),
+    receivedAt: utcTimestamp("received_at").notNull(),
+    normalizedValue: numeric("normalized_value", { precision: 20, scale: 6 }),
+    canonicalUnit: text("canonical_unit"),
+    originalValue: text("original_value"),
+    originalUnit: text("original_unit"),
+    source: telemetrySource("source").notNull(),
+    availability: telemetryAvailabilityState("availability").notNull(),
+    dedupKey: text("dedup_key").notNull(),
+    reviewReason: text("review_reason"),
+    leaseGeneration: integer("lease_generation"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "telemetry_samples_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.connectionId],
+      foreignColumns: [bmwConnections.ownerId, bmwConnections.id],
+      name: "telemetry_samples_owner_connection_fk"
+    }).onDelete("restrict"),
+    unique("telemetry_samples_owner_dedup_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.dedupKey
+    ),
+    index("telemetry_samples_vehicle_descriptor_time_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.descriptor,
+      table.measuredAt
+    ),
+    check("telemetry_samples_descriptor_not_blank", sql`length(btrim(${table.descriptor})) > 0`),
+    check(
+      "telemetry_samples_value_state",
+      sql`(${table.availability} = 'available' and ${table.normalizedValue} is not null) or (${table.availability} <> 'available')`
+    )
+  ]
+);
+
+export const telemetryLatest = pgTable(
+  "telemetry_latest",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    descriptor: text("descriptor").notNull(),
+    sampleId: uuid("sample_id")
+      .notNull()
+      .references(() => telemetrySamples.id, { onDelete: "restrict" }),
+    measuredAt: utcTimestamp("measured_at").notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.ownerId, table.vehicleId, table.descriptor] }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "telemetry_latest_owner_vehicle_fk"
+    }).onDelete("restrict")
+  ]
+);
+
+export const telemetryAvailability = pgTable(
+  "telemetry_availability",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    descriptor: text("descriptor").notNull(),
+    state: telemetryAvailabilityState("state").notNull(),
+    observedAt: utcTimestamp("observed_at").notNull(),
+    lastValidAt: utcTimestamp("last_valid_at"),
+    reason: text("reason"),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.ownerId, table.vehicleId, table.descriptor] }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "telemetry_availability_owner_vehicle_fk"
+    }).onDelete("restrict")
+  ]
+);
+
+export const syncRuns = pgTable(
+  "sync_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    vehicleId: uuid("vehicle_id"),
+    kind: syncRunKind("kind").notNull(),
+    status: syncRunStatus("status").default("requested").notNull(),
+    requestedAt: utcTimestamp("requested_at").defaultNow().notNull(),
+    startedAt: utcTimestamp("started_at"),
+    completedAt: utcTimestamp("completed_at"),
+    leaseGeneration: integer("lease_generation"),
+    attemptCount: integer("attempt_count").default(0).notNull(),
+    nextAttemptAt: utcTimestamp("next_attempt_at"),
+    errorCode: text("error_code"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.connectionId],
+      foreignColumns: [bmwConnections.ownerId, bmwConnections.id],
+      name: "sync_runs_owner_connection_fk"
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "sync_runs_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    index("sync_runs_claim_idx").on(table.status, table.nextAttemptAt, table.requestedAt),
+    index("sync_runs_retention_idx").on(table.completedAt),
+    check("sync_runs_attempt_nonnegative", sql`${table.attemptCount} >= 0`)
   ]
 );
 

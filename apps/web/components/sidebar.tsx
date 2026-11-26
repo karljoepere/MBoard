@@ -17,7 +17,7 @@ export function Sidebar({
 }: {
   email: string;
   selectedId: string | null;
-  vehicles: Array<{ id: string; nickname: string }>;
+  vehicles: Array<{ id: string; label: string }>;
 }) {
   const pathname = usePathname();
 

@@ -1,0 +1,553 @@
+import { createHash, randomBytes } from "node:crypto";
+
+import { z } from "zod";
+
+import {
+  BMW_DESCRIPTORS,
+  liveDescriptorAllowlist,
+  type ProviderMeasurement
+} from "./descriptor-registry";
+
+export const BMW_PERSONAL_ENDPOINTS = {
+  authorizationOrigin: "https://customer.bmwgroup.com",
+  deviceCode: "https://customer.bmwgroup.com/gcdm/oauth/device/code",
+  token: "https://customer.bmwgroup.com/gcdm/oauth/token",
+  apiOrigin: "https://api-cardata.bmwgroup.com",
+  mappings: "https://api-cardata.bmwgroup.com/customers/vehicles/mappings",
+  containers: "https://api-cardata.bmwgroup.com/customers/containers"
+} as const;
+
+export const BMW_PERSONAL_POLICY = {
+  scopes: "authenticate_user openid cardata:streaming:read cardata:api:read",
+  apiVersion: "v1",
+  dailyRequestLimit: 50,
+  dailyResetUtc: "00:00",
+  maximumContainers: 10,
+  documentedRefreshTokenSeconds: 1_209_600,
+  requestTimeoutMs: 10_000,
+  maximumResponseBytes: 262_144
+} as const;
+
+export type BmwCapabilities = {
+  restSnapshot: boolean;
+  streaming: boolean;
+  tokenRefresh: boolean;
+  revocation: "unavailable";
+  descriptors: readonly string[];
+};
+
+export type BmwDeviceAuthorization = {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  pollIntervalSeconds: number;
+  expiresAt: Date;
+  codeVerifier: string;
+};
+
+export type BmwTokens = {
+  accessToken: string;
+  idToken: string;
+  refreshToken: string;
+  accessTokenExpiresAt: Date;
+  idTokenExpiresAt: Date;
+  refreshTokenExpiresAt: Date;
+  gcid: string;
+  scope: string;
+};
+
+export type BmwVehicleMapping = { vin: string; mappingType: "PRIMARY" | "SECONDARY" };
+export type BmwContainer = {
+  id: string;
+  name: string | null;
+  state: "ACTIVE" | "INACTIVE" | "UNKNOWN";
+  descriptors: readonly string[];
+};
+
+export type BmwSnapshot = {
+  vin: string;
+  providerEnvelopeAt: string | null;
+  measurements: readonly ProviderMeasurement[];
+};
+
+export interface BmwProvider {
+  readonly mode: "mock" | "personal";
+  capabilities(): BmwCapabilities;
+  initiateDeviceAuthorization?(now?: Date): Promise<BmwDeviceAuthorization>;
+  pollDeviceAuthorization?(
+    authorization: Pick<BmwDeviceAuthorization, "deviceCode" | "codeVerifier" | "expiresAt">,
+    now?: Date
+  ): Promise<BmwTokens | { pending: true; slowDownSeconds: number }>;
+  refreshTokens?(refreshToken: string, now?: Date): Promise<BmwTokens>;
+  listVehicleMappings(accessToken: string): Promise<readonly BmwVehicleMapping[]>;
+  getOrCreateContainer(
+    accessToken: string,
+    input: { name: string; descriptors: readonly string[]; allowCreate: boolean }
+  ): Promise<BmwContainer>;
+  getSnapshot(accessToken: string, vin: string, containerId: string): Promise<BmwSnapshot>;
+  disconnect(): Promise<void>;
+}
+
+export class BmwProviderError extends Error {
+  constructor(
+    readonly code:
+      | "authorization_pending"
+      | "slow_down"
+      | "access_denied"
+      | "expired_token"
+      | "invalid_grant"
+      | "rate_limited"
+      | "unauthorized"
+      | "forbidden"
+      | "provider_unavailable"
+      | "invalid_response"
+      | "container_required",
+    message: string,
+    readonly retryAfterSeconds?: number
+  ) {
+    super(message);
+  }
+}
+
+type HttpTransport = (url: string, init: RequestInit) => Promise<Response>;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+const deviceCodeResponseSchema = z.object({
+  device_code: z.string().min(1),
+  user_code: z.string().min(1),
+  verification_uri: z.string().url(),
+  interval: z.number().int().positive(),
+  expires_in: z.number().int().positive()
+});
+
+const tokenResponseSchema = z.object({
+  access_token: z.string().min(1),
+  id_token: z.string().min(1),
+  refresh_token: z.string().min(1),
+  expires_in: z.number().int().positive(),
+  refresh_expires_in: z.number().int().positive().optional(),
+  gcid: z.string().min(1),
+  scope: z.string().min(1)
+});
+
+function assertPersonalUrl(value: string, expectedOrigin: string): URL {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.origin !== expectedOrigin) {
+    throw new BmwProviderError("invalid_response", "BMW returned an unapproved URL.");
+  }
+  return url;
+}
+
+function base64Url(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64url");
+}
+
+export function createPkce(): { verifier: string; challenge: string } {
+  const verifier = base64Url(randomBytes(64));
+  const challenge = createHash("sha256").update(verifier, "ascii").digest("base64url");
+  return { verifier, challenge };
+}
+
+function jwtExpiry(token: string): Date | null {
+  try {
+    const payload = JSON.parse(
+      Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")
+    ) as {
+      exp?: unknown;
+    };
+    return typeof payload.exp === "number" ? new Date(payload.exp * 1_000) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function boundedJson(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > BMW_PERSONAL_POLICY.maximumResponseBytes) {
+    throw new BmwProviderError("invalid_response", "BMW response exceeded the size limit.");
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new BmwProviderError("invalid_response", "BMW returned malformed JSON.");
+  }
+}
+
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get("retry-after");
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+  const at = new Date(value).getTime();
+  return Number.isFinite(at) ? Math.max(0, Math.ceil((at - Date.now()) / 1_000)) : undefined;
+}
+
+function tokensFromResponse(value: unknown, now: Date, previousRefreshToken?: string): BmwTokens {
+  const parsed = tokenResponseSchema.safeParse(value);
+  if (!parsed.success) {
+    if (
+      previousRefreshToken &&
+      typeof value === "object" &&
+      value !== null &&
+      !Object.hasOwn(value, "refresh_token")
+    ) {
+      const withPrevious = tokenResponseSchema.safeParse({
+        ...value,
+        refresh_token: previousRefreshToken
+      });
+      if (withPrevious.success) return tokensFromResponse(withPrevious.data, now);
+    }
+    throw new BmwProviderError("invalid_response", "BMW returned an incomplete token response.");
+  }
+  const accessTokenExpiresAt = new Date(now.getTime() + parsed.data.expires_in * 1_000);
+  return {
+    accessToken: parsed.data.access_token,
+    idToken: parsed.data.id_token,
+    refreshToken: parsed.data.refresh_token,
+    accessTokenExpiresAt,
+    idTokenExpiresAt: jwtExpiry(parsed.data.id_token) ?? accessTokenExpiresAt,
+    refreshTokenExpiresAt: new Date(
+      now.getTime() +
+        (parsed.data.refresh_expires_in ?? BMW_PERSONAL_POLICY.documentedRefreshTokenSeconds) *
+          1_000
+    ),
+    gcid: parsed.data.gcid,
+    scope: parsed.data.scope
+  };
+}
+
+export class PersonalBmwCarDataProvider implements BmwProvider {
+  readonly mode = "personal" as const;
+
+  constructor(
+    private readonly clientId: string,
+    private readonly transport: HttpTransport = fetch
+  ) {
+    if (!clientId) throw new Error("BMW personal client ID is required.");
+  }
+
+  capabilities(): BmwCapabilities {
+    return {
+      restSnapshot: true,
+      streaming: true,
+      tokenRefresh: true,
+      revocation: "unavailable",
+      descriptors: liveDescriptorAllowlist()
+    };
+  }
+
+  async initiateDeviceAuthorization(now = new Date()): Promise<BmwDeviceAuthorization> {
+    const pkce = createPkce();
+    const body = new URLSearchParams({
+      client_id: this.clientId,
+      response_type: "device_code",
+      scope: BMW_PERSONAL_POLICY.scopes,
+      code_challenge: pkce.challenge,
+      code_challenge_method: "S256"
+    });
+    const response = await this.transport(BMW_PERSONAL_ENDPOINTS.deviceCode, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+      body,
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+    });
+    if (!response.ok) throw this.httpError(response);
+    const parsed = deviceCodeResponseSchema.safeParse(await boundedJson(response));
+    if (!parsed.success)
+      throw new BmwProviderError(
+        "invalid_response",
+        "BMW returned an invalid device-code response."
+      );
+    const verificationUri = assertPersonalUrl(
+      parsed.data.verification_uri,
+      BMW_PERSONAL_ENDPOINTS.authorizationOrigin
+    ).toString();
+    return {
+      deviceCode: parsed.data.device_code,
+      userCode: parsed.data.user_code,
+      verificationUri,
+      pollIntervalSeconds: parsed.data.interval,
+      expiresAt: new Date(now.getTime() + parsed.data.expires_in * 1_000),
+      codeVerifier: pkce.verifier
+    };
+  }
+
+  async pollDeviceAuthorization(
+    authorization: Pick<BmwDeviceAuthorization, "deviceCode" | "codeVerifier" | "expiresAt">,
+    now = new Date()
+  ): Promise<BmwTokens | { pending: true; slowDownSeconds: number }> {
+    if (authorization.expiresAt <= now)
+      throw new BmwProviderError("expired_token", "BMW authorization expired.");
+    const response = await this.transport(BMW_PERSONAL_ENDPOINTS.token, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: this.clientId,
+        device_code: authorization.deviceCode,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        code_verifier: authorization.codeVerifier
+      }),
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+    });
+    const value = await boundedJson(response);
+    if (response.ok) return tokensFromResponse(value, now);
+    const record = asRecord(value);
+    const error = record && typeof record.error === "string" ? record.error : "unexpected_error";
+    if (error === "authorization_pending") return { pending: true, slowDownSeconds: 0 };
+    if (error === "slow_down") return { pending: true, slowDownSeconds: 5 };
+    if (error === "access_denied")
+      throw new BmwProviderError("access_denied", "BMW authorization was denied.");
+    if (error === "expired_token")
+      throw new BmwProviderError("expired_token", "BMW authorization expired.");
+    throw this.httpError(response);
+  }
+
+  async refreshTokens(refreshToken: string, now = new Date()): Promise<BmwTokens> {
+    const response = await this.transport(BMW_PERSONAL_ENDPOINTS.token, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: this.clientId
+      }),
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+    });
+    const value = await boundedJson(response);
+    if (!response.ok) {
+      const error = asRecord(value)?.error === "invalid_grant";
+      if (error) throw new BmwProviderError("invalid_grant", "BMW requires reauthorization.");
+      throw this.httpError(response);
+    }
+    return tokensFromResponse(value, now, refreshToken);
+  }
+
+  async listVehicleMappings(accessToken: string): Promise<readonly BmwVehicleMapping[]> {
+    const value = await this.apiJson(BMW_PERSONAL_ENDPOINTS.mappings, accessToken);
+    const record = asRecord(value);
+    const list: unknown[] = Array.isArray(value)
+      ? value
+      : record && Array.isArray(record.mappings)
+        ? record.mappings
+        : [];
+    return list.flatMap((item): BmwVehicleMapping[] => {
+      const itemRecord = asRecord(item);
+      if (!itemRecord) return [];
+      const vin = typeof itemRecord.vin === "string" ? itemRecord.vin.toUpperCase() : "";
+      const rawType = itemRecord.mappingType ?? itemRecord.mapping_type ?? itemRecord.type;
+      const mappingType =
+        rawType === "PRIMARY" ? "PRIMARY" : rawType === "SECONDARY" ? "SECONDARY" : null;
+      return /^[A-HJ-NPR-Z0-9]{17}$/.test(vin) && mappingType === "PRIMARY"
+        ? [{ vin, mappingType }]
+        : [];
+    });
+  }
+
+  async getOrCreateContainer(
+    accessToken: string,
+    input: { name: string; descriptors: readonly string[]; allowCreate: boolean }
+  ): Promise<BmwContainer> {
+    const value = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken);
+    const record = asRecord(value);
+    const rawContainers: unknown[] = Array.isArray(value)
+      ? value
+      : record && Array.isArray(record.containers)
+        ? record.containers
+        : [];
+    const containers = rawContainers.flatMap((item): BmwContainer[] => {
+      const itemRecord = asRecord(item);
+      if (!itemRecord) return [];
+      const id =
+        typeof itemRecord.id === "string"
+          ? itemRecord.id
+          : typeof itemRecord.containerId === "string"
+            ? itemRecord.containerId
+            : "";
+      const rawDescriptors = Array.isArray(itemRecord.technicalDescriptors)
+        ? itemRecord.technicalDescriptors.filter(
+            (entry): entry is string => typeof entry === "string"
+          )
+        : [];
+      if (!id) return [];
+      return [
+        {
+          id,
+          name: typeof itemRecord.name === "string" ? itemRecord.name : null,
+          state:
+            itemRecord.state === "ACTIVE"
+              ? "ACTIVE"
+              : itemRecord.state === "INACTIVE"
+                ? "INACTIVE"
+                : "UNKNOWN",
+          descriptors: rawDescriptors
+        }
+      ];
+    });
+    const requested = [...new Set(input.descriptors)].sort();
+    const compatible = containers.find(
+      (container) =>
+        container.state === "ACTIVE" &&
+        requested.every((descriptor) => container.descriptors.includes(descriptor))
+    );
+    if (compatible) return compatible;
+    if (!input.allowCreate)
+      throw new BmwProviderError("container_required", "No compatible BMW container is available.");
+    if (containers.length >= BMW_PERSONAL_POLICY.maximumContainers)
+      throw new BmwProviderError("container_required", "The BMW container limit has been reached.");
+    const created = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken, {
+      method: "POST",
+      body: JSON.stringify({
+        name: input.name,
+        purpose: "MBoard owner telemetry",
+        technicalDescriptors: requested
+      })
+    });
+    const createdRecord = asRecord(created);
+    if (!createdRecord)
+      throw new BmwProviderError("invalid_response", "BMW returned an invalid container response.");
+    const id =
+      typeof createdRecord.id === "string"
+        ? createdRecord.id
+        : typeof createdRecord.containerId === "string"
+          ? createdRecord.containerId
+          : null;
+    if (!id) throw new BmwProviderError("invalid_response", "BMW container identifier is missing.");
+    return { id, name: input.name, state: "ACTIVE", descriptors: requested };
+  }
+
+  async getSnapshot(accessToken: string, vin: string, containerId: string): Promise<BmwSnapshot> {
+    const normalizedVin = vin.toUpperCase();
+    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(normalizedVin))
+      throw new Error("A valid mapped VIN is required.");
+    const url = new URL(
+      `/customers/vehicles/${encodeURIComponent(normalizedVin)}/telematicData`,
+      BMW_PERSONAL_ENDPOINTS.apiOrigin
+    );
+    url.searchParams.set("containerId", containerId);
+    const value = await this.apiJson(url.toString(), accessToken);
+    const record = asRecord(value);
+    const providerEnvelopeAt =
+      record && typeof record.messageTimestamp === "string" ? record.messageTimestamp : null;
+    const rawData =
+      record && Array.isArray(record.telematicData)
+        ? record.telematicData
+        : Array.isArray(value)
+          ? value
+          : [];
+    const measurements = rawData.flatMap((item): ProviderMeasurement[] => {
+      const itemRecord = asRecord(item);
+      if (!itemRecord) return [];
+      const descriptor =
+        typeof itemRecord.name === "string"
+          ? itemRecord.name
+          : typeof itemRecord.technicalDescriptor === "string"
+            ? itemRecord.technicalDescriptor
+            : "";
+      if (!descriptor || typeof itemRecord.timestamp !== "string") return [];
+      return [
+        {
+          descriptor,
+          value: itemRecord.value,
+          unit:
+            typeof itemRecord.unit === "string"
+              ? itemRecord.unit
+              : itemRecord.unit === null
+                ? null
+                : undefined,
+          measuredAt: itemRecord.timestamp,
+          providerEnvelopeAt
+        }
+      ];
+    });
+    return { vin: normalizedVin, providerEnvelopeAt, measurements };
+  }
+
+  async disconnect(): Promise<void> {
+    // BMW's current personal documentation exposes no verified revocation endpoint.
+  }
+
+  private async apiJson(
+    url: string,
+    accessToken: string,
+    init: RequestInit = {}
+  ): Promise<unknown> {
+    assertPersonalUrl(url, BMW_PERSONAL_ENDPOINTS.apiOrigin);
+    const response = await this.transport(url, {
+      ...init,
+      method: init.method ?? "GET",
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+        "x-version": BMW_PERSONAL_POLICY.apiVersion,
+        ...init.headers
+      },
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+    });
+    if (!response.ok) throw this.httpError(response);
+    return boundedJson(response);
+  }
+
+  private httpError(response: Response): BmwProviderError {
+    if (response.status === 401)
+      return new BmwProviderError("unauthorized", "BMW authentication failed.");
+    if (response.status === 403)
+      return new BmwProviderError("forbidden", "BMW denied access to the requested resource.");
+    if (response.status === 429)
+      return new BmwProviderError("rate_limited", "BMW rate limit reached.", retryAfter(response));
+    return new BmwProviderError("provider_unavailable", "BMW service is temporarily unavailable.");
+  }
+}
+
+export class DeterministicMockBmwProvider implements BmwProvider {
+  readonly mode = "mock" as const;
+  private readonly vin = "WBADUMMY000000001";
+
+  capabilities(): BmwCapabilities {
+    return {
+      restSnapshot: true,
+      streaming: false,
+      tokenRefresh: false,
+      revocation: "unavailable",
+      descriptors: [
+        BMW_DESCRIPTORS.ODOMETER,
+        BMW_DESCRIPTORS.FUEL_LITERS,
+        BMW_DESCRIPTORS.REMAINING_RANGE,
+        BMW_DESCRIPTORS.BATTERY_VOLTAGE
+      ]
+    };
+  }
+
+  async listVehicleMappings(): Promise<readonly BmwVehicleMapping[]> {
+    return [{ vin: this.vin, mappingType: "PRIMARY" }];
+  }
+
+  async getOrCreateContainer(): Promise<BmwContainer> {
+    return {
+      id: "mock-container-v1",
+      name: "MBoard deterministic mock",
+      state: "ACTIVE",
+      descriptors: this.capabilities().descriptors
+    };
+  }
+
+  async getSnapshot(_token: string, vin: string): Promise<BmwSnapshot> {
+    if (vin !== this.vin) throw new BmwProviderError("forbidden", "Mock VIN is not mapped.");
+    const measuredAt = "2026-01-10T10:00:00.000Z";
+    return {
+      vin,
+      providerEnvelopeAt: measuredAt,
+      measurements: [
+        { descriptor: BMW_DESCRIPTORS.ODOMETER, value: 64_000, unit: "km", measuredAt },
+        { descriptor: BMW_DESCRIPTORS.FUEL_LITERS, value: 31, unit: "l", measuredAt },
+        { descriptor: BMW_DESCRIPTORS.REMAINING_RANGE, value: 250, unit: "km", measuredAt },
+        { descriptor: BMW_DESCRIPTORS.BATTERY_VOLTAGE, value: 12.4, unit: "V", measuredAt }
+      ]
+    };
+  }
+
+  async disconnect(): Promise<void> {}
+}

@@ -52,4 +52,25 @@ describe("server environment security boundaries", () => {
       })
     ).toThrow(/capture/i);
   });
+
+  it("fails closed unless personal BMW access is complete and local-development only", () => {
+    expect(() =>
+      readServerEnvironment({ ...baseEnvironment, BMW_PERSONAL_ENABLED: "true" })
+    ).toThrow(/personal BMW/i);
+    expect(() =>
+      readServerEnvironment({
+        ...baseEnvironment,
+        APP_ENV: "test",
+        APP_BASE_URL: "http://127.0.0.1:3100",
+        BETTER_AUTH_URL: "http://127.0.0.1:3100",
+        BMW_PROVIDER: "personal",
+        BMW_PERSONAL_ENABLED: "true",
+        BMW_ALLOWED_OWNER_EMAIL: "owner@example.invalid",
+        BMW_PERSONAL_CLIENT_ID: "synthetic-client",
+        BMW_STREAMING_USERNAME: "synthetic-stream",
+        BMW_ENCRYPTION_ACTIVE_VERSION: "1",
+        BMW_ENCRYPTION_KEYS: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      })
+    ).toThrow(/local development/i);
+  });
 });

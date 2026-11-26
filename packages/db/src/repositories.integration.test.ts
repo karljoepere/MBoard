@@ -32,11 +32,10 @@ const administrator = randomUUID();
 const archiveOwner = randomUUID();
 const concurrentOwner = randomUUID();
 
-const minimalVehicle = (nickname: string): VehicleWrite => ({
-  nickname,
+const minimalVehicle = (model: string): VehicleWrite => ({
   registrationNumber: null,
   vin: null,
-  model: null,
+  model,
   chassis: null,
   modelYear: null,
   engine: null,
@@ -98,7 +97,7 @@ describe("tenant-scoped garage repositories and RLS", () => {
     const vehicleA = await garage.create(ownerA, minimalVehicle("A car"));
     const vehicleB = await garage.create(ownerB, minimalVehicle("B car"));
 
-    expect(vehicleA.model).toBeNull();
+    expect(vehicleA.model).toBe("A car");
     expect(vehicleA.acquisitionKm).toBeNull();
     expect(await garage.find(ownerA, vehicleB.id)).toBeNull();
     expect(await garage.update(ownerA, vehicleB.id, minimalVehicle("forged"))).toBeNull();
@@ -110,7 +109,7 @@ describe("tenant-scoped garage repositories and RLS", () => {
       ...minimalVehicle("A car updated"),
       acquisitionKm: 0
     });
-    expect(updatedA?.nickname).toBe("A car updated");
+    expect(updatedA?.model).toBe("A car updated");
     expect(updatedA?.acquisitionKm).toBe(0);
     const secondA = await garage.create(ownerA, minimalVehicle("A second car"));
     expect(await garage.select(ownerA, secondA.id)).toBe(true);

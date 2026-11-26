@@ -5,10 +5,9 @@ export type ApplicationPrincipal = {
 };
 
 export type VehicleWrite = {
-  nickname: string;
   registrationNumber: string | null;
   vin: string | null;
-  model: string | null;
+  model: string;
   chassis: string | null;
   modelYear: number | null;
   engine: string | null;
@@ -19,6 +18,15 @@ export type VehicleWrite = {
   acquisitionKm: number | null;
   acquisitionPriceEurCents: number | null;
 };
+
+export function vehicleSelectorLabel(
+  vehicle: Pick<VehicleRecord, "id" | "model" | "registrationNumber" | "modelYear">
+): string {
+  const distinction =
+    vehicle.registrationNumber ??
+    (vehicle.modelYear === null ? `vehicle ${vehicle.id.slice(0, 6)}` : String(vehicle.modelYear));
+  return `${vehicle.model} · ${distinction}`;
+}
 
 export type VehicleRecord = VehicleWrite & {
   id: string;

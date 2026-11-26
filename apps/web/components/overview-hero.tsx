@@ -4,17 +4,18 @@ import Link from "next/link";
 import { Card } from "@/components/ui/card";
 
 export function OverviewHero({
-  vehicle
+  vehicle,
+  connectionMode = "manual"
 }: {
   vehicle: {
-    nickname: string;
-    model: string | null;
+    model: string;
     chassis: string | null;
     modelYear: number | null;
     engine: string | null;
   };
+  connectionMode?: "manual" | "mock" | "personal";
 }) {
-  const identity = [vehicle.model, vehicle.chassis, vehicle.modelYear, vehicle.engine]
+  const identity = [vehicle.chassis, vehicle.modelYear, vehicle.engine]
     .filter((value) => value !== null)
     .join(" · ");
   return (
@@ -36,12 +37,16 @@ export function OverviewHero({
           Selected vehicle
         </p>
         <h2 className="mt-2 max-w-[85%] text-2xl font-bold tracking-tight sm:text-3xl">
-          {vehicle.nickname}
+          {vehicle.model}
         </h2>
         <p className="mt-1.5 text-sm text-muted">{identity || "Identity details not recorded"}</p>
         <div className="mt-4 inline-flex min-h-9 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-background/60 px-3 py-1.5 text-xs font-medium text-foreground">
           <RadioTower className="size-4 text-muted" aria-hidden="true" />
-          Manual mode
+          {connectionMode === "mock"
+            ? "Synthetic mock mode"
+            : connectionMode === "personal"
+              ? "Personal CarData mode"
+              : "Manual mode"}
         </div>
         <div className="mt-3">
           <Link

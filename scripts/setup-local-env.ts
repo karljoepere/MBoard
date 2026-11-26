@@ -28,9 +28,13 @@ if ((await exists(developmentPath)) || (await exists(testPath))) {
 const migratorUser = "mboard_migrator";
 const runtimeUser = "mboard_app";
 const testRuntimeUser = "mboard_test_app";
+const workerUser = "mboard_worker";
+const testWorkerUser = "mboard_test_worker";
 const migratorPassword = secret();
 const runtimePassword = secret();
 const testRuntimePassword = secret();
+const workerPassword = secret();
+const testWorkerPassword = secret();
 const developmentAuthSecret = secret(48);
 const developmentInternalAuthSecret = secret(48);
 const testAuthSecret = secret(48);
@@ -60,8 +64,13 @@ const development = [
   `MBOARD_DB_RUNTIME_PASSWORD=${runtimePassword}`,
   `MBOARD_DB_TEST_RUNTIME_USER=${testRuntimeUser}`,
   `MBOARD_DB_TEST_RUNTIME_PASSWORD=${testRuntimePassword}`,
+  `MBOARD_DB_WORKER_USER=${workerUser}`,
+  `MBOARD_DB_WORKER_PASSWORD=${workerPassword}`,
+  `MBOARD_DB_TEST_WORKER_USER=${testWorkerUser}`,
+  `MBOARD_DB_TEST_WORKER_PASSWORD=${testWorkerPassword}`,
   `DATABASE_MIGRATION_URL=postgres://${migratorUser}:${encode(migratorPassword)}@127.0.0.1:54329/mboard_dev`,
   `DATABASE_URL=postgres://${runtimeUser}:${encode(runtimePassword)}@127.0.0.1:54329/mboard_dev`,
+  `DATABASE_WORKER_URL=postgres://${workerUser}:${encode(workerPassword)}@127.0.0.1:54329/mboard_dev`,
   ""
 ].join("\n");
 
@@ -73,8 +82,11 @@ const test = [
   `BETTER_AUTH_SECRET=${testAuthSecret}`,
   `MBOARD_INTERNAL_AUTH_SECRET=${testInternalAuthSecret}`,
   ...common,
+  `MBOARD_DB_WORKER_USER=${testWorkerUser}`,
+  `MBOARD_DB_WORKER_PASSWORD=${testWorkerPassword}`,
   `DATABASE_MIGRATION_URL=postgres://${migratorUser}:${encode(migratorPassword)}@127.0.0.1:54329/mboard_test`,
   `DATABASE_URL=postgres://${testRuntimeUser}:${encode(testRuntimePassword)}@127.0.0.1:54329/mboard_test`,
+  `DATABASE_WORKER_URL=postgres://${testWorkerUser}:${encode(testWorkerPassword)}@127.0.0.1:54329/mboard_test`,
   ""
 ].join("\n");
 
