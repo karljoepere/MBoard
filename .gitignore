@@ -26,6 +26,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
+apps/web/next-env.d.ts
 
 # Private archives and raw original documents, including accidental copies
 MBoard-private*.zip
