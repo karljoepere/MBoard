@@ -1,7 +1,7 @@
 import { DatabaseRateLimiter, IdentityRepository, InvitationRepository } from "@mboard/db";
 
 import { auth } from "@/lib/auth";
-import { apiError, invalidRequest, requestAddress } from "@/lib/server/api";
+import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
 import { database } from "@/lib/server/database";
 import { getServerEnvironment } from "@/lib/server/env";
 import { invitationRegistrationSchema } from "@/lib/server/validation";
@@ -12,10 +12,12 @@ const identities = new IdentityRepository(database.db);
 
 export async function POST(request: Request): Promise<Response> {
   const environment = getServerEnvironment();
+  const originRejection = rejectUntrustedMutationOrigin(request);
+  if (originRejection) return originRejection;
   try {
     const body = invitationRegistrationSchema.parse(await request.json());
     const allowed = await limiter.take({
-      key: requestAddress(request),
+      key: body.email,
       bucket: "invitation-registration",
       max: 5,
       windowSeconds: 60
@@ -38,6 +40,7 @@ export async function POST(request: Request): Promise<Response> {
 
     let userId: string | undefined;
     try {
+      await identities.deleteUnadmittedRegistrationByEmail(body.email);
       const result = await auth.api.signUpEmail({
         body: {
           callbackURL: `${environment.APP_BASE_URL}/login?verified=1`,
@@ -55,7 +58,7 @@ export async function POST(request: Request): Promise<Response> {
         now: new Date()
       });
       if (!consumed) {
-        await identities.deleteUnverifiedRegistration(userId);
+        await identities.deleteUnadmittedRegistration(userId);
         return apiError(
           409,
           "registration_conflict",
@@ -67,7 +70,7 @@ export async function POST(request: Request): Promise<Response> {
         { status: 201 }
       );
     } catch {
-      if (userId) await identities.deleteUnverifiedRegistration(userId);
+      if (userId) await identities.deleteUnadmittedRegistration(userId);
       await invitations.release(reservation.redemptionId);
       return apiError(
         400,

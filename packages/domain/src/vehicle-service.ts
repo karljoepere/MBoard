@@ -41,6 +41,11 @@ export type OdometerRecord = {
   createdAt: Date;
 };
 
+export type OdometerWriteResult = {
+  reading: OdometerRecord;
+  created: boolean;
+};
+
 export interface GarageRepositoryPort {
   list(ownerId: string, includeArchived?: boolean): Promise<VehicleRecord[]>;
   find(ownerId: string, vehicleId: string): Promise<VehicleRecord | null>;
@@ -57,7 +62,7 @@ export interface OdometerRepositoryPort {
     vehicleId: string;
     km: number;
     measuredAt: Date;
-  }): Promise<OdometerRecord | null>;
+  }): Promise<OdometerWriteResult | null>;
   history(ownerId: string, vehicleId: string): Promise<OdometerRecord[]>;
   latestApplicable(ownerId: string, vehicleId: string): Promise<OdometerRecord | null>;
 }

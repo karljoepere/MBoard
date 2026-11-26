@@ -15,12 +15,48 @@ const environmentSchema = z
   })
   .superRefine((value, context) => {
     const runtime = new URL(value.DATABASE_URL);
-    if (value.APP_ENV === "test" && !runtime.pathname.endsWith("_test")) {
-      context.addIssue({
-        code: "custom",
-        message: "Test DATABASE_URL must target a database whose name ends in _test.",
-        path: ["DATABASE_URL"]
-      });
+    const migration = value.DATABASE_MIGRATION_URL
+      ? new URL(value.DATABASE_MIGRATION_URL)
+      : undefined;
+    if (value.APP_ENV === "test") {
+      if (runtime.pathname !== "/mboard_test") {
+        context.addIssue({
+          code: "custom",
+          message: "Test DATABASE_URL must target the exact mboard_test database.",
+          path: ["DATABASE_URL"]
+        });
+      }
+      if (!migration || migration.pathname !== runtime.pathname) {
+        context.addIssue({
+          code: "custom",
+          message: "Test migration and runtime URLs must target the same mboard_test database.",
+          path: ["DATABASE_MIGRATION_URL"]
+        });
+      }
+      if (
+        migration &&
+        (migration.hostname !== runtime.hostname || migration.port !== runtime.port)
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "Test migration and runtime URLs must use the same database endpoint.",
+          path: ["DATABASE_MIGRATION_URL"]
+        });
+      }
+      if (migration && migration.username === runtime.username) {
+        context.addIssue({
+          code: "custom",
+          message: "Test migration and runtime database roles must be distinct.",
+          path: ["DATABASE_MIGRATION_URL"]
+        });
+      }
+      if (!["127.0.0.1", "localhost", "::1"].includes(runtime.hostname)) {
+        context.addIssue({
+          code: "custom",
+          message: "Milestone 2 test databases must use the local loopback endpoint.",
+          path: ["DATABASE_URL"]
+        });
+      }
     }
     if (value.APP_ENV === "production" && ["localhost", "127.0.0.1"].includes(runtime.hostname)) {
       context.addIssue({

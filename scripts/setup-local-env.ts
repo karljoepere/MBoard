@@ -31,25 +31,28 @@ const testRuntimeUser = "mboard_test_app";
 const migratorPassword = secret();
 const runtimePassword = secret();
 const testRuntimePassword = secret();
-const authSecret = secret(48);
-const internalAuthSecret = secret(48);
+const developmentAuthSecret = secret(48);
+const developmentInternalAuthSecret = secret(48);
+const testAuthSecret = secret(48);
+const testInternalAuthSecret = secret(48);
 
 const encode = encodeURIComponent;
 const common = [
-  "APP_BASE_URL=http://localhost:3000",
-  "BETTER_AUTH_URL=http://localhost:3000",
-  `BETTER_AUTH_SECRET=${authSecret}`,
-  `MBOARD_INTERNAL_AUTH_SECRET=${internalAuthSecret}`,
   "EMAIL_DELIVERY_MODE=capture",
   "EMAIL_FROM=MBoard Local <no-reply@mboard.local>",
   "BMW_PROVIDER=mock",
   "BMW_PERSONAL_ENABLED=false",
+  "TRUST_PROXY_HEADERS=false",
   "TZ=Europe/Tallinn"
 ];
 
 const development = [
   "# Generated locally by pnpm db:setup. Never commit this file.",
   "APP_ENV=development",
+  "APP_BASE_URL=http://localhost:3000",
+  "BETTER_AUTH_URL=http://localhost:3000",
+  `BETTER_AUTH_SECRET=${developmentAuthSecret}`,
+  `MBOARD_INTERNAL_AUTH_SECRET=${developmentInternalAuthSecret}`,
   ...common,
   `MBOARD_DB_MIGRATOR_USER=${migratorUser}`,
   `MBOARD_DB_MIGRATOR_PASSWORD=${migratorPassword}`,
@@ -65,6 +68,10 @@ const development = [
 const test = [
   "# Generated locally by pnpm db:setup. Never commit this file.",
   "APP_ENV=test",
+  "APP_BASE_URL=http://127.0.0.1:3100",
+  "BETTER_AUTH_URL=http://127.0.0.1:3100",
+  `BETTER_AUTH_SECRET=${testAuthSecret}`,
+  `MBOARD_INTERNAL_AUTH_SECRET=${testInternalAuthSecret}`,
   ...common,
   `DATABASE_MIGRATION_URL=postgres://${migratorUser}:${encode(migratorPassword)}@127.0.0.1:54329/mboard_test`,
   `DATABASE_URL=postgres://${testRuntimeUser}:${encode(testRuntimePassword)}@127.0.0.1:54329/mboard_test`,

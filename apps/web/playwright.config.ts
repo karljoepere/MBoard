@@ -9,23 +9,31 @@ loadEnvironment({
 });
 
 const localChannel = process.env.PLAYWRIGHT_CHANNEL;
+const testBaseUrl = "http://127.0.0.1:3100";
+if (process.env.APP_ENV !== "test") throw new Error("Playwright requires APP_ENV=test.");
+if (new URL(process.env.DATABASE_URL ?? "http://invalid").pathname !== "/mboard_test") {
+  throw new Error("Playwright requires the isolated mboard_test runtime database.");
+}
+process.env.APP_BASE_URL = testBaseUrl;
+process.env.BETTER_AUTH_URL = testBaseUrl;
 
 export default defineConfig({
   expect: { timeout: 5_000 },
   fullyParallel: false,
   reporter: "list",
   testDir: "./e2e",
+  workers: 4,
   use: {
-    baseURL: "http://localhost:3000",
+    baseURL: testBaseUrl,
     ...(localChannel ? { channel: localChannel } : {}),
     screenshot: "only-on-failure",
     trace: "retain-on-failure"
   },
   webServer: {
-    command: "pnpm dev",
-    reuseExistingServer: !process.env.CI,
+    command: "pnpm dev:test",
+    reuseExistingServer: false,
     timeout: 120_000,
-    url: "http://localhost:3000"
+    url: testBaseUrl
   },
   projects: [
     {

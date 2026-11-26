@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import { readServerEnvironment } from "./env";
+
+const baseEnvironment = {
+  APP_ENV: "development",
+  APP_BASE_URL: "http://127.0.0.1:3000",
+  BETTER_AUTH_URL: "http://127.0.0.1:3000",
+  BETTER_AUTH_SECRET: "development-auth-secret-with-more-than-32-characters",
+  DATABASE_URL: "postgres://runtime:password@127.0.0.1:54329/mboard_dev",
+  EMAIL_DELIVERY_MODE: "capture",
+  EMAIL_FROM: "MBoard Local <no-reply@mboard.local>",
+  MBOARD_INTERNAL_AUTH_SECRET: "development-internal-secret-with-more-than-32-characters",
+  TRUST_PROXY_HEADERS: "false"
+} as const;
+
+describe("server environment security boundaries", () => {
+  it("requires loopback URLs whenever secret-bearing email capture is enabled", () => {
+    expect(() =>
+      readServerEnvironment({ ...baseEnvironment, APP_BASE_URL: "http://192.0.2.10:3000" })
+    ).toThrow(/loopback/i);
+    expect(() =>
+      readServerEnvironment({ ...baseEnvironment, BETTER_AUTH_URL: "http://0.0.0.0:3000" })
+    ).toThrow(/loopback/i);
+  });
+
+  it("derives effective test secrets distinct from development without rotating local files", () => {
+    const development = readServerEnvironment(baseEnvironment);
+    const test = readServerEnvironment({
+      ...baseEnvironment,
+      APP_ENV: "test",
+      APP_BASE_URL: "http://127.0.0.1:3100",
+      BETTER_AUTH_URL: "http://127.0.0.1:3100"
+    });
+    expect(test.BETTER_AUTH_SECRET).not.toBe(development.BETTER_AUTH_SECRET);
+    expect(test.MBOARD_INTERNAL_AUTH_SECRET).not.toBe(development.MBOARD_INTERNAL_AUTH_SECRET);
+  });
+
+  it("refuses forwarded IP trust without an explicit proxy allowlist", () => {
+    expect(() =>
+      readServerEnvironment({ ...baseEnvironment, TRUST_PROXY_HEADERS: "true" })
+    ).toThrow(/proxy CIDRs/i);
+  });
+
+  it("refuses production email capture even on a loopback URL", () => {
+    expect(() =>
+      readServerEnvironment({
+        ...baseEnvironment,
+        APP_ENV: "production",
+        APP_BASE_URL: "https://localhost:3000",
+        BETTER_AUTH_URL: "https://localhost:3000"
+      })
+    ).toThrow(/capture/i);
+  });
+});

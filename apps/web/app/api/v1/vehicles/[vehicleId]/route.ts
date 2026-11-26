@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiError, invalidRequest } from "@/lib/server/api";
+import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
 import { currentPrincipal } from "@/lib/server/session";
 import { vehicleService } from "@/lib/server/services";
 import { vehicleWriteSchema } from "@/lib/server/validation";
@@ -14,6 +14,8 @@ export async function PATCH(
 ): Promise<Response> {
   const principal = await currentPrincipal();
   if (!principal) return apiError(401, "unauthorized", "Sign in is required.");
+  const originRejection = rejectUntrustedMutationOrigin(request);
+  if (originRejection) return originRejection;
   const id = await vehicleId(context);
   if (!id.success) return apiError(400, "invalid_request", "Invalid vehicle identifier.");
   try {
@@ -27,11 +29,13 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ vehicleId: string }> }
 ): Promise<Response> {
   const principal = await currentPrincipal();
   if (!principal) return apiError(401, "unauthorized", "Sign in is required.");
+  const originRejection = rejectUntrustedMutationOrigin(request);
+  if (originRejection) return originRejection;
   const id = await vehicleId(context);
   if (!id.success) return apiError(400, "invalid_request", "Invalid vehicle identifier.");
   if (!(await vehicleService.archive(principal, id.data)))

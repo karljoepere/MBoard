@@ -17,7 +17,9 @@ const accounts = [
   { email: "e2e-isolation-owner-desktop@example.invalid", vehicle: true },
   { email: "e2e-isolation-owner-mobile@example.invalid", vehicle: true },
   { email: "e2e-isolation-attacker-desktop@example.invalid", vehicle: false },
-  { email: "e2e-isolation-attacker-mobile@example.invalid", vehicle: false }
+  { email: "e2e-isolation-attacker-mobile@example.invalid", vehicle: false },
+  { email: "e2e-security-desktop@example.invalid", vehicle: false },
+  { email: "e2e-security-mobile@example.invalid", vehicle: false }
 ] as const;
 
 async function main() {
@@ -30,6 +32,10 @@ async function main() {
           "x-real-ip": "192.0.2.20"
         })
       });
+      await database.pool.query(
+        "update users set application_access_enabled = true where id = $1",
+        [result.user.id]
+      );
       const verificationRows = await database.pool.query<{ action_url: string }>(
         "select action_url from development_emails where recipient = $1 and purpose = 'email-verification' order by created_at desc limit 1",
         [account.email]

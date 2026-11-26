@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiError, invalidRequest } from "@/lib/server/api";
+import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
 import { currentPrincipal } from "@/lib/server/session";
 import { vehicleService } from "@/lib/server/services";
 import { odometerWriteSchema } from "@/lib/server/validation";
@@ -21,16 +21,21 @@ export async function POST(
 ): Promise<Response> {
   const principal = await currentPrincipal();
   if (!principal) return apiError(401, "unauthorized", "Sign in is required.");
+  const originRejection = rejectUntrustedMutationOrigin(request);
+  if (originRejection) return originRejection;
   const id = z.uuid().safeParse((await context.params).vehicleId);
   if (!id.success) return apiError(400, "invalid_request", "Invalid vehicle identifier.");
   try {
     const input = odometerWriteSchema.parse(await request.json());
-    const reading = await vehicleService.addManualOdometer(principal, {
+    const result = await vehicleService.addManualOdometer(principal, {
       vehicleId: id.data,
       ...input
     });
-    if (!reading) return apiError(404, "not_found", "Vehicle not found.");
-    return Response.json({ data: reading }, { status: 201 });
+    if (!result) return apiError(404, "not_found", "Vehicle not found.");
+    return Response.json(
+      { data: result.reading, meta: { duplicate: !result.created } },
+      { status: result.created ? 201 : 200 }
+    );
   } catch (error) {
     return invalidRequest(error);
   }

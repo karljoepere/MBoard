@@ -27,13 +27,14 @@ if (environment.APP_ENV === "production")
 
 async function main() {
   try {
+    const identities = new IdentityRepository(database.db);
+    await identities.deleteUnadmittedRegistrationByEmail(input.email);
     const result = await auth.api.signUpEmail({
       body: { email: input.email, name: input.name, password: input.password },
       headers: new Headers({ "x-mboard-internal-auth": environment.MBOARD_INTERNAL_AUTH_SECRET })
     });
-    const identities = new IdentityRepository(database.db);
     if (!(await identities.promoteFirstAdministrator(result.user.id))) {
-      await identities.deleteUnverifiedRegistration(result.user.id);
+      await identities.deleteUnadmittedRegistration(result.user.id);
       throw new Error("An administrator already exists; bootstrap refused.");
     }
     process.stdout.write(

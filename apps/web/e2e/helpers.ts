@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 export const e2ePassword = "E2E-synthetic-password-123";
 
 export function accountEmail(
-  kind: "isolation-attacker" | "isolation-owner" | "shell" | "workflow",
+  kind: "isolation-attacker" | "isolation-owner" | "security" | "shell" | "workflow",
   testInfo: TestInfo
 ): string {
   return `e2e-${kind}-${testInfo.project.name}@example.invalid`;

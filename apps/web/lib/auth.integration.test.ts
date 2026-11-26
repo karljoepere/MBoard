@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   createDatabase,
   DevelopmentEmailRepository,
+  IdentityRepository,
   InvitationRepository,
   users
 } from "@mboard/db";
@@ -19,6 +20,7 @@ if (!migrationUrl) throw new Error("Auth integration tests require DATABASE_MIGR
 const administrative = createDatabase(migrationUrl);
 const invitations = new InvitationRepository(database.db);
 const emails = new DevelopmentEmailRepository(database.db);
+const identities = new IdentityRepository(database.db);
 
 function authRequest(path: string, body?: unknown, cookie?: string, internal = false) {
   const headers = new Headers();
@@ -37,6 +39,23 @@ afterAll(async () => {
 });
 
 describe("invite-only Better Auth flow", () => {
+  it("rejects registration requests without the configured same Origin", async () => {
+    const response = await registerInvitation(
+      new Request(`${environment.APP_BASE_URL}/api/v1/auth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://attacker.invalid" },
+        body: JSON.stringify({
+          email: "origin-rejection@example.invalid",
+          name: "Rejected Origin",
+          password: "Synthetic-password-123",
+          token: "a".repeat(43)
+        })
+      })
+    );
+    expect(response.status).toBe(403);
+    expect((await response.json()).error.code).toBe("invalid_origin");
+  });
+
   it("blocks the public signup endpoint even when called directly", async () => {
     const response = await auth.handler(
       authRequest("/sign-up/email", {
@@ -55,7 +74,8 @@ describe("invite-only Better Auth flow", () => {
       email: "auth-inviter@example.invalid",
       emailVerified: true,
       name: "Synthetic Auth Inviter",
-      role: "administrator"
+      role: "administrator",
+      applicationAccessEnabled: true
     });
     const invitation = await invitations.issue({
       email: "auth-invitee@example.invalid",
@@ -66,7 +86,10 @@ describe("invite-only Better Auth flow", () => {
     const registration = await registerInvitation(
       new Request(`${environment.APP_BASE_URL}/api/v1/auth/register`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-real-ip": "192.0.2.10" },
+        headers: {
+          "content-type": "application/json",
+          origin: environment.APP_BASE_URL
+        },
         body: JSON.stringify({
           email: invitation.email,
           name: "Synthetic Auth Invitee",
@@ -80,7 +103,10 @@ describe("invite-only Better Auth flow", () => {
     const replay = await registerInvitation(
       new Request(`${environment.APP_BASE_URL}/api/v1/auth/register`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-real-ip": "192.0.2.11" },
+        headers: {
+          "content-type": "application/json",
+          origin: environment.APP_BASE_URL
+        },
         body: JSON.stringify({
           email: invitation.email,
           name: "Replay",
@@ -151,5 +177,61 @@ describe("invite-only Better Auth flow", () => {
       })
     );
     expect(newPasswordLogin.status).toBe(200);
+  });
+
+  it("blocks a verified orphan account and safely replaces it on an invitation retry", async () => {
+    const email = "interrupted-route@example.invalid";
+    const password = "Synthetic-password-123";
+    const pending = await auth.api.signUpEmail({
+      body: { email, name: "Interrupted Registration", password },
+      headers: new Headers({
+        "x-mboard-internal-auth": environment.MBOARD_INTERNAL_AUTH_SECRET
+      })
+    });
+    const pendingMessages = await emails.list(email);
+    const pendingVerification = pendingMessages.find(
+      (message) => message.purpose === "email-verification"
+    );
+    expect(pendingVerification).toBeDefined();
+    await auth.handler(new Request(pendingVerification!.actionUrl, { redirect: "manual" }));
+    expect(await identities.getPrincipal(pending.user.id)).toBeNull();
+    const blocked = await auth.handler(
+      authRequest("/sign-in/email", { email, password, rememberMe: true })
+    );
+    expect(blocked.status).toBe(401);
+
+    const inviterId = randomUUID();
+    await administrative.db.insert(users).values({
+      id: inviterId,
+      email: "retry-inviter@example.invalid",
+      emailVerified: true,
+      name: "Synthetic Retry Inviter",
+      role: "administrator",
+      applicationAccessEnabled: true
+    });
+    const invitation = await invitations.issue({
+      email,
+      expiresAt: new Date(Date.now() + 60_000),
+      inviterUserId: inviterId
+    });
+    const retried = await registerInvitation(
+      new Request(`${environment.APP_BASE_URL}/api/v1/auth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: environment.APP_BASE_URL },
+        body: JSON.stringify({
+          email,
+          name: "Retried Registration",
+          password,
+          token: invitation.token
+        })
+      })
+    );
+    expect(retried.status).toBe(201);
+    const replacement = await administrative.pool.query<{
+      id: string;
+      application_access_enabled: boolean;
+    }>("select id, application_access_enabled from users where email = $1", [email]);
+    expect(replacement.rows[0]?.id).not.toBe(pending.user.id);
+    expect(replacement.rows[0]?.application_access_enabled).toBe(true);
   });
 });

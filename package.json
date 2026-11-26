@@ -17,7 +17,7 @@
     "db:migrate": "node --env-file=.env.local --import tsx packages/db/src/cli/migrate.ts",
     "db:seed": "node --env-file=.env.local --import tsx packages/db/src/cli/seed.ts",
     "db:setup": "node --import tsx scripts/setup-local-env.ts",
-    "db:up": "docker compose --env-file .env.local up -d postgres",
+    "db:up": "docker compose --env-file .env.local up -d --wait postgres",
     "dev": "pnpm --filter @mboard/web dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

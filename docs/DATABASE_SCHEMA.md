@@ -50,13 +50,15 @@ Indexes: owner/vehicle + date, type/status, source external IDs, job claim statu
 Committed migrations in `packages/db/migrations` implement only:
 
 - Better Auth `users`, `sessions`, `accounts`, and `verifications`, with database UUID defaults and the supported core columns;
-- `user_profiles` (locale/timezone) and server-owned `users.role`;
+- `user_profiles` (locale/timezone), server-owned `users.role`, and denied-by-default `users.application_access_enabled` admission state;
 - `invitations` with normalized intended email, unique SHA-256 token hash, expiry/revocation/consumption pairs, and leased redemption reservation;
 - `vehicles` with nullable unknown identity/acquisition fields, EUR cents, local acquisition date, archive timestamp, per-owner VIN uniqueness, and `(owner_id,id)` uniqueness;
 - `selected_vehicle_preferences` with a composite FK back to the same owner/vehicle;
-- append-only `odometer_readings` with kilometres, UTC measurement timestamp, source, precision, and explicit review status;
+- append-only `odometer_readings` with kilometres, UTC measurement timestamp, source, precision, explicit review status, and an exact-submission uniqueness key;
 - minimal safe `audit_records`, development-only email capture, and database-backed sensitive-endpoint rate-limit buckets.
 
 The migration creates default profiles via trigger. It enables and forces RLS for vehicles, selections, and odometer readings using transaction-local `mboard.owner_id`; runtime roles are not table owners. No BMW, telemetry, expense, maintenance, file, guest, or future-module tables were added.
 
-Migration `0001_complete_bucky.sql` is a forward compatibility fix discovered by integration testing: Better Auth PostgreSQL UUID mode delegates ID generation to database defaults, so UUID defaults were added to all four core auth tables. Both empty-database migration and the upgrade path were applied locally without deleting development data.
+Migration `0001_complete_bucky.sql` is a forward compatibility fix discovered by integration testing: Better Auth PostgreSQL UUID mode delegates ID generation to database defaults, so UUID defaults were added to all four core auth tables.
+
+Migration `0002_magical_bastion.sql` adds explicit application admission and exact odometer replay uniqueness without rewriting prior migrations. It backfills already reviewed local accounts as admitted, while future users default denied until invitation consumption or administrator bootstrap. It also revokes the original blanket runtime table DML and grants explicit privileges. RLS still covers only `vehicles`, `selected_vehicle_preferences`, and `odometer_readings`; the runtime can access server-only auth/invitation tables as required by Better Auth and application workflows. All three migrations were tested on an empty database and the upgrade migration was applied locally without deleting development data.

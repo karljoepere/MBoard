@@ -1,6 +1,6 @@
 import { DatabaseRateLimiter, InvitationRepository } from "@mboard/db";
 
-import { apiError, invalidRequest, requestAddress } from "@/lib/server/api";
+import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
 import { database } from "@/lib/server/database";
 import { getServerEnvironment } from "@/lib/server/env";
 import { requireAdministrator } from "@/lib/server/session";
@@ -18,9 +18,11 @@ export async function GET(): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const administrator = await requireAdministrator();
   if (!administrator) return apiError(403, "forbidden", "Administrator permission is required.");
+  const originRejection = rejectUntrustedMutationOrigin(request);
+  if (originRejection) return originRejection;
   try {
     const allowed = await limiter.take({
-      key: `${administrator.userId}:${requestAddress(request)}`,
+      key: administrator.userId,
       bucket: "invitation-issuance",
       max: 10,
       windowSeconds: 60

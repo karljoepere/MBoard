@@ -1,6 +1,6 @@
 # Internal HTTP API — Milestone 2
 
-Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`.
+Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
 Authentication is the Better Auth HttpOnly session cookie. Vehicle ownership is never accepted from request bodies, query parameters, or headers. The server resolves the current user, refreshes their role from PostgreSQL, and passes only that trusted user ID into scoped repositories.
 
@@ -10,7 +10,7 @@ Authentication is the Better Auth HttpOnly session cookie. Vehicle ownership is 
 
 Body: `{ email, name, password, token }`. Registers the exact intended invitation recipient. Password length is 12–128 characters. The opaque invitation token is hashed before lookup and never stored raw. Returns `201` with `{ email, verificationRequired: true }`.
 
-The route applies a database-backed rate limit, atomically reserves an unexpired/unrevoked/unused invitation, invokes Better Auth's supported email signup, consumes the invitation once, and releases it on a normal failure. Direct `POST /api/auth/sign-up/email` calls without the server-only internal credential receive `403`.
+The route applies a database-backed email-keyed rate limit, atomically reserves an unexpired/unrevoked/unused invitation, removes only a prior unadmitted registration for the same email, and invokes Better Auth's supported email signup. New users default to `application_access_enabled=false`. Final consumption locks the invitation row, rechecks reservation/expiry/revocation/email, and atomically marks the invitation consumed and enables application access. A crash or failed/revoked/expired consumption can leave a Better Auth row and captured verification message, but that row cannot sign in or resolve a private application principal; a later valid reservation can safely retry. Direct `POST /api/auth/sign-up/email` calls without the server-only internal credential receive `403`.
 
 Better Auth endpoints under `/api/auth/*` provide login/logout, session listing/revocation, email verification, password reset request/reset, and password-change behavior. Password-reset completion revokes existing sessions.
 
@@ -50,22 +50,22 @@ Vehicle write body:
 }
 ```
 
-Unknown values remain `null`; zero is valid where the domain permits it. Selection requires the same owner and a non-archived vehicle. Archiving the selected vehicle transactionally chooses the owner's next active vehicle or clears the preference.
+Unknown values remain `null`; zero is valid where the domain permits it. Selection requires the same owner and a non-archived vehicle. Per-owner advisory transaction locks serialize selection and archive operations. Archiving a non-selected vehicle preserves the current preference; archiving the selected vehicle deterministically chooses the oldest remaining active vehicle, or clears the preference when none remains.
 
 ## Manual odometer
 
 - `GET /api/v1/vehicles/{vehicleId}/odometer-readings`
 - `POST /api/v1/vehicles/{vehicleId}/odometer-readings` — body `{ km, measuredAt }`, where `km` is a non-negative integer and `measuredAt` is an offset-bearing ISO timestamp.
 
-Every reading is appended with `manual` provenance and its own timestamp. A reading that decreases relative to the prior accepted observation or exceeds a later accepted observation is preserved with `needs_review`; it does not silently replace history or become the latest applicable reading.
+Every reading is append-only with `manual` provenance and its own timestamp. Measurements more than five minutes ahead of server time are rejected. The first successfully stored accepted value at a timestamp is authoritative; a different mileage at that exact timestamp is stored as `needs_review`. Exact repeated submissions are idempotent: the existing row is returned with HTTP `200` and `meta.duplicate=true` instead of adding history. A new row returns `201` and `meta.duplicate=false`. Legitimate historical values between accepted neighbors remain accepted; chronology conflicts are preserved as `needs_review` and excluded from the latest applicable reading.
 
 ## Status behavior
 
 - `400` invalid input/invitation
 - `401` missing or invalid authenticated session
-- `403` missing administrator permission or blocked public signup
+- `403` missing administrator permission, invalid mutation Origin, or blocked public signup
 - `404` resource unavailable within the current tenant (does not disclose cross-tenant existence)
 - `409` invitation registration finalization conflict
 - `429` rate limited
 
-No endpoint accepts `ownerId`, application role, or vehicle membership from a client.
+No endpoint accepts `ownerId`, application role, or vehicle membership from a client. Client-supplied `x-real-ip` is ignored. Forwarded IP interpretation is disabled unless an explicitly reviewed proxy CIDR configuration is enabled and the origin is network-restricted to that proxy.

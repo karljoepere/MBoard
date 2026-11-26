@@ -31,23 +31,32 @@ test("guessed cross-tenant IDs are denied by the versioned API", async ({ page }
 
   await page.context().clearCookies();
   await signIn(page, accountEmail("isolation-attacker", testInfo));
+  const origin = new URL(page.url()).origin;
   const ownResponse = await page.request.get("/api/v1/vehicles");
   expect(await ownResponse.json()).toEqual({ data: [] });
 
   const update = await page.request.patch(`/api/v1/vehicles/${foreignVehicleId}`, {
-    data: validVehicleWrite
+    data: validVehicleWrite,
+    headers: { origin }
   });
   expect(update.status()).toBe(404);
 
-  const archive = await page.request.delete(`/api/v1/vehicles/${foreignVehicleId}`);
+  const archive = await page.request.delete(`/api/v1/vehicles/${foreignVehicleId}`, {
+    headers: { origin }
+  });
   expect(archive.status()).toBe(404);
 
-  const select = await page.request.post(`/api/v1/vehicles/${foreignVehicleId}/select`);
+  const select = await page.request.post(`/api/v1/vehicles/${foreignVehicleId}/select`, {
+    headers: { origin }
+  });
   expect(select.status()).toBe(404);
 
   const odometerWrite = await page.request.post(
     `/api/v1/vehicles/${foreignVehicleId}/odometer-readings`,
-    { data: { km: 1, measuredAt: "2026-11-26T12:30:00.000Z" } }
+    {
+      data: { km: 1, measuredAt: "2026-11-26T12:30:00.000Z" },
+      headers: { origin }
+    }
   );
   expect(odometerWrite.status()).toBe(404);
 

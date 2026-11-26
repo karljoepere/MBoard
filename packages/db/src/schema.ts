@@ -34,6 +34,7 @@ export const users = pgTable(
     emailVerified: boolean("email_verified").default(false).notNull(),
     image: text("image"),
     role: appRole("role").default("member").notNull(),
+    applicationAccessEnabled: boolean("application_access_enabled").default(false).notNull(),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -239,6 +240,13 @@ export const odometerReadings = pgTable(
       table.ownerId,
       table.vehicleId,
       table.measuredAt
+    ),
+    uniqueIndex("odometer_manual_submission_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.provenance,
+      table.measuredAt,
+      table.km
     ),
     check("odometer_km_nonnegative", sql`${table.km} >= 0`)
   ]

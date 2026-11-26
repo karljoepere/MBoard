@@ -5,9 +5,10 @@
   "scripts": {
     "admin:bootstrap": "node --conditions=react-server --env-file=../../.env.local --import tsx scripts/bootstrap-admin.ts",
     "build": "dotenv run -f ../../.env.local -- next build",
-    "dev": "dotenv run -f ../../.env.local -- next dev",
+    "dev": "dotenv run -f ../../.env.local -- next dev --hostname 127.0.0.1 --port 3000",
+    "dev:test": "next dev --hostname 127.0.0.1 --port 3100",
     "e2e:seed": "node --conditions=react-server --env-file-if-exists=../../.env.test.local --import tsx e2e/seed.ts",
-    "start": "dotenv run -f ../../.env.local -- next start",
+    "start": "dotenv run -f ../../.env.local -- next start --hostname 127.0.0.1 --port 3000",
     "test:e2e": "playwright test",
     "typecheck": "tsc --project tsconfig.json"
   },

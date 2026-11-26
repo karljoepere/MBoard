@@ -1,6 +1,12 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { z } from "zod";
+
+function isLoopbackUrl(value: string): boolean {
+  const hostname = new URL(value).hostname;
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
+}
 
 const serverEnvironmentSchema = z
   .object({
@@ -12,9 +18,32 @@ const serverEnvironmentSchema = z
     EMAIL_DELIVERY_MODE: z.enum(["capture", "external"]),
     EMAIL_FROM: z.string().min(3),
     EMAIL_PROVIDER_API_KEY: z.string().min(1).optional(),
-    MBOARD_INTERNAL_AUTH_SECRET: z.string().min(32)
+    MBOARD_INTERNAL_AUTH_SECRET: z.string().min(32),
+    TRUST_PROXY_HEADERS: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    TRUSTED_PROXY_CIDRS: z.string().trim().optional()
   })
   .superRefine((value, context) => {
+    if (value.EMAIL_DELIVERY_MODE === "capture") {
+      for (const field of ["APP_BASE_URL", "BETTER_AUTH_URL"] as const) {
+        if (!isLoopbackUrl(value[field])) {
+          context.addIssue({
+            code: "custom",
+            message: "Captured authentication links require a loopback-only URL.",
+            path: [field]
+          });
+        }
+      }
+    }
+    if (value.TRUST_PROXY_HEADERS && !value.TRUSTED_PROXY_CIDRS) {
+      context.addIssue({
+        code: "custom",
+        message: "Trusted proxy CIDRs are required before forwarded IP headers can be used.",
+        path: ["TRUSTED_PROXY_CIDRS"]
+      });
+    }
     if (value.APP_ENV === "production") {
       if (value.EMAIL_DELIVERY_MODE !== "external") {
         context.addIssue({
@@ -44,7 +73,26 @@ export type ServerEnvironment = z.infer<typeof serverEnvironmentSchema>;
 
 let cached: ServerEnvironment | undefined;
 
+function deriveTestSecret(secret: string, purpose: string): string {
+  return createHash("sha256").update(`mboard-test:${purpose}:${secret}`).digest("base64url");
+}
+
+export function readServerEnvironment(
+  source: Record<string, string | undefined> = process.env
+): ServerEnvironment {
+  const value = serverEnvironmentSchema.parse(source);
+  if (value.APP_ENV !== "test") return value;
+  return {
+    ...value,
+    BETTER_AUTH_SECRET: deriveTestSecret(value.BETTER_AUTH_SECRET, "better-auth"),
+    MBOARD_INTERNAL_AUTH_SECRET: deriveTestSecret(
+      value.MBOARD_INTERNAL_AUTH_SECRET,
+      "internal-auth"
+    )
+  };
+}
+
 export function getServerEnvironment(): ServerEnvironment {
-  cached ??= serverEnvironmentSchema.parse(process.env);
+  cached ??= readServerEnvironment();
   return cached;
 }
