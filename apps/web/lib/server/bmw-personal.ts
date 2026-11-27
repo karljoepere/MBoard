@@ -8,7 +8,7 @@ import {
 
 import { getServerEnvironment } from "./env";
 
-export function personalBmwConfiguration(): {
+export function personalBmwConfiguration(beforeRestRequest?: () => Promise<void>): {
   provider: PersonalBmwCarDataProvider;
   keyring: CredentialKeyring;
   clientId: string;
@@ -25,7 +25,11 @@ export function personalBmwConfiguration(): {
     throw new Error("Personal BMW provider is disabled.");
   }
   return {
-    provider: new PersonalBmwCarDataProvider(environment.BMW_PERSONAL_CLIENT_ID),
+    provider: new PersonalBmwCarDataProvider(
+      environment.BMW_PERSONAL_CLIENT_ID,
+      fetch,
+      beforeRestRequest
+    ),
     keyring: parseCredentialKeyring(
       environment.BMW_ENCRYPTION_KEYS,
       environment.BMW_ENCRYPTION_ACTIVE_VERSION

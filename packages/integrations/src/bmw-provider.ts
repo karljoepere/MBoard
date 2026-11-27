@@ -52,6 +52,7 @@ export type BmwTokens = {
   accessTokenExpiresAt: Date;
   idTokenExpiresAt: Date;
   refreshTokenExpiresAt: Date;
+  refreshTokenReplaced: boolean;
   gcid: string;
   scope: string;
 };
@@ -78,7 +79,11 @@ export interface BmwProvider {
     authorization: Pick<BmwDeviceAuthorization, "deviceCode" | "codeVerifier" | "expiresAt">,
     now?: Date
   ): Promise<BmwTokens | { pending: true; slowDownSeconds: number }>;
-  refreshTokens?(refreshToken: string, now?: Date): Promise<BmwTokens>;
+  refreshTokens?(
+    refreshToken: string,
+    now?: Date,
+    previousRefreshExpiresAt?: Date
+  ): Promise<BmwTokens>;
   listVehicleMappings(accessToken: string): Promise<readonly BmwVehicleMapping[]>;
   getOrCreateContainer(
     accessToken: string,
@@ -97,6 +102,7 @@ export class BmwProviderError extends Error {
       | "expired_token"
       | "invalid_grant"
       | "rate_limited"
+      | "local_quota_exhausted"
       | "unauthorized"
       | "forbidden"
       | "provider_unavailable"
@@ -126,7 +132,7 @@ const deviceCodeResponseSchema = z.object({
 const tokenResponseSchema = z.object({
   access_token: z.string().min(1),
   id_token: z.string().min(1),
-  refresh_token: z.string().min(1),
+  refresh_token: z.string().min(1).optional(),
   expires_in: z.number().int().positive(),
   refresh_expires_in: z.number().int().positive().optional(),
   gcid: z.string().min(1),
@@ -165,10 +171,22 @@ function jwtExpiry(token: string): Date | null {
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > BMW_PERSONAL_POLICY.maximumResponseBytes) {
-    throw new BmwProviderError("invalid_response", "BMW response exceeded the size limit.");
+  if (!response.body)
+    throw new BmwProviderError("invalid_response", "BMW returned an empty response.");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > BMW_PERSONAL_POLICY.maximumResponseBytes) {
+      await reader.cancel();
+      throw new BmwProviderError("invalid_response", "BMW response exceeded the size limit.");
+    }
+    chunks.push(value);
   }
+  const text = Buffer.concat(chunks).toString("utf8");
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -185,35 +203,36 @@ function retryAfter(response: Response): number | undefined {
   return Number.isFinite(at) ? Math.max(0, Math.ceil((at - Date.now()) / 1_000)) : undefined;
 }
 
-function tokensFromResponse(value: unknown, now: Date, previousRefreshToken?: string): BmwTokens {
+function tokensFromResponse(
+  value: unknown,
+  now: Date,
+  previousRefreshToken?: string,
+  previousRefreshExpiresAt?: Date
+): BmwTokens {
   const parsed = tokenResponseSchema.safeParse(value);
-  if (!parsed.success) {
-    if (
-      previousRefreshToken &&
-      typeof value === "object" &&
-      value !== null &&
-      !Object.hasOwn(value, "refresh_token")
-    ) {
-      const withPrevious = tokenResponseSchema.safeParse({
-        ...value,
-        refresh_token: previousRefreshToken
-      });
-      if (withPrevious.success) return tokensFromResponse(withPrevious.data, now);
-    }
+  if (!parsed.success)
     throw new BmwProviderError("invalid_response", "BMW returned an incomplete token response.");
-  }
+  const refreshToken = parsed.data.refresh_token ?? previousRefreshToken;
+  if (!refreshToken)
+    throw new BmwProviderError("invalid_response", "BMW omitted the initial refresh token.");
+  const refreshTokenReplaced = parsed.data.refresh_token !== undefined;
   const accessTokenExpiresAt = new Date(now.getTime() + parsed.data.expires_in * 1_000);
   return {
     accessToken: parsed.data.access_token,
     idToken: parsed.data.id_token,
-    refreshToken: parsed.data.refresh_token,
+    refreshToken,
     accessTokenExpiresAt,
     idTokenExpiresAt: jwtExpiry(parsed.data.id_token) ?? accessTokenExpiresAt,
-    refreshTokenExpiresAt: new Date(
-      now.getTime() +
-        (parsed.data.refresh_expires_in ?? BMW_PERSONAL_POLICY.documentedRefreshTokenSeconds) *
-          1_000
-    ),
+    refreshTokenExpiresAt:
+      !refreshTokenReplaced && previousRefreshExpiresAt
+        ? previousRefreshExpiresAt
+        : new Date(
+            now.getTime() +
+              (parsed.data.refresh_expires_in ??
+                BMW_PERSONAL_POLICY.documentedRefreshTokenSeconds) *
+                1_000
+          ),
+    refreshTokenReplaced,
     gcid: parsed.data.gcid,
     scope: parsed.data.scope
   };
@@ -224,7 +243,8 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
 
   constructor(
     private readonly clientId: string,
-    private readonly transport: HttpTransport = fetch
+    private readonly transport: HttpTransport = fetch,
+    private readonly beforeRestRequest?: () => Promise<void>
   ) {
     if (!clientId) throw new Error("BMW personal client ID is required.");
   }
@@ -252,7 +272,8 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body,
-      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs),
+      redirect: "error"
     });
     if (!response.ok) throw this.httpError(response);
     const parsed = deviceCodeResponseSchema.safeParse(await boundedJson(response));
@@ -290,7 +311,8 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         code_verifier: authorization.codeVerifier
       }),
-      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs),
+      redirect: "error"
     });
     const value = await boundedJson(response);
     if (response.ok) return tokensFromResponse(value, now);
@@ -305,7 +327,11 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
     throw this.httpError(response);
   }
 
-  async refreshTokens(refreshToken: string, now = new Date()): Promise<BmwTokens> {
+  async refreshTokens(
+    refreshToken: string,
+    now = new Date(),
+    previousRefreshExpiresAt?: Date
+  ): Promise<BmwTokens> {
     const response = await this.transport(BMW_PERSONAL_ENDPOINTS.token, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
@@ -314,7 +340,8 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
         refresh_token: refreshToken,
         client_id: this.clientId
       }),
-      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs),
+      redirect: "error"
     });
     const value = await boundedJson(response);
     if (!response.ok) {
@@ -322,7 +349,7 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       if (error) throw new BmwProviderError("invalid_grant", "BMW requires reauthorization.");
       throw this.httpError(response);
     }
-    return tokensFromResponse(value, now, refreshToken);
+    return tokensFromResponse(value, now, refreshToken, previousRefreshExpiresAt);
   }
 
   async listVehicleMappings(accessToken: string): Promise<readonly BmwVehicleMapping[]> {
@@ -332,7 +359,12 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       ? value
       : record && Array.isArray(record.mappings)
         ? record.mappings
-        : [];
+        : (() => {
+            throw new BmwProviderError(
+              "invalid_response",
+              "BMW returned invalid vehicle mappings."
+            );
+          })();
     return list.flatMap((item): BmwVehicleMapping[] => {
       const itemRecord = asRecord(item);
       if (!itemRecord) return [];
@@ -356,7 +388,9 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       ? value
       : record && Array.isArray(record.containers)
         ? record.containers
-        : [];
+        : (() => {
+            throw new BmwProviderError("invalid_response", "BMW returned invalid containers.");
+          })();
     const containers = rawContainers.flatMap((item): BmwContainer[] => {
       const itemRecord = asRecord(item);
       if (!itemRecord) return [];
@@ -436,7 +470,9 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
         ? record.telematicData
         : Array.isArray(value)
           ? value
-          : [];
+          : (() => {
+              throw new BmwProviderError("invalid_response", "BMW returned an invalid snapshot.");
+            })();
     const measurements = rawData.flatMap((item): ProviderMeasurement[] => {
       const itemRecord = asRecord(item);
       if (!itemRecord) return [];
@@ -462,6 +498,11 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
         }
       ];
     });
+    if (rawData.length > 0 && measurements.length === 0)
+      throw new BmwProviderError(
+        "invalid_response",
+        "BMW returned an unrecognized snapshot payload."
+      );
     return { vin: normalizedVin, providerEnvelopeAt, measurements };
   }
 
@@ -475,6 +516,7 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
     init: RequestInit = {}
   ): Promise<unknown> {
     assertPersonalUrl(url, BMW_PERSONAL_ENDPOINTS.apiOrigin);
+    await this.beforeRestRequest?.();
     const response = await this.transport(url, {
       ...init,
       method: init.method ?? "GET",
@@ -485,7 +527,8 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
         "x-version": BMW_PERSONAL_POLICY.apiVersion,
         ...init.headers
       },
-      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs)
+      signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs),
+      redirect: "error"
     });
     if (!response.ok) throw this.httpError(response);
     return boundedJson(response);

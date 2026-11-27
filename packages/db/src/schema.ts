@@ -37,6 +37,8 @@ export const bmwConnectionStatus = pgEnum("bmw_connection_status", [
 export const bmwAuthorizationStatus = pgEnum("bmw_authorization_status", [
   "pending",
   "authorized",
+  "linking",
+  "linked",
   "denied",
   "expired",
   "cancelled",
@@ -370,6 +372,8 @@ export const bmwConnections = pgTable(
     idTokenExpiresAt: utcTimestamp("id_token_expires_at"),
     refreshTokenExpiresAt: utcTimestamp("refresh_token_expires_at"),
     tokenVersion: integer("token_version").default(0).notNull(),
+    stateVersion: integer("state_version").default(0).notNull(),
+    personalOwnerHash: text("personal_owner_hash"),
     streamStatus: bmwStreamStatus("stream_status").default("stopped").notNull(),
     leaseOwner: text("lease_owner"),
     leaseExpiresAt: utcTimestamp("lease_expires_at"),
@@ -384,12 +388,14 @@ export const bmwConnections = pgTable(
   },
   (table) => [
     unique("bmw_connections_owner_id_id_unique").on(table.ownerId, table.id),
+    unique("bmw_connections_owner_id_mode_unique").on(table.ownerId, table.id, table.providerMode),
     unique("bmw_connections_owner_mode_unique").on(table.ownerId, table.providerMode),
     uniqueIndex("bmw_connections_external_account_unique")
       .on(table.externalAccountHash)
       .where(sql`${table.externalAccountHash} is not null`),
     index("bmw_connections_lease_idx").on(table.status, table.leaseExpiresAt),
     check("bmw_connections_token_version_nonnegative", sql`${table.tokenVersion} >= 0`),
+    check("bmw_connections_state_version_nonnegative", sql`${table.stateVersion} >= 0`),
     check("bmw_connections_lease_generation_nonnegative", sql`${table.leaseGeneration} >= 0`),
     check(
       "bmw_connections_lease_pair",
@@ -410,13 +416,17 @@ export const bmwAuthorizationAttempts = pgTable(
     connectionId: uuid("connection_id").notNull(),
     intendedVehicleId: uuid("intended_vehicle_id").notNull(),
     status: bmwAuthorizationStatus("status").default("pending").notNull(),
-    encryptedDeviceCode: text("encrypted_device_code").notNull(),
-    encryptedCodeVerifier: text("encrypted_code_verifier").notNull(),
-    encryptedUserCode: text("encrypted_user_code").notNull(),
+    encryptedDeviceCode: text("encrypted_device_code"),
+    encryptedCodeVerifier: text("encrypted_code_verifier"),
+    encryptedUserCode: text("encrypted_user_code"),
     verificationUri: text("verification_uri").notNull(),
     pollIntervalSeconds: integer("poll_interval_seconds").notNull(),
     expiresAt: utcTimestamp("expires_at").notNull(),
     lastPolledAt: utcTimestamp("last_polled_at"),
+    nextPollAt: utcTimestamp("next_poll_at").notNull(),
+    pollClaimToken: uuid("poll_claim_token"),
+    pollClaimExpiresAt: utcTimestamp("poll_claim_expires_at"),
+    linkClaimToken: uuid("link_claim_token"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -442,6 +452,7 @@ export const bmwVehicleLinks = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     ownerId: uuid("owner_id").notNull(),
     vehicleId: uuid("vehicle_id").notNull(),
+    providerMode: bmwProviderMode("provider_mode").notNull(),
     connectionId: uuid("connection_id").notNull(),
     externalVin: text("external_vin").notNull(),
     containerId: text("container_id"),
@@ -457,9 +468,9 @@ export const bmwVehicleLinks = pgTable(
       name: "bmw_vehicle_links_owner_vehicle_fk"
     }).onDelete("restrict"),
     foreignKey({
-      columns: [table.ownerId, table.connectionId],
-      foreignColumns: [bmwConnections.ownerId, bmwConnections.id],
-      name: "bmw_vehicle_links_owner_connection_fk"
+      columns: [table.ownerId, table.connectionId, table.providerMode],
+      foreignColumns: [bmwConnections.ownerId, bmwConnections.id, bmwConnections.providerMode],
+      name: "bmw_vehicle_links_owner_connection_mode_fk"
     }).onDelete("cascade"),
     unique("bmw_vehicle_links_owner_vehicle_unique").on(table.ownerId, table.vehicleId),
     unique("bmw_vehicle_links_connection_vin_unique").on(table.connectionId, table.externalVin),
@@ -474,6 +485,7 @@ export const telemetryRaw = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     ownerId: uuid("owner_id").notNull(),
     vehicleId: uuid("vehicle_id").notNull(),
+    providerMode: bmwProviderMode("provider_mode").notNull(),
     source: telemetrySource("source").notNull(),
     sanitizedPayload: jsonb("sanitized_payload").notNull(),
     byteCount: integer("byte_count").notNull(),
@@ -506,6 +518,7 @@ export const telemetrySamples = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     ownerId: uuid("owner_id").notNull(),
     vehicleId: uuid("vehicle_id").notNull(),
+    providerMode: bmwProviderMode("provider_mode").notNull(),
     connectionId: uuid("connection_id"),
     descriptor: text("descriptor").notNull(),
     measuredAt: utcTimestamp("measured_at").notNull(),
@@ -529,14 +542,22 @@ export const telemetrySamples = pgTable(
       name: "telemetry_samples_owner_vehicle_fk"
     }).onDelete("restrict"),
     foreignKey({
-      columns: [table.ownerId, table.connectionId],
-      foreignColumns: [bmwConnections.ownerId, bmwConnections.id],
-      name: "telemetry_samples_owner_connection_fk"
+      columns: [table.ownerId, table.connectionId, table.providerMode],
+      foreignColumns: [bmwConnections.ownerId, bmwConnections.id, bmwConnections.providerMode],
+      name: "telemetry_samples_owner_connection_mode_fk"
     }).onDelete("restrict"),
     unique("telemetry_samples_owner_dedup_unique").on(
       table.ownerId,
       table.vehicleId,
+      table.providerMode,
       table.dedupKey
+    ),
+    unique("telemetry_samples_identity_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.providerMode,
+      table.descriptor,
+      table.id
     ),
     index("telemetry_samples_vehicle_descriptor_time_idx").on(
       table.ownerId,
@@ -557,19 +578,35 @@ export const telemetryLatest = pgTable(
   {
     ownerId: uuid("owner_id").notNull(),
     vehicleId: uuid("vehicle_id").notNull(),
+    providerMode: bmwProviderMode("provider_mode").notNull(),
     descriptor: text("descriptor").notNull(),
-    sampleId: uuid("sample_id")
-      .notNull()
-      .references(() => telemetrySamples.id, { onDelete: "restrict" }),
+    sampleId: uuid("sample_id").notNull(),
     measuredAt: utcTimestamp("measured_at").notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
   (table) => [
-    primaryKey({ columns: [table.ownerId, table.vehicleId, table.descriptor] }),
+    primaryKey({ columns: [table.ownerId, table.vehicleId, table.providerMode, table.descriptor] }),
     foreignKey({
       columns: [table.ownerId, table.vehicleId],
       foreignColumns: [vehicles.ownerId, vehicles.id],
       name: "telemetry_latest_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [
+        table.ownerId,
+        table.vehicleId,
+        table.providerMode,
+        table.descriptor,
+        table.sampleId
+      ],
+      foreignColumns: [
+        telemetrySamples.ownerId,
+        telemetrySamples.vehicleId,
+        telemetrySamples.providerMode,
+        telemetrySamples.descriptor,
+        telemetrySamples.id
+      ],
+      name: "telemetry_latest_sample_identity_fk"
     }).onDelete("restrict")
   ]
 );
@@ -579,6 +616,7 @@ export const telemetryAvailability = pgTable(
   {
     ownerId: uuid("owner_id").notNull(),
     vehicleId: uuid("vehicle_id").notNull(),
+    providerMode: bmwProviderMode("provider_mode").notNull(),
     descriptor: text("descriptor").notNull(),
     state: telemetryAvailabilityState("state").notNull(),
     observedAt: utcTimestamp("observed_at").notNull(),
@@ -587,7 +625,7 @@ export const telemetryAvailability = pgTable(
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
   (table) => [
-    primaryKey({ columns: [table.ownerId, table.vehicleId, table.descriptor] }),
+    primaryKey({ columns: [table.ownerId, table.vehicleId, table.providerMode, table.descriptor] }),
     foreignKey({
       columns: [table.ownerId, table.vehicleId],
       foreignColumns: [vehicles.ownerId, vehicles.id],
@@ -611,6 +649,9 @@ export const syncRuns = pgTable(
     leaseGeneration: integer("lease_generation"),
     attemptCount: integer("attempt_count").default(0).notNull(),
     nextAttemptAt: utcTimestamp("next_attempt_at"),
+    claimOwner: text("claim_owner"),
+    claimToken: uuid("claim_token"),
+    claimExpiresAt: utcTimestamp("claim_expires_at"),
     errorCode: text("error_code"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull()
   },
@@ -628,6 +669,26 @@ export const syncRuns = pgTable(
     index("sync_runs_claim_idx").on(table.status, table.nextAttemptAt, table.requestedAt),
     index("sync_runs_retention_idx").on(table.completedAt),
     check("sync_runs_attempt_nonnegative", sql`${table.attemptCount} >= 0`)
+  ]
+);
+
+export const bmwRestBudgets = pgTable(
+  "bmw_rest_budgets",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    windowStartedAt: utcTimestamp("window_started_at").notNull(),
+    used: integer("used").default(0).notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.ownerId, table.connectionId, table.windowStartedAt] }),
+    foreignKey({
+      columns: [table.ownerId, table.connectionId],
+      foreignColumns: [bmwConnections.ownerId, bmwConnections.id],
+      name: "bmw_rest_budgets_owner_connection_fk"
+    }).onDelete("cascade"),
+    check("bmw_rest_budgets_used_valid", sql`${table.used} between 0 and 50`)
   ]
 );
 

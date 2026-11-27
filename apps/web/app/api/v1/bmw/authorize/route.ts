@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { DatabaseRateLimiter } from "@mboard/db";
 import { encryptCredential } from "@mboard/integrations";
@@ -56,12 +56,15 @@ export async function POST(request: Request): Promise<Response> {
         configuration.streamingUsername,
         { ...context, kind: "streaming_username" },
         configuration.keyring
-      )
+      ),
+      personalOwnerHash: createHash("sha256")
+        .update(principal.email.trim().toLowerCase())
+        .digest("hex")
     });
     if (!connection) return apiError(404, "not_found", "Vehicle not found.");
     const authorization = await configuration.provider.initiateDeviceAuthorization();
     const attemptId = randomUUID();
-    await bmwConnectionRepository.saveAuthorizationAttempt({
+    const saved = await bmwConnectionRepository.saveAuthorizationAttempt({
       id: attemptId,
       ownerId: principal.userId,
       connectionId,
@@ -83,8 +86,15 @@ export async function POST(request: Request): Promise<Response> {
       ),
       verificationUri: authorization.verificationUri,
       pollIntervalSeconds: authorization.pollIntervalSeconds,
-      expiresAt: authorization.expiresAt
+      expiresAt: authorization.expiresAt,
+      expectedStateVersion: connection.stateVersion
     });
+    if (!saved)
+      return apiError(
+        409,
+        "authorization_superseded",
+        "BMW authorization was cancelled before it could be saved."
+      );
     return privateJson(
       {
         data: {

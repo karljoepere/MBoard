@@ -8,7 +8,11 @@ import { PageHeader } from "@/components/page-header";
 import { QuickActions } from "@/components/quick-actions";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { requirePrincipal } from "@/lib/server/session";
-import { bmwService, telemetryRepository, vehicleService } from "@/lib/server/services";
+import {
+  bmwConnectionRepository,
+  telemetryRepository,
+  vehicleService
+} from "@/lib/server/services";
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat("en-GB").format(value);
@@ -60,10 +64,15 @@ export default async function OverviewPage() {
       </>
     );
   }
-  const [latestOdometer, telemetry, connections] = await Promise.all([
+  const linkedConnection = await bmwConnectionRepository.getLinkedConnection(
+    principal.userId,
+    selected.id
+  );
+  const [latestOdometer, telemetry] = await Promise.all([
     vehicleService.latestOdometer(principal, selected.id),
-    telemetryRepository.latest(principal.userId, selected.id),
-    bmwService.list(principal)
+    linkedConnection
+      ? telemetryRepository.latest(principal.userId, selected.id, linkedConnection.providerMode)
+      : Promise.resolve([])
   ]);
   const byDescriptor = new Map(
     telemetry.map((measurement) => [measurement.descriptor, measurement])
@@ -72,7 +81,7 @@ export default async function OverviewPage() {
   const fuelPercent = byDescriptor.get(BMW_DESCRIPTORS.FUEL_PERCENT);
   const range = byDescriptor.get(BMW_DESCRIPTORS.REMAINING_RANGE);
   const voltage = byDescriptor.get(BMW_DESCRIPTORS.BATTERY_VOLTAGE);
-  const activeConnection = connections.find((connection) => connection.status !== "disconnected");
+  const activeConnection = linkedConnection?.status === "disconnected" ? null : linkedConnection;
   return (
     <>
       <PageHeader
@@ -99,9 +108,7 @@ export default async function OverviewPage() {
           label="Fuel remaining"
           value={fuel ? `${Number(fuel.normalizedValue).toLocaleString("en-GB")} L` : "Unavailable"}
           detail={
-            fuel
-              ? `${fuelPercent ? `${Number(fuelPercent.normalizedValue).toLocaleString("en-GB")}% · ` : ""}${measurementDetail(fuel.measuredAt, fuel.source)}`
-              : "No measurement recorded"
+            fuel ? measurementDetail(fuel.measuredAt, fuel.source) : "No measurement recorded"
           }
         />
         <MetricCard
@@ -125,7 +132,25 @@ export default async function OverviewPage() {
           }
         />
       </div>
-      <div data-testid="secondary-metrics" className="mt-2 grid gap-2 sm:grid-cols-2">
+      <div
+        data-testid="secondary-metrics"
+        className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
+      >
+        <MetricCard
+          secondary
+          icon={Fuel}
+          label="Fuel level"
+          value={
+            fuelPercent
+              ? `${Number(fuelPercent.normalizedValue).toLocaleString("en-GB")}%`
+              : "Unavailable"
+          }
+          detail={
+            fuelPercent
+              ? measurementDetail(fuelPercent.measuredAt, fuelPercent.source)
+              : "No measurement recorded"
+          }
+        />
         <MetricCard
           secondary
           icon={Wrench}

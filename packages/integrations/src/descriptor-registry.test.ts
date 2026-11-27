@@ -85,4 +85,30 @@ describe("BMW descriptor normalization", () => {
       reason: "unsupported_value_type"
     });
   });
+
+  it("quarantines future timestamps and keeps blank numeric text unavailable", () => {
+    expect(
+      normalizeMeasurement(
+        {
+          descriptor: BMW_DESCRIPTORS.ODOMETER,
+          measuredAt: "2026-11-26T10:06:00Z",
+          unit: "km",
+          value: 64_000
+        },
+        new Date("2026-11-26T10:00:00Z")
+      )
+    ).toMatchObject({ availability: "quarantined", reason: "future_measurement_timestamp" });
+    expect(
+      normalizeMeasurement({
+        descriptor: BMW_DESCRIPTORS.ODOMETER,
+        measuredAt: "2026-11-26T10:00:00Z",
+        unit: "km",
+        value: "   "
+      })
+    ).toMatchObject({
+      availability: "quarantined",
+      normalizedValue: null,
+      reason: "malformed_numeric_value"
+    });
+  });
 });

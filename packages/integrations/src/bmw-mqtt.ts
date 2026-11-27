@@ -10,11 +10,13 @@ export const BMW_MQTT_POLICY = {
   keepaliveSeconds: 30,
   maximumMessageBytes: 262_144,
   maximumPendingMessages: 32,
+  connectionTimeoutMs: 10_000,
+  shutdownTimeoutMs: 5_000,
   minimumReconnectMs: 65_000,
   maximumReconnectMs: 15 * 60_000
 } as const;
 
-type MqttClientLike = Pick<MqttClient, "on" | "once" | "subscribe" | "end">;
+type MqttClientLike = Pick<MqttClient, "on" | "once" | "removeListener" | "subscribe" | "end">;
 type ConnectFactory = (url: string, options: IClientOptions) => MqttClientLike;
 
 export type BmwMqttEnvelope = {
@@ -29,7 +31,7 @@ export function nextBmwReconnectDelay(attempt: number, random = Math.random): nu
     BMW_MQTT_POLICY.maximumReconnectMs,
     BMW_MQTT_POLICY.minimumReconnectMs * 2 ** exponent
   );
-  return Math.round(base * (0.8 + random() * 0.4));
+  return Math.min(BMW_MQTT_POLICY.maximumReconnectMs, Math.round(base * (1 + random() * 0.2)));
 }
 
 function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope {
@@ -56,7 +58,8 @@ function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope 
       : typeof record.messageTimestamp === "string"
         ? record.messageTimestamp
         : null;
-  const rawData = Array.isArray(record.data) ? record.data : [];
+  if (!Array.isArray(record.data)) throw new Error("BMW MQTT data array was missing.");
+  const rawData = record.data;
   const measurements = rawData.flatMap((item): ProviderMeasurement[] => {
     if (!item || typeof item !== "object") return [];
     const measurement = item as Record<string, unknown>;
@@ -66,8 +69,7 @@ function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope 
         : typeof measurement.technicalDescriptor === "string"
           ? measurement.technicalDescriptor
           : "";
-    const measuredAt =
-      typeof measurement.timestamp === "string" ? measurement.timestamp : providerEnvelopeAt;
+    const measuredAt = typeof measurement.timestamp === "string" ? measurement.timestamp : null;
     if (!descriptor || !measuredAt) return [];
     return [
       {
@@ -89,6 +91,7 @@ function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope 
 
 export class BmwMqttStream {
   private client: MqttClientLike | null = null;
+  private cleanupListeners: (() => void) | null = null;
   private pending = 0;
   private processing = Promise.resolve();
 
@@ -100,6 +103,7 @@ export class BmwMqttStream {
     vin: string;
     onEnvelope: (envelope: BmwMqttEnvelope) => Promise<void>;
     onError: (error: Error) => void;
+    signal?: AbortSignal;
   }): Promise<void> {
     if (this.client) throw new Error("BMW MQTT stream is already active.");
     const vin = input.vin.toUpperCase();
@@ -119,7 +123,7 @@ export class BmwMqttStream {
       queueQoSZero: false
     });
     this.client = client;
-    client.on("message", (receivedTopic: string, payload: Buffer) => {
+    const onMessage = (receivedTopic: string, payload: Buffer) => {
       if (receivedTopic !== topic) {
         input.onError(new Error("BMW MQTT message arrived on an unexpected topic."));
         return;
@@ -137,20 +141,58 @@ export class BmwMqttStream {
         .finally(() => {
           this.pending -= 1;
         });
-    });
-    client.on("error", (error: Error) => input.onError(error));
+    };
+    client.on("message", onMessage);
+    let active = true;
+    const report = (error: Error) => {
+      if (active) input.onError(error);
+    };
+    const onClose = () => report(new Error("BMW MQTT connection closed."));
+    const onOffline = () => report(new Error("BMW MQTT connection went offline."));
+    const onDisconnect = () => report(new Error("BMW MQTT broker disconnected the client."));
+    client.on("error", report);
+    client.on("close", onClose);
+    client.on("offline", onOffline);
+    client.on("disconnect", onDisconnect);
+    this.cleanupListeners = () => {
+      active = false;
+      client.removeListener("message", onMessage);
+      client.removeListener("error", report);
+      client.removeListener("close", onClose);
+      client.removeListener("offline", onOffline);
+      client.removeListener("disconnect", onDisconnect);
+    };
     await new Promise<void>((resolve, reject) => {
-      const fail = (error: Error) => reject(error);
-      client.once("error", fail);
-      client.once("connect", () => {
+      let settled = false;
+      const finish = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        input.signal?.removeEventListener("abort", aborted);
+        client.removeListener("error", fail);
+        client.removeListener("connect", connected);
+        callback();
+      };
+      const fail = (error: Error) => finish(() => reject(error));
+      const aborted = () => fail(new Error("BMW MQTT startup was cancelled."));
+      function connected() {
         client.subscribe(topic, { qos: BMW_MQTT_POLICY.qos }, (error, granted) => {
-          if (error) return reject(error);
+          if (error) return fail(error);
           if (!granted?.[0] || granted[0].qos === 128)
-            return reject(new Error("BMW MQTT subscription was rejected."));
-          resolve();
+            return fail(new Error("BMW MQTT subscription was rejected."));
+          finish(resolve);
         });
-      });
+      }
+      const timeout = setTimeout(
+        () => fail(new Error("BMW MQTT connection timed out.")),
+        BMW_MQTT_POLICY.connectionTimeoutMs
+      );
+      if (input.signal?.aborted) return aborted();
+      input.signal?.addEventListener("abort", aborted, { once: true });
+      client.once("error", fail);
+      client.once("connect", connected);
     }).catch(async (error: unknown) => {
+      active = false;
       await this.stop();
       throw error;
     });
@@ -160,9 +202,28 @@ export class BmwMqttStream {
     const client = this.client;
     this.client = null;
     if (!client) return;
-    await new Promise<void>((resolve, reject) =>
-      client.end(false, {}, (error) => (error ? reject(error) : resolve()))
-    );
-    await this.processing;
+    this.cleanupListeners?.();
+    this.cleanupListeners = null;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        resolve();
+      };
+      const timeout = setTimeout(
+        () => client.end(true, {}, finish),
+        BMW_MQTT_POLICY.shutdownTimeoutMs
+      );
+      client.end(false, {}, finish);
+    });
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(resolve, BMW_MQTT_POLICY.shutdownTimeoutMs);
+      void this.processing.finally(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
   }
 }

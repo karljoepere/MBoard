@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { BmwConnectionRepository, TelemetryRepository, createDatabase } from "@mboard/db";
 import {
@@ -17,7 +18,7 @@ import {
 } from "@mboard/integrations";
 import { z } from "zod";
 
-const environmentSchema = z
+export const environmentSchema = z
   .object({
     APP_ENV: z.enum(["development", "test", "production"]),
     DATABASE_WORKER_URL: z.string().url(),
@@ -27,10 +28,28 @@ const environmentSchema = z
       .default("false")
       .transform((value) => value === "true"),
     BMW_PERSONAL_CLIENT_ID: z.string().min(1).optional(),
+    BMW_ALLOWED_OWNER_EMAIL: z
+      .string()
+      .email()
+      .transform((value) => value.toLowerCase())
+      .optional(),
     BMW_ENCRYPTION_ACTIVE_VERSION: z.coerce.number().int().positive().optional(),
     BMW_ENCRYPTION_KEYS: z.string().min(1).optional()
   })
   .superRefine((value, context) => {
+    const databaseUrl = new URL(value.DATABASE_WORKER_URL);
+    const expectedDatabase = value.APP_ENV === "test" ? "mboard_test" : "mboard_dev";
+    const expectedRole = value.APP_ENV === "test" ? "mboard_test_worker" : "mboard_worker";
+    if (
+      databaseUrl.pathname.slice(1) !== expectedDatabase ||
+      databaseUrl.username !== expectedRole
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Worker database URL must use the dedicated worker role and expected database.",
+        path: ["DATABASE_WORKER_URL"]
+      });
+    }
     if (!value.BMW_PERSONAL_ENABLED) return;
     if (value.APP_ENV !== "development" || value.BMW_PROVIDER !== "personal") {
       context.addIssue({
@@ -41,6 +60,7 @@ const environmentSchema = z
     }
     for (const field of [
       "BMW_PERSONAL_CLIENT_ID",
+      "BMW_ALLOWED_OWNER_EMAIL",
       "BMW_ENCRYPTION_ACTIVE_VERSION",
       "BMW_ENCRYPTION_KEYS"
     ] as const) {
@@ -59,6 +79,8 @@ type WorkerDependencies = {
   telemetry: TelemetryRepository;
   environment: WorkerEnvironment;
   keyring: CredentialKeyring | null;
+  processId: string;
+  ownerGateHash: string | null;
 };
 
 type PersonalTarget = { ownerId: string; connectionId: string; vehicleId: string };
@@ -69,10 +91,37 @@ export function nextRestRetryDelay(
   random = Math.random
 ): number {
   if (retryAfterSeconds !== undefined) {
-    return Math.min(Math.max(retryAfterSeconds * 1_000, 60_000), 6 * 60 * 60_000);
+    return Math.max(retryAfterSeconds * 1_000, 60_000);
   }
   const base = Math.min(60_000 * 2 ** Math.max(0, attemptCount - 1), 15 * 60_000);
   return Math.round(base * (0.8 + random() * 0.4));
+}
+
+function ownerGateHash(email: string): string {
+  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
+
+function sameIdentity(left: string, right: string): boolean {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function personalProvider(dependencies: WorkerDependencies, target: PersonalTarget) {
+  const clientId = dependencies.environment.BMW_PERSONAL_CLIENT_ID;
+  if (!clientId) throw new Error("personal_provider_configuration_missing");
+  return new PersonalBmwCarDataProvider(clientId, fetch, async () => {
+    const reservation = await dependencies.connections.reserveRestRequest(
+      target.ownerId,
+      target.connectionId
+    );
+    if (!reservation.allowed)
+      throw new BmwProviderError(
+        "local_quota_exhausted",
+        "The local BMW REST request budget is exhausted.",
+        Math.ceil((reservation.resetAt.getTime() - Date.now()) / 1_000)
+      );
+  });
 }
 
 function sanitizedTelemetryEnvelope(measurements: readonly NormalizedMeasurement[]) {
@@ -96,84 +145,180 @@ function log(level: "info" | "error", event: string, details: Record<string, unk
   );
 }
 
+const allowedWorkerErrors = new Set([
+  "vehicle_scope_missing",
+  "worker_scope_unavailable",
+  "personal_provider_disabled",
+  "personal_provider_configuration_missing",
+  "personal_mapping_incomplete",
+  "refresh_token_unavailable",
+  "refresh_scope_unavailable",
+  "refresh_fence_lost",
+  "connection_lease_lost",
+  "connection_disconnected",
+  "worker_claim_expired",
+  "personal_owner_not_allowed"
+]);
+
+function workerErrorCode(error: unknown): string {
+  if (error instanceof BmwProviderError) return error.code;
+  if (error instanceof Error && allowedWorkerErrors.has(error.message)) return error.message;
+  return "unexpected_worker_error";
+}
+
+function abortWait(signal: AbortSignal): { promise: Promise<void>; cancel: () => void } {
+  let listener: (() => void) | null = null;
+  const promise = new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    listener = resolve;
+    signal.addEventListener("abort", listener, { once: true });
+  });
+  return {
+    promise,
+    cancel: () => {
+      if (listener) signal.removeEventListener("abort", listener);
+      listener = null;
+    }
+  };
+}
+
+function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timeout);
+      resolve();
+    };
+    const timeout = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function freshPersonalTokens(
   dependencies: WorkerDependencies,
   target: PersonalTarget,
   connection: Awaited<ReturnType<BmwConnectionRepository["getPrivateConnection"]>>,
-  now: Date
+  now: Date,
+  fence:
+    | { streamFence: { leaseOwner: string; leaseGeneration: number } }
+    | { syncFence: { runId: string; claimToken: string } }
 ) {
   if (!connection || !dependencies.keyring || !dependencies.environment.BMW_PERSONAL_CLIENT_ID)
     throw new Error("personal_provider_configuration_missing");
   const context = { ownerId: target.ownerId, connectionId: target.connectionId };
-  const accessToken = connection.encryptedAccessToken
-    ? decryptCredential(
-        connection.encryptedAccessToken,
-        { ...context, kind: "access_token" },
-        dependencies.keyring
-      )
-    : null;
-  const idToken = connection.encryptedIdToken
-    ? decryptCredential(
-        connection.encryptedIdToken,
-        { ...context, kind: "id_token" },
-        dependencies.keyring
-      )
-    : null;
-  const refreshNeeded =
-    !accessToken ||
-    !idToken ||
-    !connection.accessTokenExpiresAt ||
-    !connection.idTokenExpiresAt ||
-    Math.min(connection.accessTokenExpiresAt.getTime(), connection.idTokenExpiresAt.getTime()) <=
-      now.getTime() + 5 * 60_000;
-  if (!refreshNeeded) {
-    return { accessToken, idToken, idTokenExpiresAt: connection.idTokenExpiresAt! };
-  }
-  if (!connection.encryptedRefreshToken) throw new Error("refresh_token_unavailable");
-  const refreshToken = decryptCredential(
-    connection.encryptedRefreshToken,
-    { ...context, kind: "refresh_token" },
-    dependencies.keyring
-  );
+  let refreshRequested = false;
   try {
-    const tokens = await new PersonalBmwCarDataProvider(
-      dependencies.environment.BMW_PERSONAL_CLIENT_ID
-    ).refreshTokens(refreshToken, now);
-    const rotated = await dependencies.connections.rotateTokens({
+    return await dependencies.connections.withSerializedRefresh({
       ownerId: target.ownerId,
       connectionId: target.connectionId,
-      expectedTokenVersion: connection.tokenVersion,
-      encryptedAccessToken: encryptCredential(
-        tokens.accessToken,
-        { ...context, kind: "access_token" },
-        dependencies.keyring
-      ),
-      encryptedIdToken: encryptCredential(
-        tokens.idToken,
-        { ...context, kind: "id_token" },
-        dependencies.keyring
-      ),
-      encryptedRefreshToken: encryptCredential(
-        tokens.refreshToken,
-        { ...context, kind: "refresh_token" },
-        dependencies.keyring
-      ),
-      accessTokenExpiresAt: tokens.accessTokenExpiresAt,
-      idTokenExpiresAt: tokens.idTokenExpiresAt,
-      refreshTokenExpiresAt: tokens.refreshTokenExpiresAt
+      now,
+      ...fence,
+      refresh: async (current) => {
+        const currentAccess = current.encryptedAccessToken
+          ? decryptCredential(
+              current.encryptedAccessToken,
+              { ...context, kind: "access_token" },
+              dependencies.keyring!
+            )
+          : null;
+        const currentId = current.encryptedIdToken
+          ? decryptCredential(
+              current.encryptedIdToken,
+              { ...context, kind: "id_token" },
+              dependencies.keyring!
+            )
+          : null;
+        const stillFresh =
+          currentAccess &&
+          currentId &&
+          current.accessTokenExpiresAt &&
+          current.idTokenExpiresAt &&
+          Math.min(current.accessTokenExpiresAt.getTime(), current.idTokenExpiresAt.getTime()) >
+            now.getTime() + 5 * 60_000;
+        if (stillFresh)
+          return {
+            value: {
+              accessToken: currentAccess,
+              idToken: currentId,
+              idTokenExpiresAt: current.idTokenExpiresAt!
+            },
+            encryptedAccessToken: current.encryptedAccessToken!,
+            encryptedIdToken: current.encryptedIdToken!,
+            accessTokenExpiresAt: current.accessTokenExpiresAt!,
+            idTokenExpiresAt: current.idTokenExpiresAt!,
+            write: false
+          };
+        if (!current.encryptedRefreshToken || !current.encryptedStreamingUsername)
+          throw new Error("refresh_token_unavailable");
+        const refreshToken = decryptCredential(
+          current.encryptedRefreshToken,
+          { ...context, kind: "refresh_token" },
+          dependencies.keyring!
+        );
+        const expectedIdentity = decryptCredential(
+          current.encryptedStreamingUsername,
+          { ...context, kind: "streaming_username" },
+          dependencies.keyring!
+        );
+        refreshRequested = true;
+        const tokens = await personalProvider(dependencies, target).refreshTokens(
+          refreshToken,
+          now,
+          current.refreshTokenExpiresAt ?? undefined
+        );
+        const accountHash = createHash("sha256").update(tokens.gcid).digest("hex");
+        if (
+          !sameIdentity(tokens.gcid, expectedIdentity) ||
+          !current.externalAccountHash ||
+          !sameIdentity(accountHash, current.externalAccountHash)
+        )
+          throw new BmwProviderError("unauthorized", "BMW account identity changed.");
+        return {
+          value: {
+            accessToken: tokens.accessToken,
+            idToken: tokens.idToken,
+            idTokenExpiresAt: tokens.idTokenExpiresAt
+          },
+          encryptedAccessToken: encryptCredential(
+            tokens.accessToken,
+            { ...context, kind: "access_token" },
+            dependencies.keyring!
+          ),
+          encryptedIdToken: encryptCredential(
+            tokens.idToken,
+            { ...context, kind: "id_token" },
+            dependencies.keyring!
+          ),
+          ...(tokens.refreshTokenReplaced
+            ? {
+                encryptedRefreshToken: encryptCredential(
+                  tokens.refreshToken,
+                  { ...context, kind: "refresh_token" },
+                  dependencies.keyring!
+                ),
+                refreshTokenExpiresAt: tokens.refreshTokenExpiresAt
+              }
+            : {}),
+          accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+          idTokenExpiresAt: tokens.idTokenExpiresAt
+        };
+      }
     });
-    if (!rotated) throw new Error("refresh_version_conflict");
-    return {
-      accessToken: tokens.accessToken,
-      idToken: tokens.idToken,
-      idTokenExpiresAt: tokens.idTokenExpiresAt
-    };
   } catch (error) {
     if (error instanceof BmwProviderError && error.code === "invalid_grant") {
       await dependencies.connections.requireReauthorization(
         target.ownerId,
         target.connectionId,
         "invalid_grant"
+      );
+    } else if (refreshRequested) {
+      await dependencies.connections.requireReauthorization(
+        target.ownerId,
+        target.connectionId,
+        "refresh_outcome_uncertain"
       );
     }
     throw error;
@@ -189,7 +334,7 @@ async function runPersonalStreamSession(
   let attempt = 0;
   let hasConnected = false;
   while (!signal.aborted) {
-    const workerId = `worker-${process.pid}`;
+    const workerId = `${dependencies.processId}:stream:${randomUUID()}`;
     const now = new Date();
     const lease = await dependencies.connections.acquireLease({
       ownerId: target.ownerId,
@@ -217,11 +362,18 @@ async function runPersonalStreamSession(
         target.vehicleId
       );
       if (!context?.connection.encryptedStreamingUsername) return;
+      if (
+        !dependencies.ownerGateHash ||
+        !context.connection.personalOwnerHash ||
+        !sameIdentity(dependencies.ownerGateHash, context.connection.personalOwnerHash)
+      )
+        throw new Error("personal_owner_not_allowed");
       const tokens = await freshPersonalTokens(
         dependencies,
         target,
         context.connection,
-        new Date()
+        new Date(),
+        { streamFence: { leaseOwner: workerId, leaseGeneration: lease.generation } }
       );
       const username = decryptCredential(
         context.connection.encryptedStreamingUsername,
@@ -229,6 +381,8 @@ async function runPersonalStreamSession(
         dependencies.keyring
       );
       let sessionFailure: ((error: Error) => void) | undefined;
+      let streamReady = false;
+      let startupStreamError: Error | null = null;
       const failed = new Promise<never>((_resolve, reject) => {
         sessionFailure = reject;
       });
@@ -236,11 +390,12 @@ async function runPersonalStreamSession(
         username,
         idToken: tokens.idToken,
         vin: context.link.externalVin,
+        signal,
         onEnvelope: async (envelope) => {
           const receivedAt = new Date();
           attempt = 0;
           const measurements = envelope.measurements.flatMap((measurement) => {
-            const value = normalizeMeasurement(measurement);
+            const value = normalizeMeasurement(measurement, receivedAt);
             return value ? [{ ...value }] : [];
           });
           await dependencies.telemetry.ingest({
@@ -249,13 +404,19 @@ async function runPersonalStreamSession(
             connectionId: target.connectionId,
             source: "bmw_mqtt",
             receivedAt,
+            leaseOwner: workerId,
             leaseGeneration: lease.generation,
             measurements,
             sanitizedRaw: sanitizedTelemetryEnvelope(measurements)
           });
         },
-        onError: (error) => sessionFailure?.(error)
+        onError: (error) => {
+          if (streamReady) sessionFailure?.(error);
+          else startupStreamError = error;
+        }
       });
+      streamReady = true;
+      if (startupStreamError) throw startupStreamError;
       await dependencies.connections.setStreamStatus({
         ownerId: target.ownerId,
         connectionId: target.connectionId,
@@ -290,13 +451,17 @@ async function runPersonalStreamSession(
         1_000,
         tokens.idTokenExpiresAt.getTime() - Date.now() - 2 * 60_000
       );
-      await Promise.race([
-        failed,
-        new Promise<void>((resolve) => setTimeout(resolve, tokenRotationDelay)),
-        new Promise<void>((resolve) =>
-          signal.addEventListener("abort", () => resolve(), { once: true })
-        )
-      ]);
+      const aborted = abortWait(signal);
+      let tokenTimeout: ReturnType<typeof setTimeout> | undefined;
+      const tokenElapsed = new Promise<void>((resolve) => {
+        tokenTimeout = setTimeout(resolve, tokenRotationDelay);
+      });
+      try {
+        await Promise.race([failed, tokenElapsed, aborted.promise]);
+      } finally {
+        if (tokenTimeout) clearTimeout(tokenTimeout);
+        aborted.cancel();
+      }
     } catch (error) {
       sessionErrorCode =
         error instanceof BmwProviderError
@@ -328,22 +493,12 @@ async function runPersonalStreamSession(
     }
     if (signal.aborted) return;
     const delay = nextBmwReconnectDelay(attempt++);
-    await new Promise<void>((resolve) => {
-      const timeout = setTimeout(resolve, delay);
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timeout);
-          resolve();
-        },
-        { once: true }
-      );
-    });
+    await cancellableDelay(delay, signal);
   }
 }
 
 export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<boolean> {
-  const run = await dependencies.connections.claimNextSync();
+  const run = await dependencies.connections.claimNextSync(dependencies.processId);
   if (!run) return false;
   if (!run.vehicle_id) {
     await dependencies.connections.completeSync({
@@ -351,6 +506,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
       runId: run.id,
       connectionId: run.connection_id,
       status: "failed",
+      claimToken: run.claim_token,
       errorCode: "vehicle_scope_missing"
     });
     return true;
@@ -367,7 +523,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
       const provider = new DeterministicMockBmwProvider();
       const snapshot = await provider.getSnapshot("", context.link.externalVin);
       const normalized = snapshot.measurements.flatMap((measurement) => {
-        const value = normalizeMeasurement(measurement);
+        const value = normalizeMeasurement(measurement, receivedAt);
         return value ? [{ ...value }] : [];
       });
       await dependencies.telemetry.ingest({
@@ -376,76 +532,69 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
         connectionId: run.connection_id,
         source: "mock",
         receivedAt,
+        syncRunId: run.id,
+        syncClaimToken: run.claim_token,
         measurements: normalized,
         sanitizedRaw: sanitizedTelemetryEnvelope(normalized)
       });
     } else {
       if (!dependencies.environment.BMW_PERSONAL_ENABLED || !dependencies.keyring)
         throw new Error("personal_provider_disabled");
+      if (
+        !dependencies.ownerGateHash ||
+        !context.connection.personalOwnerHash ||
+        !sameIdentity(dependencies.ownerGateHash, context.connection.personalOwnerHash)
+      )
+        throw new Error("personal_owner_not_allowed");
       const clientId = dependencies.environment.BMW_PERSONAL_CLIENT_ID;
       if (!clientId) throw new Error("personal_provider_configuration_missing");
-      const workerId = `worker-${process.pid}`;
-      const lease = await dependencies.connections.acquireLease({
+      if (!context.link.containerId) throw new Error("personal_mapping_incomplete");
+      const tokens = await freshPersonalTokens(
+        dependencies,
+        { ownerId: run.owner_id, connectionId: run.connection_id, vehicleId: run.vehicle_id },
+        context.connection,
+        receivedAt,
+        { syncFence: { runId: run.id, claimToken: run.claim_token } }
+      );
+      const snapshot = await personalProvider(dependencies, {
         ownerId: run.owner_id,
         connectionId: run.connection_id,
-        workerId,
-        now: receivedAt,
-        durationMs: 90_000
+        vehicleId: run.vehicle_id
+      }).getSnapshot(tokens.accessToken, context.link.externalVin, context.link.containerId);
+      const normalized = snapshot.measurements.flatMap((measurement) => {
+        const value = normalizeMeasurement(measurement, receivedAt);
+        return value ? [{ ...value }] : [];
       });
-      if (!lease) throw new Error("connection_lease_unavailable");
-      try {
-        if (!context.link.containerId) throw new Error("personal_mapping_incomplete");
-        const tokens = await freshPersonalTokens(
-          dependencies,
-          { ownerId: run.owner_id, connectionId: run.connection_id, vehicleId: run.vehicle_id },
-          context.connection,
-          receivedAt
-        );
-        const snapshot = await new PersonalBmwCarDataProvider(clientId).getSnapshot(
-          tokens.accessToken,
-          context.link.externalVin,
-          context.link.containerId
-        );
-        const normalized = snapshot.measurements.flatMap((measurement) => {
-          const value = normalizeMeasurement(measurement);
-          return value ? [{ ...value }] : [];
-        });
-        await dependencies.telemetry.ingest({
-          ownerId: run.owner_id,
-          vehicleId: run.vehicle_id,
-          connectionId: run.connection_id,
-          source: "bmw_rest",
-          receivedAt,
-          leaseGeneration: lease.generation,
-          measurements: normalized,
-          sanitizedRaw: sanitizedTelemetryEnvelope(normalized)
-        });
-      } finally {
-        await dependencies.connections.releaseLease({
-          ownerId: run.owner_id,
-          connectionId: run.connection_id,
-          workerId,
-          generation: lease.generation
-        });
-      }
+      await dependencies.telemetry.ingest({
+        ownerId: run.owner_id,
+        vehicleId: run.vehicle_id,
+        connectionId: run.connection_id,
+        source: "bmw_rest",
+        receivedAt,
+        syncRunId: run.id,
+        syncClaimToken: run.claim_token,
+        measurements: normalized,
+        sanitizedRaw: sanitizedTelemetryEnvelope(normalized)
+      });
     }
-    await dependencies.connections.completeSync({
+    const completed = await dependencies.connections.completeSync({
       ownerId: run.owner_id,
       runId: run.id,
       connectionId: run.connection_id,
-      status: "succeeded"
+      status: "succeeded",
+      claimToken: run.claim_token
     });
-    log("info", "sync_succeeded", { runId: run.id, provider: context.connection.providerMode });
+    log("info", completed ? "sync_succeeded" : "sync_completion_fenced", {
+      runId: run.id,
+      provider: context.connection.providerMode
+    });
   } catch (error) {
-    const errorCode =
-      error instanceof BmwProviderError
-        ? error.code
-        : error instanceof Error
-          ? error.message
-          : "unexpected_worker_error";
+    const errorCode = workerErrorCode(error);
     const retryable =
       error instanceof BmwProviderError &&
-      (error.code === "rate_limited" || error.code === "provider_unavailable");
+      (error.code === "rate_limited" ||
+        error.code === "provider_unavailable" ||
+        error.code === "local_quota_exhausted");
     if (retryable && run.attempt_count < 3) {
       const retryDelayMs = nextRestRetryDelay(run.attempt_count, error.retryAfterSeconds);
       await dependencies.connections.retrySync({
@@ -453,7 +602,8 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
         runId: run.id,
         connectionId: run.connection_id,
         errorCode,
-        nextAttemptAt: new Date(Date.now() + retryDelayMs)
+        nextAttemptAt: new Date(Date.now() + retryDelayMs),
+        claimToken: run.claim_token
       });
       log("info", "sync_retry_scheduled", { runId: run.id, errorCode, retryDelayMs });
     } else {
@@ -462,6 +612,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
         runId: run.id,
         connectionId: run.connection_id,
         status: "failed",
+        claimToken: run.claim_token,
         errorCode: errorCode.slice(0, 120)
       });
       log("error", "sync_failed", { runId: run.id, errorCode });
@@ -472,7 +623,6 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
 
 export async function startWorker(source: Record<string, string | undefined> = process.env) {
   const environment = environmentSchema.parse(source);
-  const database = createDatabase(environment.DATABASE_WORKER_URL);
   const keyring =
     environment.BMW_ENCRYPTION_KEYS && environment.BMW_ENCRYPTION_ACTIVE_VERSION
       ? parseCredentialKeyring(
@@ -480,11 +630,34 @@ export async function startWorker(source: Record<string, string | undefined> = p
           environment.BMW_ENCRYPTION_ACTIVE_VERSION
         )
       : null;
+  const database = createDatabase(environment.DATABASE_WORKER_URL);
+  const expectedDatabase = environment.APP_ENV === "test" ? "mboard_test" : "mboard_dev";
+  const expectedRole = environment.APP_ENV === "test" ? "mboard_test_worker" : "mboard_worker";
+  let identity: { rows: Array<{ current_user: string; current_database: string }> };
+  try {
+    identity = await database.pool.query<{ current_user: string; current_database: string }>(
+      "select current_user, current_database() as current_database"
+    );
+  } catch (error) {
+    await database.pool.end();
+    throw error;
+  }
+  if (
+    identity.rows[0]?.current_user !== expectedRole ||
+    identity.rows[0]?.current_database !== expectedDatabase
+  ) {
+    await database.pool.end();
+    throw new Error("worker_database_identity_mismatch");
+  }
   const dependencies: WorkerDependencies = {
     connections: new BmwConnectionRepository(database.db),
     telemetry: new TelemetryRepository(database.db),
     environment,
-    keyring
+    keyring,
+    processId: `worker:${process.pid}:${randomUUID()}`,
+    ownerGateHash: environment.BMW_ALLOWED_OWNER_EMAIL
+      ? ownerGateHash(environment.BMW_ALLOWED_OWNER_EMAIL)
+      : null
   };
   const abort = new AbortController();
   const streamSessions = new Map<string, Promise<void>>();
@@ -500,16 +673,29 @@ export async function startWorker(source: Record<string, string | undefined> = p
         try {
           const cleaned = await dependencies.telemetry.cleanup();
           log("info", "retention_cleanup_completed", cleaned);
-        } catch (error) {
+        } catch {
           log("error", "retention_cleanup_failed", {
-            errorCode: error instanceof Error ? error.message : "unexpected_cleanup_error"
+            errorCode: "retention_cleanup_failed"
           });
         }
         nextCleanupAt = Date.now() + 60 * 60_000;
       }
       const handled = await runWorkerOnce(dependencies);
       if (environment.BMW_PERSONAL_ENABLED) {
-        const targets = await dependencies.connections.listReadyPersonalStreams();
+        const discoveredTargets = await dependencies.connections.listReadyPersonalStreams(
+          ownerGateHash(environment.BMW_ALLOWED_OWNER_EMAIL!)
+        );
+        const targets: PersonalTarget[] = [];
+        for (const target of discoveredTargets) {
+          if (
+            await dependencies.connections.getWorkerContext(
+              target.ownerId,
+              target.connectionId,
+              target.vehicleId
+            )
+          )
+            targets.push(target);
+        }
         if (Date.now() >= nextPeriodicReconcileAt) {
           for (const target of targets) {
             await dependencies.connections.requestReconcile(
@@ -529,18 +715,7 @@ export async function startWorker(source: Record<string, string | undefined> = p
           streamSessions.set(key, session);
         }
       }
-      if (!handled)
-        await new Promise<void>((resolve) => {
-          const timeout = setTimeout(resolve, 1_000);
-          abort.signal.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timeout);
-              resolve();
-            },
-            { once: true }
-          );
-        });
+      if (!handled) await cancellableDelay(1_000, abort.signal);
     }
   } finally {
     process.removeListener("SIGINT", stop);
@@ -556,7 +731,7 @@ export const personalWorkerCapabilities = { stream: BmwMqttStream, encryptCreden
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   void startWorker().catch((error: unknown) => {
     log("error", "worker_fatal", {
-      errorCode: error instanceof Error ? error.message : "unexpected_worker_error"
+      errorCode: workerErrorCode(error)
     });
     process.exitCode = 1;
   });

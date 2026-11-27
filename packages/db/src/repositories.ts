@@ -6,6 +6,7 @@ import type { ApplicationPrincipal, VehicleWrite } from "@mboard/domain";
 import type { MBoardDatabase } from "./client";
 import {
   auditRecords,
+  bmwVehicleLinks,
   developmentEmails,
   endpointRateLimits,
   invitations,
@@ -325,6 +326,17 @@ export class GarageRepository {
         )
         .returning();
       if (updated[0]) {
+        await tx
+          .update(bmwVehicleLinks)
+          .set({ enabled: false, updatedAt: new Date() })
+          .where(
+            and(
+              eq(bmwVehicleLinks.ownerId, ownerId),
+              eq(bmwVehicleLinks.vehicleId, vehicleId),
+              eq(bmwVehicleLinks.providerMode, "personal"),
+              input.vin ? sql`${bmwVehicleLinks.externalVin} <> upper(${input.vin})` : sql`true`
+            )
+          );
         await tx.insert(auditRecords).values({
           ownerId,
           actorUserId: ownerId,
@@ -356,6 +368,10 @@ export class GarageRepository {
         )
         .returning({ id: vehicles.id });
       if (!archived[0]) return archived;
+      await tx
+        .update(bmwVehicleLinks)
+        .set({ enabled: false, updatedAt: now })
+        .where(and(eq(bmwVehicleLinks.ownerId, ownerId), eq(bmwVehicleLinks.vehicleId, vehicleId)));
       const removedSelection = await tx
         .delete(selectedVehiclePreferences)
         .where(
@@ -461,6 +477,9 @@ export class OdometerRepository {
     }
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${input.ownerId}:${input.vehicleId}:odometer`}, 0))`
+      );
       const [owned] = await tx
         .select({ id: vehicles.id })
         .from(vehicles)
@@ -490,7 +509,7 @@ export class OdometerRepository {
       if (duplicate) return { reading: duplicate, created: false };
 
       const [sameTimestamp] = await tx
-        .select({ id: odometerReadings.id })
+        .select({ id: odometerReadings.id, km: odometerReadings.km })
         .from(odometerReadings)
         .where(
           and(
@@ -529,7 +548,7 @@ export class OdometerRepository {
         .orderBy(asc(odometerReadings.measuredAt))
         .limit(1);
       const inconsistent =
-        Boolean(sameTimestamp) ||
+        Boolean(sameTimestamp && sameTimestamp.km !== input.km) ||
         Boolean(before && input.km < before.km) ||
         Boolean(after && input.km > after.km);
       const [reading] = await tx

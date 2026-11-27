@@ -26,7 +26,8 @@ export type SafeBmwConnection = {
 
 export type SafeAuthorizationAttempt = {
   id: string;
-  status: "pending" | "authorized" | "denied" | "expired" | "cancelled" | "failed";
+  status:
+    "pending" | "authorized" | "linking" | "linked" | "denied" | "expired" | "cancelled" | "failed";
   userCode: string;
   verificationUri: string;
   pollIntervalSeconds: number;

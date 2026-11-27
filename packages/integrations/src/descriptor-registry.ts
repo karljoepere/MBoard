@@ -124,7 +124,10 @@ function dedupKey(value: Omit<NormalizedMeasurement, "dedupKey">): string {
     .digest("hex");
 }
 
-export function normalizeMeasurement(input: ProviderMeasurement): NormalizedMeasurement | null {
+export function normalizeMeasurement(
+  input: ProviderMeasurement,
+  receivedAt = new Date()
+): NormalizedMeasurement | null {
   if (!isSupportedDescriptor(input.descriptor)) return null;
   const definition = registry[input.descriptor];
   const measuredAt = parseTimestamp(input.measuredAt);
@@ -153,6 +156,18 @@ export function normalizeMeasurement(input: ProviderMeasurement): NormalizedMeas
       availability: "quarantined",
       reason: "invalid_measurement_timestamp"
     };
+  } else if (measuredAt.getTime() > receivedAt.getTime() + 5 * 60_000) {
+    result = {
+      descriptor: input.descriptor,
+      measuredAt,
+      providerEnvelopeAt: envelopeAt,
+      normalizedValue: null,
+      canonicalUnit: definition.canonicalUnit,
+      originalValue,
+      originalUnit,
+      availability: "quarantined",
+      reason: "future_measurement_timestamp"
+    };
   } else if (!supportedValueType) {
     result = {
       descriptor: input.descriptor,
@@ -164,6 +179,18 @@ export function normalizeMeasurement(input: ProviderMeasurement): NormalizedMeas
       originalUnit,
       availability: "quarantined",
       reason: "unsupported_value_type"
+    };
+  } else if (typeof input.value === "string" && input.value !== "" && input.value.trim() === "") {
+    result = {
+      descriptor: input.descriptor,
+      measuredAt,
+      providerEnvelopeAt: envelopeAt,
+      normalizedValue: null,
+      canonicalUnit: definition.canonicalUnit,
+      originalValue,
+      originalUnit,
+      availability: "quarantined",
+      reason: "malformed_numeric_value"
     };
   } else if (input.value === null || input.value === undefined || input.value === "") {
     result = {

@@ -108,12 +108,31 @@ describe("BMW personal provider", () => {
         scope: "openid cardata:api:read"
       })
     );
+    const priorExpiry = new Date("2026-12-01T10:00:00Z");
     const tokens = await provider.refreshTokens(
       "existing-refresh",
-      new Date("2026-11-26T10:00:00Z")
+      new Date("2026-11-26T10:00:00Z"),
+      priorExpiry
     );
     expect(tokens.refreshToken).toBe("existing-refresh");
     expect(tokens.accessTokenExpiresAt.toISOString()).toBe("2026-11-26T11:00:00.000Z");
+    expect(tokens.refreshTokenExpiresAt).toEqual(priorExpiry);
+    expect(tokens.refreshTokenReplaced).toBe(false);
+  });
+
+  it("reserves budget before every REST request and rejects unknown snapshot shapes", async () => {
+    const reserve = vi.fn(async () => undefined);
+    const transport = vi.fn(async (url: string, init: RequestInit) => {
+      void url;
+      void init;
+      return json({ unexpected: [] });
+    });
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport, reserve);
+    await expect(
+      provider.getSnapshot("token", "WBADUMMY000000001", "container")
+    ).rejects.toMatchObject({ code: "invalid_response" });
+    expect(reserve).toHaveBeenCalledTimes(1);
+    expect(transport.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
   });
 
   it("honors Retry-After and requires explicit container creation", async () => {

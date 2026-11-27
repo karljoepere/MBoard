@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { nextRestRetryDelay } from "./index";
+import { environmentSchema, nextRestRetryDelay } from "./index";
 
 describe("worker REST retry policy", () => {
   it("uses bounded exponential backoff with jitter", () => {
@@ -12,6 +12,23 @@ describe("worker REST retry policy", () => {
   it("honors Retry-After within conservative bounds", () => {
     expect(nextRestRetryDelay(1, 1)).toBe(60_000);
     expect(nextRestRetryDelay(1, 120)).toBe(120_000);
-    expect(nextRestRetryDelay(1, 99_999)).toBe(21_600_000);
+    expect(nextRestRetryDelay(1, 99_999)).toBe(99_999_000);
+  });
+});
+
+describe("worker database boundary", () => {
+  it("rejects migration roles and the wrong database", () => {
+    expect(
+      environmentSchema.safeParse({
+        APP_ENV: "development",
+        DATABASE_WORKER_URL: "postgres://mboard_migrator:synthetic@127.0.0.1:54329/mboard_dev"
+      }).success
+    ).toBe(false);
+    expect(
+      environmentSchema.safeParse({
+        APP_ENV: "development",
+        DATABASE_WORKER_URL: "postgres://mboard_worker:synthetic@127.0.0.1:54329/mboard_test"
+      }).success
+    ).toBe(false);
   });
 });
