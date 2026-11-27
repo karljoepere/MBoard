@@ -121,6 +121,61 @@ describe("BMW MQTT stream", () => {
     ]);
   });
 
+  it("captures MQTT arrival time before queued processing", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new FakeClient();
+      const arrivals: string[] = [];
+      let releaseFirst!: () => void;
+      const firstBlocked = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let resolveSecond!: () => void;
+      const secondProcessed = new Promise<void>((resolve) => {
+        resolveSecond = resolve;
+      });
+      const stream = new BmwMqttStream(() => client as never);
+      const started = stream.start({
+        username: "synthetic-account",
+        idToken: "synthetic-id-token",
+        vin: "WBADUMMY000000001",
+        onEnvelope: async (envelope) => {
+          arrivals.push(envelope.receivedAt.toISOString());
+          if (arrivals.length === 1) await firstBlocked;
+          if (arrivals.length === 2) resolveSecond();
+        },
+        onError: vi.fn()
+      });
+      client.emit("connect");
+      await started;
+      const payload = Buffer.from(
+        JSON.stringify({
+          vin: "WBADUMMY000000001",
+          topic: "WBADUMMY000000001",
+          data: {
+            "vehicle.vehicle.travelledDistance": {
+              timestamp: "2026-11-26T10:00:00Z",
+              unit: "km",
+              value: 64_000
+            }
+          }
+        })
+      );
+      vi.setSystemTime(new Date("2026-11-26T10:00:01Z"));
+      client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
+      await Promise.resolve();
+      vi.setSystemTime(new Date("2026-11-26T10:00:02Z"));
+      client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
+      vi.setSystemTime(new Date("2026-11-26T10:00:10Z"));
+      releaseFirst();
+      await secondProcessed;
+      await stream.stop();
+      expect(arrivals).toEqual(["2026-11-26T10:00:01.000Z", "2026-11-26T10:00:02.000Z"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("validates subscription acknowledgement, topic, and envelope VIN", async () => {
     const client = new FakeClient();
     const envelopes: unknown[] = [];

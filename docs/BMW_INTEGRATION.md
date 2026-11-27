@@ -58,7 +58,7 @@ The local development and test worker roles are provisioned with separate genera
 
 1. Confirm the current BMW personal guide, terms, endpoints, scopes, quotas, and descriptor catalogue; do not use this flow for another person's account.
 2. Re-run `pnpm db:verify-worker` and the mock smoke path; local worker credentials and encryption keyring are already provisioned.
-3. Configure only the exact allowed owner email and personal client ID in ignored server environment files. Never copy values from `private/` into source or logs.
+3. Configure only the exact allowed owner email, personal client ID, and BMW-provided streaming username (`BMW_STREAMING_USERNAME`) in ignored server environment files. Never copy values from `private/` into source or logs.
 4. Set `BMW_PROVIDER=personal` and `BMW_PERSONAL_ENABLED=true` in local development only. Start web and worker separately and confirm no credential/token appears in browser responses or logs.
 5. From Settings, start device authorization and complete it on BMW's approved page. Confirm the exact PRIMARY VIN mapping. Reuse an active compatible container or deliberately approve creation.
 6. Verify one REST snapshot, units, timestamps, source labels, stale/unavailable states, and odometer provenance against the vehicle display. Stop if data is surprising.

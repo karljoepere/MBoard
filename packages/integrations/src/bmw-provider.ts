@@ -69,6 +69,7 @@ export type BmwContainer = {
 export type BmwSnapshot = {
   vin: string;
   providerEnvelopeAt: string | null;
+  receivedAt: Date;
   measurements: readonly ProviderMeasurement[];
 };
 
@@ -88,7 +89,12 @@ export interface BmwProvider {
   listVehicleMappings(accessToken: string): Promise<readonly BmwVehicleMapping[]>;
   getOrCreateContainer(
     accessToken: string,
-    input: { name: string; descriptors: readonly string[]; allowCreate: boolean }
+    input: {
+      name: string;
+      descriptors: readonly string[];
+      allowCreate: boolean;
+      beforeCreateDispatch?: () => Promise<void>;
+    }
   ): Promise<BmwContainer>;
   getSnapshot(accessToken: string, vin: string, containerId: string): Promise<BmwSnapshot>;
   disconnect(): Promise<void>;
@@ -106,6 +112,7 @@ export class BmwProviderError extends Error {
       | "local_quota_exhausted"
       | "unauthorized"
       | "forbidden"
+      | "request_rejected"
       | "provider_unavailable"
       | "invalid_response"
       | "container_required"
@@ -363,7 +370,7 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
   }
 
   async listVehicleMappings(accessToken: string): Promise<readonly BmwVehicleMapping[]> {
-    const value = await this.apiJson(BMW_PERSONAL_ENDPOINTS.mappings, accessToken);
+    const { value } = await this.apiJson(BMW_PERSONAL_ENDPOINTS.mappings, accessToken);
     const record = asRecord(value);
     const list: unknown[] = Array.isArray(value)
       ? value
@@ -390,9 +397,14 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
 
   async getOrCreateContainer(
     accessToken: string,
-    input: { name: string; descriptors: readonly string[]; allowCreate: boolean }
+    input: {
+      name: string;
+      descriptors: readonly string[];
+      allowCreate: boolean;
+      beforeCreateDispatch?: () => Promise<void>;
+    }
   ): Promise<BmwContainer> {
-    const value = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken);
+    const { value } = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken);
     const record = asRecord(value);
     const rawContainers: unknown[] = Array.isArray(value)
       ? value
@@ -442,17 +454,32 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
     if (containers.length >= BMW_PERSONAL_POLICY.maximumContainers)
       throw new BmwProviderError("container_required", "The BMW container limit has been reached.");
     let created: unknown;
+    let creationDispatched = false;
     try {
-      created = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken, {
-        method: "POST",
-        body: JSON.stringify({
-          name: input.name,
-          purpose: "MBoard owner telemetry",
-          technicalDescriptors: requested
-        })
-      });
+      ({ value: created } = await this.apiJson(
+        BMW_PERSONAL_ENDPOINTS.containers,
+        accessToken,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: input.name,
+            purpose: "MBoard owner telemetry",
+            technicalDescriptors: requested
+          })
+        },
+        async () => {
+          await input.beforeCreateDispatch?.();
+          creationDispatched = true;
+        }
+      ));
     } catch (error) {
-      if (error instanceof BmwProviderError && error.code !== "invalid_response") throw error;
+      if (!creationDispatched) throw error;
+      if (
+        error instanceof BmwProviderError &&
+        error.code !== "invalid_response" &&
+        error.code !== "provider_unavailable"
+      )
+        throw error;
       throw new BmwProviderError(
         "container_creation_uncertain",
         "BMW container creation outcome requires reconciliation."
@@ -487,7 +514,7 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       BMW_PERSONAL_ENDPOINTS.apiOrigin
     );
     url.searchParams.set("containerId", containerId);
-    const value = await this.apiJson(url.toString(), accessToken);
+    const { value, receivedAt } = await this.apiJson(url.toString(), accessToken);
     const record = asPlainRecord(value);
     const providerEnvelopeAt =
       record && typeof record.messageTimestamp === "string" ? record.messageTimestamp : null;
@@ -528,7 +555,7 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
         "invalid_response",
         "BMW returned an unrecognized snapshot payload."
       );
-    return { vin: normalizedVin, providerEnvelopeAt, measurements };
+    return { vin: normalizedVin, providerEnvelopeAt, receivedAt, measurements };
   }
 
   async disconnect(): Promise<void> {
@@ -538,10 +565,12 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
   private async apiJson(
     url: string,
     accessToken: string,
-    init: RequestInit = {}
-  ): Promise<unknown> {
+    init: RequestInit = {},
+    beforeDispatch?: () => Promise<void>
+  ): Promise<{ value: unknown; receivedAt: Date }> {
     assertPersonalUrl(url, BMW_PERSONAL_ENDPOINTS.apiOrigin);
     await this.beforeRestRequest?.();
+    await beforeDispatch?.();
     const response = await this.transport(url, {
       ...init,
       method: init.method ?? "GET",
@@ -555,8 +584,9 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs),
       redirect: "error"
     });
+    const receivedAt = new Date();
     if (!response.ok) throw this.httpError(response);
-    return boundedJson(response);
+    return { value: await boundedJson(response), receivedAt };
   }
 
   private httpError(response: Response): BmwProviderError {
@@ -566,6 +596,8 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       return new BmwProviderError("forbidden", "BMW denied access to the requested resource.");
     if (response.status === 429)
       return new BmwProviderError("rate_limited", "BMW rate limit reached.", retryAfter(response));
+    if (response.status >= 400 && response.status < 500)
+      return new BmwProviderError("request_rejected", "BMW rejected the requested operation.");
     return new BmwProviderError("provider_unavailable", "BMW service is temporarily unavailable.");
   }
 }
@@ -608,6 +640,7 @@ export class DeterministicMockBmwProvider implements BmwProvider {
     return {
       vin,
       providerEnvelopeAt: measuredAt,
+      receivedAt: new Date(measuredAt),
       measurements: [
         { descriptor: BMW_DESCRIPTORS.ODOMETER, value: 64_000, unit: "km", measuredAt },
         { descriptor: BMW_DESCRIPTORS.FUEL_LITERS, value: 31, unit: "l", measuredAt },

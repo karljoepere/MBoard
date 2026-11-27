@@ -208,16 +208,23 @@ function isSupportedDescriptor(value: string): value is SupportedDescriptor {
 }
 
 function dedupKey(value: Omit<NormalizedMeasurement, "dedupKey">): string {
+  const available = value.availability === "available";
+  const unitSemantics =
+    value.canonicalUnit ?? value.originalUnit?.trim().toLowerCase() ?? "no-unit";
   return createHash("sha256")
     .update(
       [
         value.descriptor,
-        value.measuredAt?.toISOString() ?? `observed:${value.observedAt.toISOString()}`,
-        value.providerEnvelopeAt?.toISOString() ?? "no-envelope",
+        value.measuredAt
+          ? `source:${value.measuredAt.toISOString()}`
+          : `observation:${value.observedAt.toISOString()}`,
+        value.availability,
         value.normalizedValue === null ? "null" : String(value.normalizedValue),
         value.normalizedStatusCode ?? "no-status",
         value.structuredValue ? JSON.stringify(value.structuredValue) : "no-structure",
-        value.canonicalUnit ?? "unknown"
+        unitSemantics,
+        available ? "valid" : (value.reason ?? "no-reason"),
+        available ? "canonical-value" : (value.originalValue ?? "no-original-value")
       ].join("\0")
     )
     .digest("hex");

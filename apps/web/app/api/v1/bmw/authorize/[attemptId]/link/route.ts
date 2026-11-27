@@ -83,11 +83,12 @@ export async function POST(
     const container = await bmwConnectionRepository.withContainerLock(
       principal.userId,
       connection.id,
-      ({ reconcileOnly }) =>
+      ({ reconcileOnly, markCreationDispatched }) =>
         configuration.provider.getOrCreateContainer(accessToken, {
           name: "MBoard owner telemetry",
           descriptors: liveDescriptorAllowlist(),
-          allowCreate: input.allowCreateContainer && !reconcileOnly
+          allowCreate: input.allowCreateContainer && !reconcileOnly,
+          beforeCreateDispatch: markCreationDispatched
         })
     );
     const linked = await bmwConnectionRepository.linkVerifiedVehicle({

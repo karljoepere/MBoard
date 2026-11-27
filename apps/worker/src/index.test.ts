@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { environmentSchema, nextRestRetryDelay } from "./index";
+import { createObservedFailureSignal, environmentSchema, nextRestRetryDelay } from "./index";
 
 describe("worker REST retry policy", () => {
   it("uses bounded exponential backoff with jitter", () => {
@@ -13,6 +13,16 @@ describe("worker REST retry policy", () => {
     expect(nextRestRetryDelay(1, 1)).toBe(60_000);
     expect(nextRestRetryDelay(1, 120)).toBe(120_000);
     expect(nextRestRetryDelay(1, 99_999)).toBe(99_999_000);
+  });
+});
+
+describe("worker stream failure observation", () => {
+  it("observes a failure immediately even before the later race is installed", async () => {
+    const signal = createObservedFailureSignal();
+    signal.fail(new Error("synthetic_early_stream_failure"));
+    await Promise.resolve();
+    await signal.promise;
+    expect(() => signal.throwIfFailed()).toThrow("synthetic_early_stream_failure");
   });
 });
 

@@ -27,6 +27,37 @@ describe("BMW descriptor normalization", () => {
     expect(mqtt?.dedupKey).toBe(rest?.dedupKey);
   });
 
+  it("ignores receipt and envelope time for timestamped canonical identity", () => {
+    const rest = normalizeMeasurement(
+      {
+        descriptor: BMW_DESCRIPTORS.FUEL_LITERS,
+        measuredAt: "2026-11-26T10:00:00Z",
+        providerEnvelopeAt: "2026-11-26T10:00:01Z",
+        unit: "litres",
+        value: "31.0"
+      },
+      new Date("2026-11-26T10:00:02Z")
+    );
+    const mqtt = normalizeMeasurement(
+      {
+        descriptor: BMW_DESCRIPTORS.FUEL_LITERS,
+        measuredAt: "2026-11-26T10:00:00.000Z",
+        providerEnvelopeAt: "2026-11-26T10:00:10Z",
+        unit: "L",
+        value: 31
+      },
+      new Date("2026-11-26T10:00:30Z")
+    );
+    const unavailable = normalizeMeasurement({
+      descriptor: BMW_DESCRIPTORS.FUEL_LITERS,
+      measuredAt: "2026-11-26T10:00:00Z",
+      unit: "l",
+      value: null
+    });
+    expect(rest?.dedupKey).toBe(mqtt?.dedupKey);
+    expect(unavailable?.dedupKey).not.toBe(rest?.dedupKey);
+  });
+
   it("keeps null unavailable and does not infer unconfirmed CBS units", () => {
     expect(
       normalizeMeasurement({

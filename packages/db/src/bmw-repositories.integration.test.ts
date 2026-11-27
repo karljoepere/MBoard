@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { runWorkerOnce } from "../../../apps/worker/src/index";
+import { parseBmwMqttEnvelope } from "../../integrations/src/bmw-mqtt";
+import { PersonalBmwCarDataProvider } from "../../integrations/src/bmw-provider";
+import { normalizeMeasurement } from "../../integrations/src/descriptor-registry";
 
 import { BmwConnectionRepository, TelemetryRepository } from "./bmw-repositories";
 import { createDatabase } from "./client";
@@ -14,6 +17,7 @@ import {
   bmwVehicleLinks,
   odometerReadings,
   syncRuns,
+  telemetryAvailability,
   telemetryRaw,
   telemetrySamples,
   users,
@@ -485,13 +489,26 @@ describe("BMW worker lease and telemetry ingestion", () => {
     ).resolves.toMatchObject({ lastErrorCode: null });
 
     await expect(
-      workerConnections.withContainerLock(ownerB, containerConnectionId, async () => {
-        throw failure("container_creation_uncertain");
-      })
+      workerConnections.withContainerLock(
+        ownerB,
+        containerConnectionId,
+        async ({ markCreationDispatched }) => {
+          await markCreationDispatched();
+          throw failure("container_creation_uncertain");
+        }
+      )
     ).rejects.toMatchObject({ code: "container_creation_uncertain" });
     await expect(
       workerConnections.getPrivateConnection(ownerB, containerConnectionId)
     ).resolves.toMatchObject({ lastErrorCode: "container_creation_uncertain" });
+
+    await administrative.db
+      .update(bmwConnections)
+      .set({
+        containerClaimToken: randomUUID(),
+        containerClaimExpiresAt: new Date(Date.now() - 60_000)
+      })
+      .where(eq(bmwConnections.id, containerConnectionId));
 
     await expect(
       workerConnections.withContainerLock(
@@ -513,6 +530,443 @@ describe("BMW worker lease and telemetry ingestion", () => {
         }
       )
     ).resolves.toBe("explicitly-approved-container");
+  });
+
+  it("fences completion and retry after the database claim expiry without metadata changes", async () => {
+    const connection = await runtimeConnections.createMock(ownerB, vehicleB);
+    await runtimeConnections.requestSync(ownerB, connection!.id, vehicleB);
+    const claimed = await workerConnections.claimNextSync(
+      "expired-finalization",
+      new Date(Date.now() - 10 * 60_000)
+    );
+    expect(claimed?.connection_id).toBe(connection!.id);
+    const before = await workerConnections.getPrivateConnection(ownerB, connection!.id);
+    expect(
+      await workerConnections.completeSync({
+        ownerId: ownerB,
+        runId: claimed!.id,
+        connectionId: connection!.id,
+        status: "succeeded",
+        claimToken: claimed!.claim_token
+      })
+    ).toBe(false);
+    expect(
+      await workerConnections.retrySync({
+        ownerId: ownerB,
+        runId: claimed!.id,
+        connectionId: connection!.id,
+        errorCode: "provider_unavailable",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+        claimToken: claimed!.claim_token
+      })
+    ).toBe(false);
+    await expect(
+      workerConnections.getPrivateConnection(ownerB, connection!.id)
+    ).resolves.toMatchObject({
+      lastSuccessfulSyncAt: before!.lastSuccessfulSyncAt,
+      lastErrorCode: before!.lastErrorCode
+    });
+    const recovered = await workerConnections.claimNextSync("expired-finalization-cleanup");
+    expect(recovered?.id).toBe(claimed?.id);
+    await workerConnections.completeSync({
+      ownerId: ownerB,
+      runId: recovered!.id,
+      connectionId: connection!.id,
+      status: "cancelled",
+      claimToken: recovered!.claim_token
+    });
+  });
+
+  it("deduplicates equivalent REST and MQTT observations at the normalization and PostgreSQL boundary", async () => {
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    const connectionId = randomUUID();
+    const vin = "WBAAAAAA000000005";
+    await administrative.db.insert(users).values({
+      id: ownerId,
+      email: `${ownerId}@example.invalid`,
+      name: "Cross transport owner",
+      emailVerified: true,
+      applicationAccessEnabled: true
+    });
+    await administrative.db.insert(vehicles).values({
+      id: vehicleId,
+      ownerId,
+      model: "Cross transport vehicle",
+      vin
+    });
+    await administrative.db.insert(bmwConnections).values({
+      id: connectionId,
+      ownerId,
+      providerMode: "personal",
+      status: "ready",
+      liveEnabled: true,
+      personalOwnerHash: "cross-transport-gate"
+    });
+    await administrative.db.insert(bmwVehicleLinks).values({
+      ownerId,
+      vehicleId,
+      providerMode: "personal",
+      connectionId,
+      externalVin: vin,
+      containerId: "cross-transport-container",
+      enabled: true,
+      verifiedAt: new Date()
+    });
+
+    await runtimeConnections.requestSync(ownerId, connectionId, vehicleId);
+    const run = await workerConnections.claimNextSync("cross-transport-rest");
+    expect(run?.connection_id).toBe(connectionId);
+    const measuredAt = "2026-11-27T08:00:00.000Z";
+    const restProvider = new PersonalBmwCarDataProvider(
+      "synthetic-client",
+      async () =>
+        new Response(
+          JSON.stringify({
+            messageTimestamp: "2026-11-27T08:00:01.000Z",
+            telematicData: {
+              "vehicle.vehicle.travelledDistance": {
+                timestamp: measuredAt,
+                unit: "kilometres",
+                value: "65000.0"
+              }
+            }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+    );
+    const rest = await restProvider.getSnapshot("token", vin, "cross-transport-container");
+    const restMeasurements = rest.measurements.flatMap((entry) => {
+      const normalized = normalizeMeasurement(entry, rest.receivedAt);
+      return normalized ? [normalized] : [];
+    });
+    await expect(
+      workerTelemetry.ingest({
+        ownerId,
+        vehicleId,
+        connectionId,
+        source: "bmw_rest",
+        receivedAt: rest.receivedAt,
+        syncRunId: run!.id,
+        syncClaimToken: run!.claim_token,
+        measurements: restMeasurements
+      })
+    ).resolves.toEqual({ inserted: 1, duplicates: 0, conflicts: 0 });
+    await workerConnections.completeSync({
+      ownerId,
+      runId: run!.id,
+      connectionId,
+      status: "succeeded",
+      claimToken: run!.claim_token
+    });
+
+    const leaseOwner = "cross-transport-mqtt";
+    const lease = await workerConnections.acquireLease({
+      ownerId,
+      connectionId,
+      workerId: leaseOwner,
+      now: new Date(),
+      durationMs: 90_000
+    });
+    const mqttPayload = (value: number) =>
+      Buffer.from(
+        JSON.stringify({
+          vin,
+          topic: vin,
+          timestamp: "2026-11-27T08:00:20.000Z",
+          data: {
+            "vehicle.vehicle.travelledDistance": {
+              timestamp: measuredAt,
+              unit: "km",
+              value
+            }
+          }
+        })
+      );
+    const mqtt = parseBmwMqttEnvelope(
+      mqttPayload(65_000),
+      vin,
+      new Date("2026-11-27T08:00:30.000Z")
+    );
+    const mqttMeasurements = mqtt.measurements.flatMap((entry) => {
+      const normalized = normalizeMeasurement(entry, mqtt.receivedAt);
+      return normalized ? [normalized] : [];
+    });
+    await expect(
+      workerTelemetry.ingest({
+        ownerId,
+        vehicleId,
+        connectionId,
+        source: "bmw_mqtt",
+        receivedAt: mqtt.receivedAt,
+        leaseOwner,
+        leaseGeneration: lease!.generation,
+        measurements: mqttMeasurements
+      })
+    ).resolves.toEqual({ inserted: 0, duplicates: 1, conflicts: 0 });
+
+    const conflicting = parseBmwMqttEnvelope(
+      mqttPayload(65_001),
+      vin,
+      new Date("2026-11-27T08:00:31.000Z")
+    );
+    const conflictingMeasurements = conflicting.measurements.flatMap((entry) => {
+      const normalized = normalizeMeasurement(entry, conflicting.receivedAt);
+      return normalized ? [normalized] : [];
+    });
+    await expect(
+      workerTelemetry.ingest({
+        ownerId,
+        vehicleId,
+        connectionId,
+        source: "bmw_mqtt",
+        receivedAt: conflicting.receivedAt,
+        leaseOwner,
+        leaseGeneration: lease!.generation,
+        measurements: conflictingMeasurements
+      })
+    ).resolves.toEqual({ inserted: 1, duplicates: 0, conflicts: 1 });
+
+    const samples = await administrative.db
+      .select()
+      .from(telemetrySamples)
+      .where(and(eq(telemetrySamples.ownerId, ownerId), eq(telemetrySamples.vehicleId, vehicleId)));
+    expect(samples.filter(({ availability }) => availability === "available")).toHaveLength(1);
+    expect(samples.filter(({ availability }) => availability === "conflict")).toHaveLength(1);
+    await expect(workerTelemetry.latest(ownerId, vehicleId, "personal")).resolves.toEqual([
+      expect.objectContaining({ normalizedValue: "65000.000000", source: "bmw_rest" })
+    ]);
+    const odometer = await administrative.db
+      .select()
+      .from(odometerReadings)
+      .where(and(eq(odometerReadings.ownerId, ownerId), eq(odometerReadings.vehicleId, vehicleId)));
+    expect(odometer.filter(({ provenance }) => provenance === "bmw")).toHaveLength(1);
+    const [availability] = await administrative.db
+      .select()
+      .from(telemetryAvailability)
+      .where(
+        and(
+          eq(telemetryAvailability.ownerId, ownerId),
+          eq(telemetryAvailability.vehicleId, vehicleId)
+        )
+      );
+    expect(availability?.lastValidAt?.toISOString()).toBe(measuredAt);
+    const newest = normalizeMeasurement(
+      {
+        descriptor: "vehicle.vehicle.travelledDistance",
+        measuredAt: "2026-11-27T10:00:00.000Z",
+        unit: "km",
+        value: 65_010
+      },
+      new Date("2026-11-27T10:00:01.000Z")
+    )!;
+    const delayedOlder = normalizeMeasurement(
+      {
+        descriptor: "vehicle.vehicle.travelledDistance",
+        measuredAt: "2026-11-27T09:00:00.000Z",
+        unit: "km",
+        value: 65_005
+      },
+      new Date("2026-11-27T09:00:01.000Z")
+    )!;
+    await workerTelemetry.ingest({
+      ownerId,
+      vehicleId,
+      connectionId,
+      source: "bmw_mqtt",
+      receivedAt: new Date("2026-11-27T10:00:01.000Z"),
+      leaseOwner,
+      leaseGeneration: lease!.generation,
+      measurements: [newest]
+    });
+    await workerTelemetry.ingest({
+      ownerId,
+      vehicleId,
+      connectionId,
+      source: "bmw_mqtt",
+      receivedAt: new Date("2026-11-27T11:00:01.000Z"),
+      leaseOwner,
+      leaseGeneration: lease!.generation,
+      measurements: [{ ...delayedOlder, observedAt: new Date("2026-11-27T11:00:00.000Z") }]
+    });
+    const [monotonicAvailability] = await administrative.db
+      .select()
+      .from(telemetryAvailability)
+      .where(
+        and(
+          eq(telemetryAvailability.ownerId, ownerId),
+          eq(telemetryAvailability.vehicleId, vehicleId)
+        )
+      );
+    expect(monotonicAvailability?.lastValidAt?.toISOString()).toBe("2026-11-27T10:00:00.000Z");
+    await workerConnections.releaseLease({
+      ownerId,
+      connectionId,
+      workerId: leaseOwner,
+      generation: lease!.generation
+    });
+  });
+
+  it("binds delayed reauthorization failures to the originating generation and lease", async () => {
+    const prepare = async (suffix: string) => {
+      const ownerId = randomUUID();
+      const vehicleId = randomUUID();
+      const connectionId = randomUUID();
+      await administrative.db.insert(users).values({
+        id: ownerId,
+        email: `${suffix}-${ownerId}@example.invalid`,
+        name: `Reauthorization ${suffix}`,
+        emailVerified: true,
+        applicationAccessEnabled: true
+      });
+      await administrative.db.insert(vehicles).values({
+        id: vehicleId,
+        ownerId,
+        model: `Reauthorization ${suffix}`
+      });
+      await administrative.db.insert(bmwConnections).values({
+        id: connectionId,
+        ownerId,
+        providerMode: "personal",
+        status: "ready",
+        liveEnabled: true,
+        personalOwnerHash: `reauthorization-${suffix}`
+      });
+      const workerId = `reauthorization-${suffix}-lease`;
+      const lease = await workerConnections.acquireLease({
+        ownerId,
+        connectionId,
+        workerId,
+        now: new Date(),
+        durationMs: 90_000
+      });
+      const connection = await workerConnections.getPrivateConnection(ownerId, connectionId);
+      return { ownerId, vehicleId, connectionId, workerId, lease: lease!, connection: connection! };
+    };
+
+    const current = await prepare("current");
+    expect(
+      await workerConnections.requireReauthorization({
+        ownerId: current.ownerId,
+        connectionId: current.connectionId,
+        errorCode: "stale_generation",
+        expectedStateVersion: current.connection.stateVersion,
+        expectedTokenVersion: current.connection.tokenVersion + 1,
+        streamFence: {
+          leaseOwner: current.workerId,
+          leaseGeneration: current.lease.generation
+        }
+      })
+    ).toBe(false);
+    expect(
+      await workerConnections.requireReauthorization({
+        ownerId: current.ownerId,
+        connectionId: current.connectionId,
+        errorCode: "current_permanent_failure",
+        expectedStateVersion: current.connection.stateVersion,
+        expectedTokenVersion: current.connection.tokenVersion,
+        streamFence: {
+          leaseOwner: current.workerId,
+          leaseGeneration: current.lease.generation
+        }
+      })
+    ).toBe(true);
+    await expect(
+      workerConnections.getPrivateConnection(current.ownerId, current.connectionId)
+    ).resolves.toMatchObject({
+      status: "reauthorization_required",
+      lastErrorCode: "current_permanent_failure"
+    });
+
+    const superseded = await prepare("superseded");
+    expect(await runtimeConnections.disconnect(superseded.ownerId, superseded.connectionId)).toBe(
+      true
+    );
+    const replacement = await runtimeConnections.createPersonalConnection({
+      connectionId: superseded.connectionId,
+      ownerId: superseded.ownerId,
+      vehicleId: superseded.vehicleId,
+      encryptedClientId: "synthetic-client-envelope",
+      encryptedStreamingUsername: "synthetic-stream-envelope",
+      personalOwnerHash: "reauthorization-superseded"
+    });
+    expect(replacement?.stateVersion).toBeGreaterThan(superseded.connection.stateVersion);
+    expect(
+      await workerConnections.requireReauthorization({
+        ownerId: superseded.ownerId,
+        connectionId: superseded.connectionId,
+        errorCode: "old_operation_failure",
+        expectedStateVersion: superseded.connection.stateVersion,
+        expectedTokenVersion: superseded.connection.tokenVersion,
+        streamFence: {
+          leaseOwner: superseded.workerId,
+          leaseGeneration: superseded.lease.generation
+        }
+      })
+    ).toBe(false);
+    await expect(
+      workerConnections.getPrivateConnection(superseded.ownerId, superseded.connectionId)
+    ).resolves.toMatchObject({ status: "authorization_pending", lastErrorCode: null });
+  });
+
+  it("serializes sync completion and reauthorization with one connection-first lock order", async () => {
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    const connectionId = randomUUID();
+    await administrative.db.insert(users).values({
+      id: ownerId,
+      email: `${ownerId}@lock-order.invalid`,
+      name: "Lock order owner",
+      emailVerified: true,
+      applicationAccessEnabled: true
+    });
+    await administrative.db.insert(vehicles).values({
+      id: vehicleId,
+      ownerId,
+      model: "Lock order vehicle",
+      vin: "WBAAAAAA000000006"
+    });
+    await administrative.db.insert(bmwConnections).values({
+      id: connectionId,
+      ownerId,
+      providerMode: "personal",
+      status: "ready",
+      liveEnabled: true,
+      personalOwnerHash: "lock-order-gate"
+    });
+    await administrative.db.insert(bmwVehicleLinks).values({
+      ownerId,
+      vehicleId,
+      providerMode: "personal",
+      connectionId,
+      externalVin: "WBAAAAAA000000006",
+      containerId: "lock-order-container",
+      enabled: true,
+      verifiedAt: new Date()
+    });
+    await runtimeConnections.requestSync(ownerId, connectionId, vehicleId);
+    const run = await workerConnections.claimNextSync("lock-order-worker");
+    const connection = await workerConnections.getPrivateConnection(ownerId, connectionId);
+    const [completed, reauthorized] = await Promise.all([
+      workerConnections.completeSync({
+        ownerId,
+        runId: run!.id,
+        connectionId,
+        status: "succeeded",
+        claimToken: run!.claim_token
+      }),
+      workerConnections.requireReauthorization({
+        ownerId,
+        connectionId,
+        errorCode: "concurrent_permanent_failure",
+        expectedStateVersion: connection!.stateVersion,
+        expectedTokenVersion: connection!.tokenVersion,
+        syncFence: { runId: run!.id, claimToken: run!.claim_token }
+      })
+    ]);
+    expect([completed, reauthorized].filter(Boolean)).toHaveLength(1);
+    const finalConnection = await workerConnections.getPrivateConnection(ownerId, connectionId);
+    expect(finalConnection?.status).toBe(reauthorized ? "reauthorization_required" : "ready");
   });
 
   it("rejects refresh persistence after its originating REST claim expires", async () => {

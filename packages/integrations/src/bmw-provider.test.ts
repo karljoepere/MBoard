@@ -227,7 +227,86 @@ describe("BMW personal provider", () => {
     ).rejects.toBeInstanceOf(BmwProviderError);
   });
 
+  it("treats dispatched container 5xx, lost responses, and malformed success as uncertain", async () => {
+    for (const postResult of [
+      async () => json({ error: "synthetic" }, 503),
+      async () => {
+        throw new TypeError("synthetic transport loss");
+      },
+      async () => json({})
+    ]) {
+      const marked = vi.fn(async () => undefined);
+      const transport = vi.fn(async (_url: string, init: RequestInit) =>
+        init.method === "POST" ? postResult() : json([])
+      );
+      const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
+      await expect(
+        provider.getOrCreateContainer("token", {
+          name: "MBoard",
+          descriptors: ["vehicle.vehicle.travelledDistance"],
+          allowCreate: true,
+          beforeCreateDispatch: marked
+        })
+      ).rejects.toMatchObject({ code: "container_creation_uncertain" });
+      expect(marked).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("keeps conclusive container rejection distinct and does not dispatch if durable marking fails", async () => {
+    const rejected = new PersonalBmwCarDataProvider("synthetic-client", async (_url, init) =>
+      init.method === "POST" ? json({}, 403) : json([])
+    );
+    await expect(
+      rejected.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: ["vehicle.vehicle.travelledDistance"],
+        allowCreate: true,
+        beforeCreateDispatch: async () => undefined
+      })
+    ).rejects.toMatchObject({ code: "forbidden" });
+
+    const transport = vi.fn(async () => json([]));
+    const markerFailure = new Error("durable_marker_failed");
+    const notDispatched = new PersonalBmwCarDataProvider("synthetic-client", transport);
+    await expect(
+      notDispatched.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: ["vehicle.vehicle.travelledDistance"],
+        allowCreate: true,
+        beforeCreateDispatch: async () => {
+          throw markerFailure;
+        }
+      })
+    ).rejects.toBe(markerFailure);
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it("records REST receipt time when the response arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-26T10:00:00Z"));
+      const provider = new PersonalBmwCarDataProvider("synthetic-client", async () => {
+        vi.setSystemTime(new Date("2026-11-26T10:00:05Z"));
+        return json({
+          messageTimestamp: "2026-11-26T10:00:04Z",
+          telematicData: {
+            "vehicle.vehicle.travelledDistance": {
+              timestamp: "2026-11-26T10:00:03Z",
+              unit: "km",
+              value: 64_000
+            }
+          }
+        });
+      });
+      const snapshot = await provider.getSnapshot("token", "WBADUMMY000000001", "container");
+      expect(snapshot.receivedAt.toISOString()).toBe("2026-11-26T10:00:05.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
+    [400, "request_rejected"],
     [401, "unauthorized"],
     [403, "forbidden"],
     [503, "provider_unavailable"]

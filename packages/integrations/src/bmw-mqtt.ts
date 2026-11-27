@@ -29,6 +29,7 @@ function asPlainRecord(value: unknown): Record<string, unknown> | null {
 export type BmwMqttEnvelope = {
   vin: string;
   providerEnvelopeAt: string | null;
+  receivedAt: Date;
   measurements: readonly ProviderMeasurement[];
 };
 
@@ -46,7 +47,11 @@ export function nextBmwReconnectDelay(attempt: number, random = Math.random): nu
   return Math.min(BMW_MQTT_POLICY.maximumReconnectMs, Math.round(base * (1 + random() * 0.2)));
 }
 
-function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope {
+export function parseBmwMqttEnvelope(
+  payload: Buffer,
+  expectedVin: string,
+  receivedAt = new Date()
+): BmwMqttEnvelope {
   if (payload.byteLength > BMW_MQTT_POLICY.maximumMessageBytes)
     throw new Error("BMW MQTT message exceeded the size limit.");
   let value: unknown;
@@ -103,7 +108,7 @@ function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope 
   );
   if (measurements.length === 0)
     throw new Error("BMW MQTT payload contained no supported measurements.");
-  return { vin, providerEnvelopeAt, measurements };
+  return { vin, providerEnvelopeAt, receivedAt, measurements };
 }
 
 export class BmwMqttStream {
@@ -143,6 +148,7 @@ export class BmwMqttStream {
     this.client = client;
     this.accepting = true;
     const onMessage = (receivedTopic: string, payload: Buffer) => {
+      const receivedAt = new Date();
       if (!this.accepting) return;
       if (receivedTopic !== topic) {
         input.onError(new Error("BMW MQTT message arrived on an unexpected topic."));
@@ -156,7 +162,7 @@ export class BmwMqttStream {
       this.processing = this.processing
         .then(async () => {
           if (!this.accepting) return;
-          await input.onEnvelope(extractEnvelope(payload, vin));
+          await input.onEnvelope(parseBmwMqttEnvelope(payload, vin, receivedAt));
         })
         .catch((error: unknown) =>
           input.onError(error instanceof Error ? error : new Error("BMW MQTT processing failed."))

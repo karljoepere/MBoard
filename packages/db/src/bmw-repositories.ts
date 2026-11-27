@@ -1178,7 +1178,10 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
   async withContainerLock<T>(
     ownerId: string,
     connectionId: string,
-    operation: (state: { reconcileOnly: boolean }) => Promise<T>
+    operation: (state: {
+      reconcileOnly: boolean;
+      markCreationDispatched: () => Promise<void>;
+    }) => Promise<T>
   ) {
     const claimToken = randomUUID();
     const deadline = Date.now() + 10_000;
@@ -1217,8 +1220,30 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
       await new Promise<void>((resolve) => setTimeout(resolve, 25));
     }
     const reconcileOnly = connection.lastErrorCode === "container_creation_uncertain";
+    let creationDispatched = false;
+    const markCreationDispatched = async () => {
+      const [marked] = await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+        return tx
+          .update(bmwConnections)
+          .set({ lastErrorCode: "container_creation_uncertain", updatedAt: new Date() })
+          .where(
+            and(
+              eq(bmwConnections.ownerId, ownerId),
+              eq(bmwConnections.id, connectionId),
+              eq(bmwConnections.status, "mapping_required"),
+              eq(bmwConnections.stateVersion, connection.stateVersion),
+              eq(bmwConnections.containerClaimToken, claimToken),
+              sql`${bmwConnections.containerClaimExpiresAt} > clock_timestamp()`
+            )
+          )
+          .returning({ id: bmwConnections.id });
+      });
+      if (!marked) throw new Error("container_scope_unavailable");
+      creationDispatched = true;
+    };
     try {
-      const value = await operation({ reconcileOnly });
+      const value = await operation({ reconcileOnly, markCreationDispatched });
       const [current] = await this.db.transaction(async (tx) => {
         await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
         return tx
@@ -1226,7 +1251,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           .set({
             containerClaimToken: null,
             containerClaimExpiresAt: null,
-            ...(reconcileOnly ? { lastErrorCode: null } : {}),
+            ...(reconcileOnly || creationDispatched ? { lastErrorCode: null } : {}),
             updatedAt: new Date()
           })
           .where(
@@ -1248,6 +1273,16 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         error && typeof error === "object" && "code" in error && typeof error.code === "string"
           ? error.code
           : null;
+      const conclusivelyRejected =
+        code !== null &&
+        [
+          "unauthorized",
+          "forbidden",
+          "request_rejected",
+          "rate_limited",
+          "local_quota_exhausted",
+          "container_required"
+        ].includes(code);
       await this.db.transaction(async (tx) => {
         await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
         await tx
@@ -1257,7 +1292,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             containerClaimExpiresAt: null,
             ...(code === "container_creation_uncertain"
               ? { lastErrorCode: code }
-              : reconcileOnly && code === "container_required"
+              : conclusivelyRejected || (reconcileOnly && code === "container_required")
                 ? { lastErrorCode: null }
                 : {}),
             updatedAt: new Date()
@@ -1457,25 +1492,83 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     }
   }
 
-  async requireReauthorization(ownerId: string, connectionId: string, errorCode: string) {
+  async requireReauthorization(input: {
+    ownerId: string;
+    connectionId: string;
+    errorCode: string;
+    expectedStateVersion: number;
+    expectedTokenVersion: number;
+    streamFence?: { leaseOwner: string; leaseGeneration: number };
+    syncFence?: { runId: string; claimToken: string };
+  }) {
+    if (!input.streamFence && !input.syncFence) throw new Error("reauthorization_fence_required");
     const [row] = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
+        .from(bmwConnections)
+        .where(
+          and(
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, input.connectionId),
+            eq(bmwConnections.stateVersion, input.expectedStateVersion),
+            eq(bmwConnections.tokenVersion, input.expectedTokenVersion),
+            eq(bmwConnections.status, "ready"),
+            eq(bmwConnections.liveEnabled, true),
+            input.streamFence
+              ? and(
+                  eq(bmwConnections.leaseOwner, input.streamFence.leaseOwner),
+                  eq(bmwConnections.leaseGeneration, input.streamFence.leaseGeneration),
+                  sql`${bmwConnections.leaseExpiresAt} > clock_timestamp()`
+                )
+              : undefined
+          )
+        )
+        .limit(1)
+        .for("update");
+      if (!connection) return [];
+      if (input.syncFence) {
+        const [validSync] = await tx
+          .select({ id: syncRuns.id })
+          .from(syncRuns)
+          .where(
+            and(
+              eq(syncRuns.ownerId, input.ownerId),
+              eq(syncRuns.id, input.syncFence.runId),
+              eq(syncRuns.connectionId, input.connectionId),
+              eq(syncRuns.status, "running"),
+              eq(syncRuns.claimToken, input.syncFence.claimToken),
+              sql`${syncRuns.claimExpiresAt} > clock_timestamp()`
+            )
+          )
+          .limit(1);
+        if (!validSync) return [];
+      }
       const updated = await tx
         .update(bmwConnections)
         .set({
           status: "reauthorization_required",
           streamStatus: "authorization_failed",
-          lastErrorCode: errorCode,
+          lastErrorCode: input.errorCode,
           leaseOwner: null,
           leaseExpiresAt: null,
           updatedAt: new Date()
         })
         .where(
           and(
-            eq(bmwConnections.ownerId, ownerId),
-            eq(bmwConnections.id, connectionId),
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, input.connectionId),
+            eq(bmwConnections.stateVersion, input.expectedStateVersion),
+            eq(bmwConnections.tokenVersion, input.expectedTokenVersion),
             eq(bmwConnections.status, "ready"),
-            eq(bmwConnections.liveEnabled, true)
+            eq(bmwConnections.liveEnabled, true),
+            input.streamFence
+              ? and(
+                  eq(bmwConnections.leaseOwner, input.streamFence.leaseOwner),
+                  eq(bmwConnections.leaseGeneration, input.streamFence.leaseGeneration),
+                  sql`${bmwConnections.leaseExpiresAt} > clock_timestamp()`
+                )
+              : undefined
           )
         )
         .returning({ id: bmwConnections.id });
@@ -1492,8 +1585,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           })
           .where(
             and(
-              eq(syncRuns.ownerId, ownerId),
-              eq(syncRuns.connectionId, connectionId),
+              eq(syncRuns.ownerId, input.ownerId),
+              eq(syncRuns.connectionId, input.connectionId),
               or(eq(syncRuns.status, "requested"), eq(syncRuns.status, "running"))
             )
           );
@@ -1622,6 +1715,19 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     const completedAt = input.completedAt ?? new Date();
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
+        .from(bmwConnections)
+        .where(
+          and(
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, input.connectionId),
+            eq(bmwConnections.status, "ready")
+          )
+        )
+        .limit(1)
+        .for("update");
+      if (!connection) return [];
       const completed = await tx
         .update(syncRuns)
         .set({
@@ -1638,7 +1744,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(syncRuns.id, input.runId),
             eq(syncRuns.connectionId, input.connectionId),
             eq(syncRuns.status, "running"),
-            eq(syncRuns.claimToken, input.claimToken)
+            eq(syncRuns.claimToken, input.claimToken),
+            sql`${syncRuns.claimExpiresAt} > clock_timestamp()`
           )
         )
         .returning({ id: syncRuns.id });
@@ -1678,6 +1785,19 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
   }): Promise<boolean> {
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
+        .from(bmwConnections)
+        .where(
+          and(
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, input.connectionId),
+            eq(bmwConnections.status, "ready")
+          )
+        )
+        .limit(1)
+        .for("update");
+      if (!connection) return [];
       const retried = await tx
         .update(syncRuns)
         .set({
@@ -1696,7 +1816,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(syncRuns.id, input.runId),
             eq(syncRuns.connectionId, input.connectionId),
             eq(syncRuns.status, "running"),
-            eq(syncRuns.claimToken, input.claimToken)
+            eq(syncRuns.claimToken, input.claimToken),
+            sql`${syncRuns.claimExpiresAt} > clock_timestamp()`
           )
         )
         .returning({ id: syncRuns.id });
@@ -1939,7 +2060,7 @@ export class TelemetryRepository {
               sourceMeasuredAt: measurement.measuredAt,
               lastValidAt:
                 !conflict && measurement.availability === "available"
-                  ? measurement.measuredAt
+                  ? sql`greatest(${telemetryAvailability.lastValidAt}, ${measurement.measuredAt})`
                   : sql`${telemetryAvailability.lastValidAt}`,
               reason: conflict ? "same_timestamp_conflict" : measurement.reason,
               updatedAt: input.receivedAt

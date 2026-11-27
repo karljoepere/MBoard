@@ -186,6 +186,29 @@ function abortWait(signal: AbortSignal): { promise: Promise<void>; cancel: () =>
   };
 }
 
+export function createObservedFailureSignal(): {
+  promise: Promise<void>;
+  fail: (error: Error) => void;
+  throwIfFailed: () => void;
+} {
+  let failure: Error | null = null;
+  let resolveFailure!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    resolveFailure = resolve;
+  });
+  return {
+    promise,
+    fail: (error) => {
+      if (failure) return;
+      failure = error;
+      resolveFailure();
+    },
+    throwIfFailed: () => {
+      if (failure) throw failure;
+    }
+  };
+}
+
 function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
     if (signal.aborted) return resolve();
@@ -214,6 +237,10 @@ async function freshPersonalTokens(
     throw new Error("personal_provider_configuration_missing");
   const context = { ownerId: target.ownerId, connectionId: target.connectionId };
   let refreshRequested = false;
+  let authGeneration = {
+    stateVersion: connection.stateVersion,
+    tokenVersion: connection.tokenVersion
+  };
   try {
     return await dependencies.connections.withSerializedRefresh({
       ownerId: target.ownerId,
@@ -221,6 +248,10 @@ async function freshPersonalTokens(
       now,
       ...fence,
       refresh: async (current) => {
+        authGeneration = {
+          stateVersion: current.stateVersion,
+          tokenVersion: current.tokenVersion
+        };
         const currentAccess = current.encryptedAccessToken
           ? decryptCredential(
               current.encryptedAccessToken,
@@ -247,7 +278,9 @@ async function freshPersonalTokens(
             value: {
               accessToken: currentAccess,
               idToken: currentId,
-              idTokenExpiresAt: current.idTokenExpiresAt!
+              idTokenExpiresAt: current.idTokenExpiresAt!,
+              authStateVersion: current.stateVersion,
+              authTokenVersion: current.tokenVersion
             },
             encryptedAccessToken: current.encryptedAccessToken!,
             encryptedIdToken: current.encryptedIdToken!,
@@ -284,7 +317,9 @@ async function freshPersonalTokens(
           value: {
             accessToken: tokens.accessToken,
             idToken: tokens.idToken,
-            idTokenExpiresAt: tokens.idTokenExpiresAt
+            idTokenExpiresAt: tokens.idTokenExpiresAt,
+            authStateVersion: current.stateVersion,
+            authTokenVersion: current.tokenVersion + 1
           },
           encryptedAccessToken: encryptCredential(
             tokens.accessToken,
@@ -313,11 +348,14 @@ async function freshPersonalTokens(
     });
   } catch (error) {
     if (error instanceof BmwProviderError && error.code === "invalid_grant") {
-      await dependencies.connections.requireReauthorization(
-        target.ownerId,
-        target.connectionId,
-        "invalid_grant"
-      );
+      await dependencies.connections.requireReauthorization({
+        ownerId: target.ownerId,
+        connectionId: target.connectionId,
+        errorCode: "invalid_grant",
+        expectedStateVersion: authGeneration.stateVersion,
+        expectedTokenVersion: authGeneration.tokenVersion,
+        ...fence
+      });
     } else if (
       refreshRequested &&
       !(
@@ -325,11 +363,14 @@ async function freshPersonalTokens(
         ["refresh_fence_lost", "refresh_scope_unavailable"].includes(error.message)
       )
     ) {
-      await dependencies.connections.requireReauthorization(
-        target.ownerId,
-        target.connectionId,
-        "refresh_outcome_uncertain"
-      );
+      await dependencies.connections.requireReauthorization({
+        ownerId: target.ownerId,
+        connectionId: target.connectionId,
+        errorCode: "refresh_outcome_uncertain",
+        expectedStateVersion: authGeneration.stateVersion,
+        expectedTokenVersion: authGeneration.tokenVersion,
+        ...fence
+      });
     }
     throw error;
   }
@@ -366,6 +407,7 @@ async function runPersonalStreamSession(
     let renewal: ReturnType<typeof setInterval> | undefined;
     let sessionErrorCode: string | null = null;
     let permanentAuthenticationFailure = false;
+    let authGeneration: { stateVersion: number; tokenVersion: number } | null = null;
     try {
       const context = await dependencies.connections.getWorkerContext(
         target.ownerId,
@@ -386,24 +428,25 @@ async function runPersonalStreamSession(
         new Date(),
         { streamFence: { leaseOwner: workerId, leaseGeneration: lease.generation } }
       );
+      authGeneration = {
+        stateVersion: tokens.authStateVersion,
+        tokenVersion: tokens.authTokenVersion
+      };
       const username = decryptCredential(
         context.connection.encryptedStreamingUsername,
         { ownerId: target.ownerId, connectionId: target.connectionId, kind: "streaming_username" },
         dependencies.keyring
       );
-      let sessionFailure: ((error: Error) => void) | undefined;
       let streamReady = false;
       let startupStreamError: Error | null = null;
-      const failed = new Promise<never>((_resolve, reject) => {
-        sessionFailure = reject;
-      });
+      const sessionFailure = createObservedFailureSignal();
       await stream.start({
         username,
         idToken: tokens.idToken,
         vin: context.link.externalVin,
         signal,
         onEnvelope: async (envelope) => {
-          const receivedAt = new Date();
+          const receivedAt = envelope.receivedAt;
           attempt = 0;
           const measurements = envelope.measurements.flatMap((measurement) => {
             const value = normalizeMeasurement(measurement, receivedAt);
@@ -422,7 +465,7 @@ async function runPersonalStreamSession(
           });
         },
         onError: (error) => {
-          if (streamReady) sessionFailure?.(error);
+          if (streamReady) sessionFailure.fail(error);
           else startupStreamError = error;
         }
       });
@@ -455,9 +498,9 @@ async function runPersonalStreamSession(
             durationMs: 90_000
           })
           .then((renewed) => {
-            if (!renewed) sessionFailure?.(new Error("connection_lease_lost"));
+            if (!renewed) sessionFailure.fail(new Error("connection_lease_lost"));
           })
-          .catch(() => sessionFailure?.(new Error("connection_lease_lost")));
+          .catch(() => sessionFailure.fail(new Error("connection_lease_lost")));
       }, 30_000);
       const tokenRotationDelay = Math.max(
         1_000,
@@ -469,7 +512,8 @@ async function runPersonalStreamSession(
         tokenTimeout = setTimeout(resolve, tokenRotationDelay);
       });
       try {
-        await Promise.race([failed, tokenElapsed, aborted.promise]);
+        await Promise.race([sessionFailure.promise, tokenElapsed, aborted.promise]);
+        sessionFailure.throwIfFailed();
       } finally {
         if (tokenTimeout) clearTimeout(tokenTimeout);
         aborted.cancel();
@@ -488,12 +532,15 @@ async function runPersonalStreamSession(
           : error instanceof Error && error.message === "connection_lease_lost"
             ? "connection_lease_lost"
             : "stream_error";
-      if (permanentAuthenticationFailure)
-        await dependencies.connections.requireReauthorization(
-          target.ownerId,
-          target.connectionId,
-          "stream_authorization_failed"
-        );
+      if (permanentAuthenticationFailure && authGeneration)
+        await dependencies.connections.requireReauthorization({
+          ownerId: target.ownerId,
+          connectionId: target.connectionId,
+          errorCode: "stream_authorization_failed",
+          expectedStateVersion: authGeneration.stateVersion,
+          expectedTokenVersion: authGeneration.tokenVersion,
+          streamFence: { leaseOwner: workerId, leaseGeneration: lease.generation }
+        });
       log("error", "stream_session_failed", {
         connectionId: target.connectionId,
         errorCode: sessionErrorCode
@@ -544,10 +591,11 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
       run.vehicle_id
     );
     if (!context) throw new Error("worker_scope_unavailable");
-    const receivedAt = new Date();
+    const operationStartedAt = new Date();
     if (context.connection.providerMode === "mock") {
       const provider = new DeterministicMockBmwProvider();
       const snapshot = await provider.getSnapshot("", context.link.externalVin);
+      const receivedAt = snapshot.receivedAt;
       const normalized = snapshot.measurements.flatMap((measurement) => {
         const value = normalizeMeasurement(measurement, receivedAt);
         return value ? [{ ...value }] : [];
@@ -579,7 +627,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
         dependencies,
         { ownerId: run.owner_id, connectionId: run.connection_id, vehicleId: run.vehicle_id },
         context.connection,
-        receivedAt,
+        operationStartedAt,
         { syncFence: { runId: run.id, claimToken: run.claim_token } }
       );
       const snapshot = await personalProvider(dependencies, {
@@ -587,6 +635,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
         connectionId: run.connection_id,
         vehicleId: run.vehicle_id
       }).getSnapshot(tokens.accessToken, context.link.externalVin, context.link.containerId);
+      const receivedAt = snapshot.receivedAt;
       const normalized = snapshot.measurements.flatMap((measurement) => {
         const value = normalizeMeasurement(measurement, receivedAt);
         return value ? [{ ...value }] : [];
