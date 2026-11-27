@@ -10,7 +10,7 @@ import {
 import { personalBmwAccessAllowed } from "@/lib/server/bmw-gate";
 import { personalBmwConfiguration } from "@/lib/server/bmw-personal";
 import { currentPrincipal } from "@/lib/server/session";
-import { bmwConnectionRepository, bmwService } from "@/lib/server/services";
+import { bmwConnectionRepository } from "@/lib/server/services";
 
 const schema = z
   .object({
@@ -39,10 +39,12 @@ export async function POST(
   let activeLinkClaim: { attemptId: string; token: string } | null = null;
   try {
     const input = schema.parse(await request.json());
-    const linkClaim = await bmwConnectionRepository.claimAuthorizationLink(
-      principal.userId,
-      attemptId.data
-    );
+    const linkClaim = await bmwConnectionRepository.claimAuthorizationLink({
+      ownerId: principal.userId,
+      attemptId: attemptId.data,
+      vehicleId: input.vehicleId,
+      externalVin: input.vin
+    });
     const attempt = linkClaim?.attempt;
     if (linkClaim)
       activeLinkClaim = { attemptId: linkClaim.attempt.id, token: linkClaim.claimToken };
@@ -81,15 +83,17 @@ export async function POST(
     const container = await bmwConnectionRepository.withContainerLock(
       principal.userId,
       connection.id,
-      () =>
+      ({ reconcileOnly }) =>
         configuration.provider.getOrCreateContainer(accessToken, {
           name: "MBoard owner telemetry",
           descriptors: liveDescriptorAllowlist(),
-          allowCreate: input.allowCreateContainer
+          allowCreate: input.allowCreateContainer && !reconcileOnly
         })
     );
     const linked = await bmwConnectionRepository.linkVerifiedVehicle({
       ownerId: principal.userId,
+      attemptId: attempt.id,
+      claimToken: linkClaim.claimToken,
       connectionId: connection.id,
       vehicleId: input.vehicleId,
       externalVin: input.vin,
@@ -101,26 +105,16 @@ export async function POST(
         "vehicle_identity_mismatch",
         "The BMW VIN does not match the selected MBoard vehicle."
       );
-    await bmwService.requestSync(principal, connection.id, input.vehicleId);
-    const finalized = await bmwConnectionRepository.finishAuthorizationLink({
-      ownerId: principal.userId,
-      attemptId: attempt.id,
-      claimToken: linkClaim.claimToken,
-      linked: true
-    });
-    if (!finalized)
-      return apiError(409, "authorization_superseded", "Authorization is no longer current.");
     activeLinkClaim = null;
     return privateJson({ data: { linked: true, initialSyncRequested: true } });
   } catch (error) {
     return invalidRequest(error);
   } finally {
     if (activeLinkClaim)
-      await bmwConnectionRepository.finishAuthorizationLink({
+      await bmwConnectionRepository.releaseAuthorizationLinkClaim({
         ownerId: principal.userId,
         attemptId: activeLinkClaim.attemptId,
-        claimToken: activeLinkClaim.token,
-        linked: false
+        claimToken: activeLinkClaim.token
       });
   }
 }

@@ -378,6 +378,10 @@ export const bmwConnections = pgTable(
     leaseOwner: text("lease_owner"),
     leaseExpiresAt: utcTimestamp("lease_expires_at"),
     leaseGeneration: integer("lease_generation").default(0).notNull(),
+    refreshClaimToken: uuid("refresh_claim_token"),
+    refreshClaimExpiresAt: utcTimestamp("refresh_claim_expires_at"),
+    containerClaimToken: uuid("container_claim_token"),
+    containerClaimExpiresAt: utcTimestamp("container_claim_expires_at"),
     lastSuccessfulSyncAt: utcTimestamp("last_successful_sync_at"),
     lastMeasurementAt: utcTimestamp("last_measurement_at"),
     lastErrorCode: text("last_error_code"),
@@ -400,6 +404,14 @@ export const bmwConnections = pgTable(
     check(
       "bmw_connections_lease_pair",
       sql`(${table.leaseOwner} is null) = (${table.leaseExpiresAt} is null)`
+    ),
+    check(
+      "bmw_connections_refresh_claim_pair",
+      sql`(${table.refreshClaimToken} is null) = (${table.refreshClaimExpiresAt} is null)`
+    ),
+    check(
+      "bmw_connections_container_claim_pair",
+      sql`(${table.containerClaimToken} is null) = (${table.containerClaimExpiresAt} is null)`
     ),
     check(
       "bmw_connections_live_personal_only",
@@ -427,6 +439,9 @@ export const bmwAuthorizationAttempts = pgTable(
     pollClaimToken: uuid("poll_claim_token"),
     pollClaimExpiresAt: utcTimestamp("poll_claim_expires_at"),
     linkClaimToken: uuid("link_claim_token"),
+    linkClaimExpiresAt: utcTimestamp("link_claim_expires_at"),
+    linkClaimVin: text("link_claim_vin"),
+    expectedConnectionStateVersion: integer("expected_connection_state_version").notNull(),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -442,7 +457,15 @@ export const bmwAuthorizationAttempts = pgTable(
       name: "bmw_authorization_owner_vehicle_fk"
     }).onDelete("restrict"),
     index("bmw_authorization_owner_status_idx").on(table.ownerId, table.status, table.expiresAt),
-    check("bmw_authorization_poll_interval_positive", sql`${table.pollIntervalSeconds} > 0`)
+    check("bmw_authorization_poll_interval_positive", sql`${table.pollIntervalSeconds} > 0`),
+    check(
+      "bmw_authorization_link_claim_complete",
+      sql`(${table.linkClaimToken} is null and ${table.linkClaimExpiresAt} is null and ${table.linkClaimVin} is null) or (${table.linkClaimToken} is not null and ${table.linkClaimExpiresAt} is not null and ${table.linkClaimVin} is not null)`
+    ),
+    check(
+      "bmw_authorization_expected_state_nonnegative",
+      sql`${table.expectedConnectionStateVersion} >= 0`
+    )
   ]
 );
 
@@ -521,10 +544,12 @@ export const telemetrySamples = pgTable(
     providerMode: bmwProviderMode("provider_mode").notNull(),
     connectionId: uuid("connection_id"),
     descriptor: text("descriptor").notNull(),
-    measuredAt: utcTimestamp("measured_at").notNull(),
+    measuredAt: utcTimestamp("measured_at"),
     providerEnvelopeAt: utcTimestamp("provider_envelope_at"),
     receivedAt: utcTimestamp("received_at").notNull(),
     normalizedValue: numeric("normalized_value", { precision: 20, scale: 6 }),
+    normalizedStatusCode: text("normalized_status_code"),
+    structuredValue: jsonb("structured_value"),
     canonicalUnit: text("canonical_unit"),
     originalValue: text("original_value"),
     originalUnit: text("original_unit"),
@@ -568,7 +593,15 @@ export const telemetrySamples = pgTable(
     check("telemetry_samples_descriptor_not_blank", sql`length(btrim(${table.descriptor})) > 0`),
     check(
       "telemetry_samples_value_state",
-      sql`(${table.availability} = 'available' and ${table.normalizedValue} is not null) or (${table.availability} <> 'available')`
+      sql`(${table.availability} in ('available', 'conflict') and ${table.measuredAt} is not null and ((${table.normalizedValue} is not null)::int + (${table.normalizedStatusCode} is not null)::int + (${table.structuredValue} is not null)::int) = 1) or (${table.availability} in ('unavailable', 'quarantined') and ${table.normalizedValue} is null and ${table.normalizedStatusCode} is null and ${table.structuredValue} is null)`
+    ),
+    check(
+      "telemetry_samples_status_bounded",
+      sql`${table.normalizedStatusCode} is null or length(${table.normalizedStatusCode}) between 1 and 64`
+    ),
+    check(
+      "telemetry_samples_structured_descriptor",
+      sql`${table.structuredValue} is null or ${table.descriptor} = 'vehicle.status.conditionBasedServices'`
     )
   ]
 );
@@ -620,6 +653,7 @@ export const telemetryAvailability = pgTable(
     descriptor: text("descriptor").notNull(),
     state: telemetryAvailabilityState("state").notNull(),
     observedAt: utcTimestamp("observed_at").notNull(),
+    sourceMeasuredAt: utcTimestamp("source_measured_at"),
     lastValidAt: utcTimestamp("last_valid_at"),
     reason: text("reason"),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()

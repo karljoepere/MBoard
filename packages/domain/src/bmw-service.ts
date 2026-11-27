@@ -36,9 +36,12 @@ export type SafeAuthorizationAttempt = {
 
 export type NormalizedTelemetryInput = {
   descriptor: string;
-  measuredAt: Date;
+  measuredAt: Date | null;
+  observedAt: Date;
   providerEnvelopeAt: Date | null;
   normalizedValue: number | null;
+  normalizedStatusCode: string | null;
+  structuredValue: unknown | null;
   canonicalUnit: "km" | "litres" | "percent" | "volts" | null;
   originalValue: string | null;
   originalUnit: string | null;
@@ -51,7 +54,9 @@ export type LatestTelemetryRecord = {
   descriptor: string;
   measuredAt: Date;
   receivedAt: Date;
-  normalizedValue: string;
+  normalizedValue: string | null;
+  normalizedStatusCode: string | null;
+  structuredValue: unknown | null;
   canonicalUnit: string | null;
   source: "mock" | "bmw_rest" | "bmw_mqtt";
 };

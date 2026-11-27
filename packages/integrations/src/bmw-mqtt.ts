@@ -1,6 +1,6 @@
 import { connect, type IClientOptions, type MqttClient } from "mqtt";
 
-import type { ProviderMeasurement } from "./descriptor-registry";
+import { supportedDescriptorAllowlist, type ProviderMeasurement } from "./descriptor-registry";
 
 export const BMW_MQTT_POLICY = {
   host: "customer.streaming-cardata.bmwgroup.com",
@@ -18,12 +18,24 @@ export const BMW_MQTT_POLICY = {
 
 type MqttClientLike = Pick<MqttClient, "on" | "once" | "removeListener" | "subscribe" | "end">;
 type ConnectFactory = (url: string, options: IClientOptions) => MqttClientLike;
+const supportedDescriptors = new Set<string>(supportedDescriptorAllowlist());
+
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 
 export type BmwMqttEnvelope = {
   vin: string;
   providerEnvelopeAt: string | null;
   measurements: readonly ProviderMeasurement[];
 };
+
+export function isPermanentMqttAuthenticationError(error: Error): boolean {
+  const reasonCode = (error as Error & { reasonCode?: unknown }).reasonCode;
+  return reasonCode === 0x86 || reasonCode === 0x87;
+}
 
 export function nextBmwReconnectDelay(attempt: number, random = Math.random): number {
   const exponent = Math.max(0, Math.min(attempt, 8));
@@ -43,8 +55,8 @@ function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope 
   } catch {
     throw new Error("BMW MQTT message was malformed.");
   }
-  if (!value || typeof value !== "object") throw new Error("BMW MQTT envelope was invalid.");
-  const record = value as Record<string, unknown>;
+  const record = asPlainRecord(value);
+  if (!record) throw new Error("BMW MQTT envelope was invalid.");
   const vin =
     typeof record.vin === "string"
       ? record.vin.toUpperCase()
@@ -52,40 +64,45 @@ function extractEnvelope(payload: Buffer, expectedVin: string): BmwMqttEnvelope 
         ? record.vehicleIdentificationNumber.toUpperCase()
         : "";
   if (vin !== expectedVin) throw new Error("BMW MQTT envelope VIN did not match the subscription.");
+  if (typeof record.topic !== "string" || record.topic.toUpperCase() !== expectedVin)
+    throw new Error("BMW MQTT payload topic did not match the envelope VIN.");
   const providerEnvelopeAt =
     typeof record.timestamp === "string"
       ? record.timestamp
       : typeof record.messageTimestamp === "string"
         ? record.messageTimestamp
         : null;
-  if (!Array.isArray(record.data)) throw new Error("BMW MQTT data array was missing.");
-  const rawData = record.data;
-  const measurements = rawData.flatMap((item): ProviderMeasurement[] => {
-    if (!item || typeof item !== "object") return [];
-    const measurement = item as Record<string, unknown>;
-    const descriptor =
-      typeof measurement.name === "string"
-        ? measurement.name
-        : typeof measurement.technicalDescriptor === "string"
-          ? measurement.technicalDescriptor
-          : "";
-    const measuredAt = typeof measurement.timestamp === "string" ? measurement.timestamp : null;
-    if (!descriptor || !measuredAt) return [];
-    return [
-      {
-        descriptor,
-        value: measurement.value,
-        unit:
-          typeof measurement.unit === "string"
-            ? measurement.unit
-            : measurement.unit === null
-              ? null
-              : undefined,
-        measuredAt,
-        providerEnvelopeAt
-      }
-    ];
-  });
+  const rawData = asPlainRecord(record.data);
+  if (!rawData || Object.keys(rawData).length === 0)
+    throw new Error("BMW MQTT descriptor data object was missing.");
+  const measurements = Object.entries(rawData).flatMap(
+    ([descriptor, item]): ProviderMeasurement[] => {
+      if (!supportedDescriptors.has(descriptor)) return [];
+      const measurement = asPlainRecord(item);
+      const allowedKeys = new Set(["value", "unit", "timestamp"]);
+      if (
+        !measurement ||
+        Object.keys(measurement).some((key) => !allowedKeys.has(key)) ||
+        !Object.hasOwn(measurement, "value") ||
+        (typeof measurement.timestamp !== "string" && measurement.timestamp !== null) ||
+        (typeof measurement.unit !== "string" &&
+          measurement.unit !== null &&
+          measurement.unit !== undefined)
+      )
+        throw new Error("BMW MQTT measurement entry was malformed.");
+      return [
+        {
+          descriptor,
+          value: measurement.value,
+          unit: measurement.unit as string | null | undefined,
+          measuredAt: measurement.timestamp,
+          providerEnvelopeAt
+        }
+      ];
+    }
+  );
+  if (measurements.length === 0)
+    throw new Error("BMW MQTT payload contained no supported measurements.");
   return { vin, providerEnvelopeAt, measurements };
 }
 
@@ -94,6 +111,7 @@ export class BmwMqttStream {
   private cleanupListeners: (() => void) | null = null;
   private pending = 0;
   private processing = Promise.resolve();
+  private accepting = false;
 
   constructor(private readonly connectFactory: ConnectFactory = connect) {}
 
@@ -123,7 +141,9 @@ export class BmwMqttStream {
       queueQoSZero: false
     });
     this.client = client;
+    this.accepting = true;
     const onMessage = (receivedTopic: string, payload: Buffer) => {
+      if (!this.accepting) return;
       if (receivedTopic !== topic) {
         input.onError(new Error("BMW MQTT message arrived on an unexpected topic."));
         return;
@@ -134,7 +154,10 @@ export class BmwMqttStream {
       }
       this.pending += 1;
       this.processing = this.processing
-        .then(async () => input.onEnvelope(extractEnvelope(payload, vin)))
+        .then(async () => {
+          if (!this.accepting) return;
+          await input.onEnvelope(extractEnvelope(payload, vin));
+        })
         .catch((error: unknown) =>
           input.onError(error instanceof Error ? error : new Error("BMW MQTT processing failed."))
         )
@@ -199,9 +222,12 @@ export class BmwMqttStream {
   }
 
   async stop(): Promise<void> {
+    this.accepting = false;
     const client = this.client;
     this.client = null;
     if (!client) return;
+    const swallowShutdownError = () => undefined;
+    client.on("error", swallowShutdownError);
     this.cleanupListeners?.();
     this.cleanupListeners = null;
     await new Promise<void>((resolve) => {
@@ -212,10 +238,10 @@ export class BmwMqttStream {
         clearTimeout(timeout);
         resolve();
       };
-      const timeout = setTimeout(
-        () => client.end(true, {}, finish),
-        BMW_MQTT_POLICY.shutdownTimeoutMs
-      );
+      const timeout = setTimeout(() => {
+        client.end(true, {}, () => undefined);
+        finish();
+      }, BMW_MQTT_POLICY.shutdownTimeoutMs);
       client.end(false, {}, finish);
     });
     await new Promise<void>((resolve) => {

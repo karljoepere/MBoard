@@ -81,6 +81,8 @@ export default async function OverviewPage() {
   const fuelPercent = byDescriptor.get(BMW_DESCRIPTORS.FUEL_PERCENT);
   const range = byDescriptor.get(BMW_DESCRIPTORS.REMAINING_RANGE);
   const voltage = byDescriptor.get(BMW_DESCRIPTORS.BATTERY_VOLTAGE);
+  const batterySoc = byDescriptor.get(BMW_DESCRIPTORS.BATTERY_STATE_OF_CHARGE);
+  const batteryCondition = byDescriptor.get(BMW_DESCRIPTORS.BATTERY_REPLACEMENT_DEMAND);
   const activeConnection = linkedConnection?.status === "disconnected" ? null : linkedConnection;
   return (
     <>
@@ -120,24 +122,6 @@ export default async function OverviewPage() {
           }
         />
         <MetricCard
-          icon={BatteryMedium}
-          label="Battery voltage"
-          value={
-            voltage ? `${Number(voltage.normalizedValue).toLocaleString("en-GB")} V` : "Unavailable"
-          }
-          detail={
-            voltage
-              ? measurementDetail(voltage.measuredAt, voltage.source)
-              : "No measurement recorded"
-          }
-        />
-      </div>
-      <div
-        data-testid="secondary-metrics"
-        className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
-      >
-        <MetricCard
-          secondary
           icon={Fuel}
           label="Fuel level"
           value={
@@ -151,6 +135,63 @@ export default async function OverviewPage() {
               : "No measurement recorded"
           }
         />
+      </div>
+      <div
+        data-testid="secondary-metrics"
+        className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
+      >
+        <Card className="min-w-0 p-3.5 sm:p-4">
+          <div className="flex items-center gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              <BatteryMedium className="size-[18px]" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-xs leading-4 text-muted">12 V battery</p>
+              <p className="mt-0.5 text-sm font-semibold">BMW-reported measurements</p>
+            </div>
+          </div>
+          <dl className="mt-3 grid gap-3 text-xs">
+            <div>
+              <dt className="text-muted">Condition</dt>
+              <dd className="font-semibold">
+                {batteryCondition?.normalizedStatusCode
+                  ? `BMW code ${batteryCondition.normalizedStatusCode}`
+                  : "Unavailable"}
+              </dd>
+              <dd className="text-[11px] text-muted">
+                {batteryCondition
+                  ? measurementDetail(batteryCondition.measuredAt, batteryCondition.source)
+                  : "No verified status mapping"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted">Voltage</dt>
+              <dd className="font-semibold">
+                {voltage
+                  ? `${Number(voltage.normalizedValue).toLocaleString("en-GB")} V`
+                  : "Unavailable"}
+              </dd>
+              <dd className="text-[11px] text-muted">
+                {voltage
+                  ? measurementDetail(voltage.measuredAt, voltage.source)
+                  : "No measurement recorded"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted">State of charge</dt>
+              <dd className="font-semibold">
+                {batterySoc
+                  ? `${Number(batterySoc.normalizedValue).toLocaleString("en-GB")}%`
+                  : "Unavailable"}
+              </dd>
+              <dd className="text-[11px] text-muted">
+                {batterySoc
+                  ? measurementDetail(batterySoc.measuredAt, batterySoc.source)
+                  : "No measurement recorded"}
+              </dd>
+            </div>
+          </dl>
+        </Card>
         <MetricCard
           secondary
           icon={Wrench}

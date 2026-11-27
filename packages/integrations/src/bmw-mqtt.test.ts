@@ -2,7 +2,11 @@ import { EventEmitter } from "node:events";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { BmwMqttStream, nextBmwReconnectDelay } from "./bmw-mqtt";
+import {
+  BmwMqttStream,
+  isPermanentMqttAuthenticationError,
+  nextBmwReconnectDelay
+} from "./bmw-mqtt";
 
 class FakeClient extends EventEmitter {
   grantedQos: 0 | 128 = 0;
@@ -22,11 +26,39 @@ class FakeClient extends EventEmitter {
   }
 }
 
+class HangingShutdownClient extends FakeClient {
+  endCalls = 0;
+
+  override end(force: boolean, options: object, callback: () => void) {
+    void force;
+    void options;
+    void callback;
+    this.endCalls += 1;
+    return this;
+  }
+}
+
+const allowQueuedMessagesToRun = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 describe("BMW MQTT stream", () => {
   it("uses bounded jittered reconnect delays", () => {
     expect(nextBmwReconnectDelay(0, () => 0)).toBe(65_000);
     expect(nextBmwReconnectDelay(0, () => 0.5)).toBe(71_500);
     expect(nextBmwReconnectDelay(20, () => 0.5)).toBe(900_000);
+  });
+
+  it("classifies only permanent MQTT authentication reason codes", () => {
+    expect(
+      isPermanentMqttAuthenticationError(Object.assign(new Error("denied"), { reasonCode: 0x86 }))
+    ).toBe(true);
+    expect(
+      isPermanentMqttAuthenticationError(
+        Object.assign(new Error("forbidden"), { reasonCode: 0x87 })
+      )
+    ).toBe(true);
+    expect(
+      isPermanentMqttAuthenticationError(Object.assign(new Error("offline"), { reasonCode: 0x88 }))
+    ).toBe(false);
   });
 
   it("reports broker lifecycle failures and removes listeners on stop", async () => {
@@ -70,13 +102,23 @@ describe("BMW MQTT stream", () => {
       Buffer.from(
         JSON.stringify({
           vin: "WBADUMMY000000001",
+          topic: "WBADUMMY000000001",
           timestamp: "2026-11-26T10:00:00Z",
-          data: [{ name: "vehicle.vehicle.travelledDistance", unit: "km", value: 64000 }]
+          data: {
+            "vehicle.vehicle.travelledDistance": {
+              timestamp: null,
+              unit: "km",
+              value: null
+            }
+          }
         })
       )
     );
+    await allowQueuedMessagesToRun();
     await stream.stop();
-    expect(envelopes[0]?.measurements).toEqual([]);
+    expect(envelopes[0]?.measurements).toMatchObject([
+      { measuredAt: null, providerEnvelopeAt: "2026-11-26T10:00:00Z", value: null }
+    ]);
   });
 
   it("validates subscription acknowledgement, topic, and envelope VIN", async () => {
@@ -101,18 +143,20 @@ describe("BMW MQTT stream", () => {
       Buffer.from(
         JSON.stringify({
           vin: "WBADUMMY000000001",
+          entityId: "SYNTHETIC_ENTITY_ID",
+          topic: "WBADUMMY000000001",
           timestamp: "2026-11-26T10:00:00Z",
-          data: [
-            {
-              name: "vehicle.vehicle.travelledDistance",
+          data: {
+            "vehicle.vehicle.travelledDistance": {
               timestamp: "2026-11-26T10:00:00Z",
               unit: "km",
               value: 64000
             }
-          ]
+          }
         })
       )
     );
+    await allowQueuedMessagesToRun();
     await stream.stop();
     expect(envelopes).toHaveLength(1);
     expect(errors).toEqual([]);
@@ -169,6 +213,60 @@ describe("BMW MQTT stream", () => {
       Buffer.from(
         JSON.stringify({
           vin: "WBADUMMY000000001",
+          topic: "WBADUMMY000000001",
+          data: {
+            "vehicle.vehicle.travelledDistance": {
+              timestamp: "2026-11-26T10:00:00Z",
+              unit: "km",
+              value: 64000
+            }
+          }
+        })
+      )
+    );
+    await allowQueuedMessagesToRun();
+    await stream.stop();
+    expect(errors.map(({ message }) => message)).toContain("synthetic_processing_failure");
+  });
+
+  it("distinguishes broker and payload topics and rejects arrays and unknown-only data", async () => {
+    const client = new FakeClient();
+    const errors: Error[] = [];
+    const stream = new BmwMqttStream(() => client as never);
+    const started = stream.start({
+      username: "synthetic-account",
+      idToken: "synthetic-id-token",
+      vin: "WBADUMMY000000001",
+      onEnvelope: vi.fn(),
+      onError: (error) => errors.push(error)
+    });
+    client.emit("connect");
+    await started;
+    const brokerTopic = "synthetic-account/WBADUMMY000000001";
+    client.emit(
+      "message",
+      brokerTopic,
+      Buffer.from(
+        JSON.stringify({
+          vin: "WBADUMMY000000001",
+          topic: "WBADUMMY000000002",
+          data: {
+            "vehicle.vehicle.travelledDistance": {
+              timestamp: "2026-11-26T10:00:00Z",
+              unit: "km",
+              value: 64000
+            }
+          }
+        })
+      )
+    );
+    client.emit(
+      "message",
+      brokerTopic,
+      Buffer.from(
+        JSON.stringify({
+          vin: "WBADUMMY000000001",
+          topic: "WBADUMMY000000001",
           data: [
             {
               name: "vehicle.vehicle.travelledDistance",
@@ -180,7 +278,91 @@ describe("BMW MQTT stream", () => {
         })
       )
     );
+    client.emit(
+      "message",
+      brokerTopic,
+      Buffer.from(
+        JSON.stringify({
+          vin: "WBADUMMY000000001",
+          topic: "WBADUMMY000000001",
+          data: {
+            "vehicle.location.latitude": {
+              timestamp: "2026-11-26T10:00:00Z",
+              unit: "degrees",
+              value: 59
+            }
+          }
+        })
+      )
+    );
+    await allowQueuedMessagesToRun();
     await stream.stop();
-    expect(errors.map(({ message }) => message)).toContain("synthetic_processing_failure");
+    expect(errors.map(({ message }) => message)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/payload topic/i),
+        expect.stringMatching(/data object/i),
+        expect.stringMatching(/no supported measurements/i)
+      ])
+    );
+  });
+
+  it("preserves observed duplicate delivery for repository deduplication", async () => {
+    const client = new FakeClient();
+    const envelopes: unknown[] = [];
+    const stream = new BmwMqttStream(() => client as never);
+    const started = stream.start({
+      username: "synthetic-account",
+      idToken: "synthetic-id-token",
+      vin: "WBADUMMY000000001",
+      onEnvelope: async (envelope) => {
+        envelopes.push(envelope);
+      },
+      onError: vi.fn()
+    });
+    client.emit("connect");
+    await started;
+    const payload = Buffer.from(
+      JSON.stringify({
+        vin: "WBADUMMY000000001",
+        topic: "WBADUMMY000000001",
+        timestamp: "2026-11-26T12:56:11.489Z",
+        data: {
+          "vehicle.vehicle.travelledDistance": {
+            timestamp: "2026-11-26T12:56:08Z",
+            value: 65009,
+            unit: "km"
+          }
+        }
+      })
+    );
+    client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
+    client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
+    await allowQueuedMessagesToRun();
+    await stream.stop();
+    expect(envelopes).toHaveLength(2);
+    expect(envelopes[0]).toEqual(envelopes[1]);
+  });
+
+  it("bounds shutdown when the transport never invokes its callback", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new HangingShutdownClient();
+      const stream = new BmwMqttStream(() => client as never);
+      const started = stream.start({
+        username: "synthetic-account",
+        idToken: "synthetic-id-token",
+        vin: "WBADUMMY000000001",
+        onEnvelope: vi.fn(),
+        onError: vi.fn()
+      });
+      client.emit("connect");
+      await started;
+      const stopped = stream.stop();
+      await vi.advanceTimersByTimeAsync(5_001);
+      await expect(stopped).resolves.toBeUndefined();
+      expect(client.endCalls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -135,6 +135,79 @@ describe("BMW personal provider", () => {
     expect(transport.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
   });
 
+  it("parses documented descriptor-keyed REST telemetry without merging timestamps", async () => {
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({
+        telematicData: {
+          "vehicle.drivetrain.fuelSystem.remainingFuel": {
+            timestamp: "2026-11-26T09:54:15.000Z",
+            unit: null,
+            value: "31"
+          },
+          "vehicle.vehicle.travelledDistance": {
+            timestamp: "2026-11-26T09:55:16.000Z",
+            unit: "km",
+            value: "65000"
+          },
+          "vehicle.drivetrain.fuelSystem.level": {
+            timestamp: null,
+            unit: "%",
+            value: null
+          },
+          "vehicle.cabin.infotainment.navigation.currentLocation.latitude": {
+            timestamp: "2026-11-26T09:55:16.000Z",
+            unit: "degrees",
+            value: "59.0"
+          }
+        }
+      })
+    );
+    const snapshot = await provider.getSnapshot(
+      "synthetic-access",
+      "WBADUMMY000000001",
+      "synthetic-container"
+    );
+    expect(snapshot.measurements).toHaveLength(3);
+    expect(snapshot.measurements.map(({ descriptor }) => descriptor)).not.toContain(
+      "vehicle.cabin.infotainment.navigation.currentLocation.latitude"
+    );
+    expect(snapshot.measurements[1]).toMatchObject({
+      descriptor: "vehicle.vehicle.travelledDistance",
+      measuredAt: "2026-11-26T09:55:16.000Z",
+      value: "65000"
+    });
+    expect(snapshot.measurements[2]).toMatchObject({
+      descriptor: "vehicle.drivetrain.fuelSystem.level",
+      measuredAt: null,
+      value: null
+    });
+  });
+
+  it("rejects legacy arrays, empty snapshots, and malformed known entries", async () => {
+    const fixtures = [
+      { telematicData: [] },
+      { telematicData: {} },
+      {
+        telematicData: {
+          "vehicle.vehicle.travelledDistance": {
+            timestamp: "2026-11-26T09:55:16.000Z",
+            unit: "km",
+            value: "65000",
+            unexpected: true
+          }
+        }
+      }
+    ];
+    for (const fixture of fixtures) {
+      const provider = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+        json(fixture)
+      );
+      await expect(
+        provider.getSnapshot("token", "WBADUMMY000000001", "container")
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    }
+  });
+
   it("honors Retry-After and requires explicit container creation", async () => {
     const rateLimited = new PersonalBmwCarDataProvider("synthetic-client", async () =>
       json({}, 429, { "retry-after": "30" })

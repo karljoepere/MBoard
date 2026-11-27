@@ -314,6 +314,9 @@ export class GarageRepository {
   async update(ownerId: string, vehicleId: string, input: VehicleWrite) {
     const [vehicle] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${ownerId}:${vehicleId}:identity`}, 0))`
+      );
       const updated = await tx
         .update(vehicles)
         .set({ ...input, updatedAt: new Date() })
@@ -356,6 +359,9 @@ export class GarageRepository {
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}, 0))`);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${ownerId}:${vehicleId}:identity`}, 0))`
+      );
       const archived = await tx
         .update(vehicles)
         .set({ archivedAt: now, updatedAt: now })

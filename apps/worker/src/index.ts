@@ -9,6 +9,7 @@ import {
   PersonalBmwCarDataProvider,
   decryptCredential,
   encryptCredential,
+  isPermanentMqttAuthenticationError,
   normalizeMeasurement,
   nextBmwReconnectDelay,
   parseCredentialKeyring,
@@ -127,9 +128,12 @@ function personalProvider(dependencies: WorkerDependencies, target: PersonalTarg
 function sanitizedTelemetryEnvelope(measurements: readonly NormalizedMeasurement[]) {
   return measurements.map((measurement) => ({
     descriptor: measurement.descriptor,
-    measuredAt: measurement.measuredAt.toISOString(),
+    measuredAt: measurement.measuredAt?.toISOString() ?? null,
+    observedAt: measurement.observedAt.toISOString(),
     providerEnvelopeAt: measurement.providerEnvelopeAt?.toISOString() ?? null,
     normalizedValue: measurement.normalizedValue,
+    normalizedStatusCode: measurement.normalizedStatusCode,
+    structuredValue: measurement.structuredValue,
     canonicalUnit: measurement.canonicalUnit,
     originalValue: measurement.originalValue,
     originalUnit: measurement.originalUnit,
@@ -314,7 +318,13 @@ async function freshPersonalTokens(
         target.connectionId,
         "invalid_grant"
       );
-    } else if (refreshRequested) {
+    } else if (
+      refreshRequested &&
+      !(
+        error instanceof Error &&
+        ["refresh_fence_lost", "refresh_scope_unavailable"].includes(error.message)
+      )
+    ) {
       await dependencies.connections.requireReauthorization(
         target.ownerId,
         target.connectionId,
@@ -355,6 +365,7 @@ async function runPersonalStreamSession(
     const stream = new BmwMqttStream();
     let renewal: ReturnType<typeof setInterval> | undefined;
     let sessionErrorCode: string | null = null;
+    let permanentAuthenticationFailure = false;
     try {
       const context = await dependencies.connections.getWorkerContext(
         target.ownerId,
@@ -445,7 +456,8 @@ async function runPersonalStreamSession(
           })
           .then((renewed) => {
             if (!renewed) sessionFailure?.(new Error("connection_lease_lost"));
-          });
+          })
+          .catch(() => sessionFailure?.(new Error("connection_lease_lost")));
       }, 30_000);
       const tokenRotationDelay = Math.max(
         1_000,
@@ -463,12 +475,25 @@ async function runPersonalStreamSession(
         aborted.cancel();
       }
     } catch (error) {
-      sessionErrorCode =
-        error instanceof BmwProviderError
+      permanentAuthenticationFailure =
+        (error instanceof BmwProviderError &&
+          (error.code === "invalid_grant" ||
+            error.code === "unauthorized" ||
+            error.code === "forbidden")) ||
+        (error instanceof Error && isPermanentMqttAuthenticationError(error));
+      sessionErrorCode = permanentAuthenticationFailure
+        ? "authorization_failed"
+        : error instanceof BmwProviderError
           ? error.code
           : error instanceof Error && error.message === "connection_lease_lost"
             ? "connection_lease_lost"
             : "stream_error";
+      if (permanentAuthenticationFailure)
+        await dependencies.connections.requireReauthorization(
+          target.ownerId,
+          target.connectionId,
+          "stream_authorization_failed"
+        );
       log("error", "stream_session_failed", {
         connectionId: target.connectionId,
         errorCode: sessionErrorCode
@@ -492,6 +517,7 @@ async function runPersonalStreamSession(
       });
     }
     if (signal.aborted) return;
+    if (permanentAuthenticationFailure) return;
     const delay = nextBmwReconnectDelay(attempt++);
     await cancellableDelay(delay, signal);
   }
@@ -621,7 +647,10 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
   return true;
 }
 
-export async function startWorker(source: Record<string, string | undefined> = process.env) {
+export async function startWorker(
+  source: Record<string, string | undefined> = process.env,
+  options: { signal?: AbortSignal; idlePollMs?: number } = {}
+) {
   const environment = environmentSchema.parse(source);
   const keyring =
     environment.BMW_ENCRYPTION_KEYS && environment.BMW_ENCRYPTION_ACTIVE_VERSION
@@ -664,8 +693,11 @@ export async function startWorker(source: Record<string, string | undefined> = p
   let nextCleanupAt = 0;
   let nextPeriodicReconcileAt = 0;
   const stop = () => abort.abort();
+  const stopFromExternalSignal = () => abort.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  if (options.signal?.aborted) abort.abort();
+  else options.signal?.addEventListener("abort", stopFromExternalSignal, { once: true });
   log("info", "worker_started", { provider: environment.BMW_PROVIDER });
   try {
     while (!abort.signal.aborted) {
@@ -709,18 +741,32 @@ export async function startWorker(source: Record<string, string | undefined> = p
         for (const target of targets) {
           const key = target.connectionId;
           if (streamSessions.has(key)) continue;
-          const session = runPersonalStreamSession(dependencies, target, abort.signal).finally(() =>
-            streamSessions.delete(key)
-          );
+          const session = runPersonalStreamSession(dependencies, target, abort.signal)
+            .catch(() => {
+              log("error", "stream_session_rejected", {
+                connectionId: target.connectionId,
+                errorCode: "stream_session_rejected"
+              });
+            })
+            .finally(() => streamSessions.delete(key));
           streamSessions.set(key, session);
         }
       }
-      if (!handled) await cancellableDelay(1_000, abort.signal);
+      if (!handled) await cancellableDelay(options.idlePollMs ?? 1_000, abort.signal);
     }
   } finally {
+    abort.abort();
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
-    await Promise.allSettled(streamSessions.values());
+    options.signal?.removeEventListener("abort", stopFromExternalSignal);
+    let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled(streamSessions.values()),
+      new Promise<void>((resolve) => {
+        shutdownTimer = setTimeout(resolve, 15_000);
+      })
+    ]);
+    if (shutdownTimer) clearTimeout(shutdownTimer);
     await database.pool.end();
     log("info", "worker_stopped");
   }

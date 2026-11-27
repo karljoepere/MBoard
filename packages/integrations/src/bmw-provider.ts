@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   BMW_DESCRIPTORS,
   liveDescriptorAllowlist,
+  supportedDescriptorAllowlist,
   type ProviderMeasurement
 } from "./descriptor-registry";
 
@@ -107,7 +108,8 @@ export class BmwProviderError extends Error {
       | "forbidden"
       | "provider_unavailable"
       | "invalid_response"
-      | "container_required",
+      | "container_required"
+      | "container_creation_uncertain",
     message: string,
     readonly retryAfterSeconds?: number
   ) {
@@ -120,6 +122,14 @@ type HttpTransport = (url: string, init: RequestInit) => Promise<Response>;
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
+
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+const supportedDescriptors = new Set<string>(supportedDescriptorAllowlist());
 
 const deviceCodeResponseSchema = z.object({
   device_code: z.string().min(1),
@@ -431,24 +441,40 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       throw new BmwProviderError("container_required", "No compatible BMW container is available.");
     if (containers.length >= BMW_PERSONAL_POLICY.maximumContainers)
       throw new BmwProviderError("container_required", "The BMW container limit has been reached.");
-    const created = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken, {
-      method: "POST",
-      body: JSON.stringify({
-        name: input.name,
-        purpose: "MBoard owner telemetry",
-        technicalDescriptors: requested
-      })
-    });
+    let created: unknown;
+    try {
+      created = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken, {
+        method: "POST",
+        body: JSON.stringify({
+          name: input.name,
+          purpose: "MBoard owner telemetry",
+          technicalDescriptors: requested
+        })
+      });
+    } catch (error) {
+      if (error instanceof BmwProviderError && error.code !== "invalid_response") throw error;
+      throw new BmwProviderError(
+        "container_creation_uncertain",
+        "BMW container creation outcome requires reconciliation."
+      );
+    }
     const createdRecord = asRecord(created);
     if (!createdRecord)
-      throw new BmwProviderError("invalid_response", "BMW returned an invalid container response.");
+      throw new BmwProviderError(
+        "container_creation_uncertain",
+        "BMW container creation outcome requires reconciliation."
+      );
     const id =
       typeof createdRecord.id === "string"
         ? createdRecord.id
         : typeof createdRecord.containerId === "string"
           ? createdRecord.containerId
           : null;
-    if (!id) throw new BmwProviderError("invalid_response", "BMW container identifier is missing.");
+    if (!id)
+      throw new BmwProviderError(
+        "container_creation_uncertain",
+        "BMW container creation outcome requires reconciliation."
+      );
     return { id, name: input.name, state: "ACTIVE", descriptors: requested };
   }
 
@@ -462,43 +488,42 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
     );
     url.searchParams.set("containerId", containerId);
     const value = await this.apiJson(url.toString(), accessToken);
-    const record = asRecord(value);
+    const record = asPlainRecord(value);
     const providerEnvelopeAt =
       record && typeof record.messageTimestamp === "string" ? record.messageTimestamp : null;
-    const rawData =
-      record && Array.isArray(record.telematicData)
-        ? record.telematicData
-        : Array.isArray(value)
-          ? value
-          : (() => {
-              throw new BmwProviderError("invalid_response", "BMW returned an invalid snapshot.");
-            })();
-    const measurements = rawData.flatMap((item): ProviderMeasurement[] => {
-      const itemRecord = asRecord(item);
-      if (!itemRecord) return [];
-      const descriptor =
-        typeof itemRecord.name === "string"
-          ? itemRecord.name
-          : typeof itemRecord.technicalDescriptor === "string"
-            ? itemRecord.technicalDescriptor
-            : "";
-      if (!descriptor || typeof itemRecord.timestamp !== "string") return [];
-      return [
-        {
-          descriptor,
-          value: itemRecord.value,
-          unit:
-            typeof itemRecord.unit === "string"
-              ? itemRecord.unit
-              : itemRecord.unit === null
-                ? null
-                : undefined,
-          measuredAt: itemRecord.timestamp,
-          providerEnvelopeAt
-        }
-      ];
-    });
-    if (rawData.length > 0 && measurements.length === 0)
+    const rawData = record ? asPlainRecord(record.telematicData) : null;
+    if (!rawData || Object.keys(rawData).length === 0)
+      throw new BmwProviderError("invalid_response", "BMW returned an invalid snapshot.");
+    const measurements = Object.entries(rawData).flatMap(
+      ([descriptor, item]): ProviderMeasurement[] => {
+        if (!supportedDescriptors.has(descriptor)) return [];
+        const itemRecord = asPlainRecord(item);
+        const allowedKeys = new Set(["value", "unit", "timestamp"]);
+        if (
+          !itemRecord ||
+          Object.keys(itemRecord).some((key) => !allowedKeys.has(key)) ||
+          !Object.hasOwn(itemRecord, "value") ||
+          (typeof itemRecord.timestamp !== "string" && itemRecord.timestamp !== null) ||
+          (typeof itemRecord.unit !== "string" &&
+            itemRecord.unit !== null &&
+            itemRecord.unit !== undefined)
+        )
+          throw new BmwProviderError(
+            "invalid_response",
+            "BMW returned a malformed measurement entry."
+          );
+        return [
+          {
+            descriptor,
+            value: itemRecord.value,
+            unit: itemRecord.unit as string | null | undefined,
+            measuredAt: itemRecord.timestamp,
+            providerEnvelopeAt
+          }
+        ];
+      }
+    );
+    if (measurements.length === 0)
       throw new BmwProviderError(
         "invalid_response",
         "BMW returned an unrecognized snapshot payload."

@@ -131,6 +131,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .onConflictDoUpdate({
           target: [bmwVehicleLinks.ownerId, bmwVehicleLinks.vehicleId],
           set: {
+            providerMode: "mock",
             connectionId: connection.id,
             externalVin: MOCK_EXTERNAL_VIN,
             containerId: "mock-container-v1",
@@ -146,6 +147,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
   async disconnect(ownerId: string, connectionId: string): Promise<boolean> {
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}, 17))`);
       await tx
         .update(bmwVehicleLinks)
         .set({ enabled: false, updatedAt: new Date() })
@@ -162,6 +164,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           pollClaimToken: null,
           pollClaimExpiresAt: null,
           linkClaimToken: null,
+          linkClaimExpiresAt: null,
+          linkClaimVin: null,
           updatedAt: new Date()
         })
         .where(
@@ -319,6 +323,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
   }) {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.ownerId}, 17))`);
       const [vehicle] = await tx
         .select({ id: vehicles.id })
         .from(vehicles)
@@ -368,6 +373,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             pollClaimToken: null,
             pollClaimExpiresAt: null,
             linkClaimToken: null,
+            linkClaimExpiresAt: null,
+            linkClaimVin: null,
             updatedAt: new Date()
           })
           .where(
@@ -440,6 +447,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           pollClaimToken: null,
           pollClaimExpiresAt: null,
           linkClaimToken: null,
+          linkClaimExpiresAt: null,
+          linkClaimVin: null,
           updatedAt: new Date()
         })
         .where(
@@ -462,7 +471,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           verificationUri: input.verificationUri,
           pollIntervalSeconds: input.pollIntervalSeconds,
           expiresAt: input.expiresAt,
-          nextPollAt: new Date()
+          nextPollAt: new Date(),
+          expectedConnectionStateVersion: input.expectedStateVersion
         })
         .returning();
     });
@@ -530,7 +540,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(bmwConnections.ownerId, ownerId),
             eq(bmwConnections.id, attempt.connectionId),
             eq(bmwConnections.status, "authorization_pending"),
-            eq(bmwConnections.providerMode, "personal")
+            eq(bmwConnections.providerMode, "personal"),
+            eq(bmwConnections.stateVersion, attempt.expectedConnectionStateVersion)
           )
         )
         .limit(1);
@@ -575,7 +586,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
             eq(bmwAuthorizationAttempts.id, input.attemptId),
             eq(bmwAuthorizationAttempts.status, "pending"),
-            eq(bmwAuthorizationAttempts.pollClaimToken, input.claimToken)
+            eq(bmwAuthorizationAttempts.pollClaimToken, input.claimToken),
+            sql`${bmwAuthorizationAttempts.pollClaimExpiresAt} > clock_timestamp()`
           )
         )
         .returning({ id: bmwAuthorizationAttempts.id });
@@ -600,6 +612,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     const now = input.now ?? new Date();
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.ownerId}, 17))`);
       const [attempt] = await tx
         .update(bmwAuthorizationAttempts)
         .set({
@@ -617,10 +630,14 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(bmwAuthorizationAttempts.id, input.attemptId),
             eq(bmwAuthorizationAttempts.connectionId, input.connectionId),
             eq(bmwAuthorizationAttempts.status, "pending"),
-            eq(bmwAuthorizationAttempts.pollClaimToken, input.claimToken)
+            eq(bmwAuthorizationAttempts.pollClaimToken, input.claimToken),
+            sql`${bmwAuthorizationAttempts.pollClaimExpiresAt} > clock_timestamp()`
           )
         )
-        .returning({ id: bmwAuthorizationAttempts.id });
+        .returning({
+          id: bmwAuthorizationAttempts.id,
+          expectedConnectionStateVersion: bmwAuthorizationAttempts.expectedConnectionStateVersion
+        });
       if (!attempt) return false;
       const [connection] = await tx
         .update(bmwConnections)
@@ -641,7 +658,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           and(
             eq(bmwConnections.ownerId, input.ownerId),
             eq(bmwConnections.id, input.connectionId),
-            eq(bmwConnections.status, "authorization_pending")
+            eq(bmwConnections.status, "authorization_pending"),
+            eq(bmwConnections.stateVersion, attempt.expectedConnectionStateVersion)
           )
         )
         .returning({ id: bmwConnections.id });
@@ -650,38 +668,116 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     });
   }
 
-  async claimAuthorizationLink(ownerId: string, attemptId: string) {
-    const token = randomUUID();
+  async claimAuthorizationLink(input: {
+    ownerId: string;
+    attemptId: string;
+    vehicleId: string;
+    externalVin: string;
+    now?: Date;
+  }) {
+    const now = input.now ?? new Date();
+    const normalizedVin = input.externalVin.toUpperCase();
+    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(normalizedVin)) return null;
+    const claimToken = randomUUID();
     const [row] = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
-      return tx
+      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.ownerId}, 17))`);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${input.ownerId}:${input.vehicleId}:identity`}, 0))`
+      );
+      await tx
         .update(bmwAuthorizationAttempts)
-        .set({ status: "linking", linkClaimToken: token, updatedAt: new Date() })
+        .set({
+          status: "authorized",
+          linkClaimToken: null,
+          linkClaimExpiresAt: null,
+          linkClaimVin: null,
+          updatedAt: now
+        })
         .where(
           and(
-            eq(bmwAuthorizationAttempts.ownerId, ownerId),
-            eq(bmwAuthorizationAttempts.id, attemptId),
+            eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
+            eq(bmwAuthorizationAttempts.id, input.attemptId),
+            eq(bmwAuthorizationAttempts.status, "linking"),
+            sql`${bmwAuthorizationAttempts.linkClaimExpiresAt} <= clock_timestamp()`
+          )
+        );
+      const [attempt] = await tx
+        .select()
+        .from(bmwAuthorizationAttempts)
+        .where(
+          and(
+            eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
+            eq(bmwAuthorizationAttempts.id, input.attemptId),
+            eq(bmwAuthorizationAttempts.intendedVehicleId, input.vehicleId),
+            eq(bmwAuthorizationAttempts.status, "authorized")
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!attempt) return [];
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
+        .from(bmwConnections)
+        .where(
+          and(
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, attempt.connectionId),
+            eq(bmwConnections.providerMode, "personal"),
+            eq(bmwConnections.status, "mapping_required"),
+            eq(bmwConnections.stateVersion, attempt.expectedConnectionStateVersion)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!connection) return [];
+      const [vehicle] = await tx
+        .select({ vin: vehicles.vin })
+        .from(vehicles)
+        .where(
+          and(
+            eq(vehicles.ownerId, input.ownerId),
+            eq(vehicles.id, input.vehicleId),
+            isNull(vehicles.archivedAt)
+          )
+        )
+        .limit(1);
+      if (!vehicle?.vin || vehicle.vin.toUpperCase() !== normalizedVin) return [];
+      return tx
+        .update(bmwAuthorizationAttempts)
+        .set({
+          status: "linking",
+          linkClaimToken: claimToken,
+          linkClaimExpiresAt: new Date(now.getTime() + 2 * 60_000),
+          linkClaimVin: normalizedVin,
+          updatedAt: now
+        })
+        .where(
+          and(
+            eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
+            eq(bmwAuthorizationAttempts.id, input.attemptId),
             eq(bmwAuthorizationAttempts.status, "authorized")
           )
         )
         .returning();
     });
-    return row ? { attempt: row, claimToken: token } : null;
+    return row ? { attempt: row, claimToken } : null;
   }
 
-  async finishAuthorizationLink(input: {
+  async releaseAuthorizationLinkClaim(input: {
     ownerId: string;
     attemptId: string;
     claimToken: string;
-    linked: boolean;
   }): Promise<boolean> {
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
       return tx
         .update(bmwAuthorizationAttempts)
         .set({
-          status: input.linked ? "linked" : "authorized",
+          status: "authorized",
           linkClaimToken: null,
+          linkClaimExpiresAt: null,
+          linkClaimVin: null,
           updatedAt: new Date()
         })
         .where(
@@ -718,7 +814,9 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
                 encryptedUserCode: null,
                 pollClaimToken: null,
                 pollClaimExpiresAt: null,
-                linkClaimToken: null
+                linkClaimToken: null,
+                linkClaimExpiresAt: null,
+                linkClaimVin: null
               }),
           updatedAt: lastPolledAt
         })
@@ -732,60 +830,6 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .returning();
     });
     return attempt ?? null;
-  }
-
-  async touchAuthorizationAttempt(ownerId: string, attemptId: string, lastPolledAt = new Date()) {
-    const [attempt] = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
-      return tx
-        .update(bmwAuthorizationAttempts)
-        .set({ lastPolledAt, updatedAt: lastPolledAt })
-        .where(
-          and(
-            eq(bmwAuthorizationAttempts.ownerId, ownerId),
-            eq(bmwAuthorizationAttempts.id, attemptId),
-            eq(bmwAuthorizationAttempts.status, "pending")
-          )
-        )
-        .returning();
-    });
-    return attempt ?? null;
-  }
-
-  async storeAuthorizedTokens(input: {
-    ownerId: string;
-    connectionId: string;
-    externalAccountHash: string;
-    encryptedAccessToken: string;
-    encryptedIdToken: string;
-    encryptedRefreshToken: string;
-    accessTokenExpiresAt: Date;
-    idTokenExpiresAt: Date;
-    refreshTokenExpiresAt: Date;
-  }): Promise<boolean> {
-    const [connection] = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
-      return tx
-        .update(bmwConnections)
-        .set({
-          status: "mapping_required",
-          externalAccountHash: input.externalAccountHash,
-          encryptedAccessToken: input.encryptedAccessToken,
-          encryptedIdToken: input.encryptedIdToken,
-          encryptedRefreshToken: input.encryptedRefreshToken,
-          accessTokenExpiresAt: input.accessTokenExpiresAt,
-          idTokenExpiresAt: input.idTokenExpiresAt,
-          refreshTokenExpiresAt: input.refreshTokenExpiresAt,
-          tokenVersion: sql`${bmwConnections.tokenVersion} + 1`,
-          consentedAt: new Date(),
-          updatedAt: new Date()
-        })
-        .where(
-          and(eq(bmwConnections.ownerId, input.ownerId), eq(bmwConnections.id, input.connectionId))
-        )
-        .returning({ id: bmwConnections.id });
-    });
-    return Boolean(connection);
   }
 
   async getPrivateConnection(ownerId: string, connectionId: string) {
@@ -802,13 +846,53 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
 
   async linkVerifiedVehicle(input: {
     ownerId: string;
+    attemptId: string;
+    claimToken: string;
     connectionId: string;
     vehicleId: string;
     externalVin: string;
     containerId: string;
   }): Promise<boolean> {
+    const now = new Date();
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.ownerId}, 17))`);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${input.ownerId}:${input.vehicleId}:identity`}, 0))`
+      );
+      const [attempt] = await tx
+        .select()
+        .from(bmwAuthorizationAttempts)
+        .where(
+          and(
+            eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
+            eq(bmwAuthorizationAttempts.id, input.attemptId),
+            eq(bmwAuthorizationAttempts.connectionId, input.connectionId),
+            eq(bmwAuthorizationAttempts.intendedVehicleId, input.vehicleId),
+            eq(bmwAuthorizationAttempts.status, "linking"),
+            eq(bmwAuthorizationAttempts.linkClaimToken, input.claimToken),
+            eq(bmwAuthorizationAttempts.linkClaimVin, input.externalVin.toUpperCase()),
+            sql`${bmwAuthorizationAttempts.linkClaimExpiresAt} > clock_timestamp()`
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!attempt) return false;
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
+        .from(bmwConnections)
+        .where(
+          and(
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, input.connectionId),
+            eq(bmwConnections.providerMode, "personal"),
+            eq(bmwConnections.status, "mapping_required"),
+            eq(bmwConnections.stateVersion, attempt.expectedConnectionStateVersion)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!connection) return false;
       const [vehicle] = await tx
         .select({ vin: vehicles.vin })
         .from(vehicles)
@@ -823,19 +907,25 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .limit(1);
       const normalizedVin = input.externalVin.toUpperCase();
       if (!vehicle?.vin || vehicle.vin.toUpperCase() !== normalizedVin) return false;
-      const [connection] = await tx
-        .select({ id: bmwConnections.id })
-        .from(bmwConnections)
+      const [existingLink] = await tx
+        .select({
+          connectionId: bmwVehicleLinks.connectionId,
+          providerMode: bmwVehicleLinks.providerMode
+        })
+        .from(bmwVehicleLinks)
         .where(
           and(
-            eq(bmwConnections.ownerId, input.ownerId),
-            eq(bmwConnections.id, input.connectionId),
-            eq(bmwConnections.providerMode, "personal"),
-            eq(bmwConnections.status, "mapping_required")
+            eq(bmwVehicleLinks.ownerId, input.ownerId),
+            eq(bmwVehicleLinks.vehicleId, input.vehicleId)
           )
         )
+        .for("update")
         .limit(1);
-      if (!connection) return false;
+      if (
+        existingLink?.providerMode === "personal" &&
+        existingLink.connectionId !== input.connectionId
+      )
+        return false;
       await tx
         .insert(bmwVehicleLinks)
         .values({
@@ -851,87 +941,72 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .onConflictDoUpdate({
           target: [bmwVehicleLinks.ownerId, bmwVehicleLinks.vehicleId],
           set: {
+            providerMode: "personal",
             connectionId: input.connectionId,
             externalVin: normalizedVin,
             containerId: input.containerId,
             enabled: true,
-            verifiedAt: new Date(),
-            updatedAt: new Date()
+            verifiedAt: now,
+            updatedAt: now
           }
         });
-      await tx
-        .update(bmwConnections)
-        .set({ status: "ready", updatedAt: new Date() })
-        .where(
-          and(eq(bmwConnections.ownerId, input.ownerId), eq(bmwConnections.id, input.connectionId))
-        );
-      return true;
-    });
-  }
-
-  async storeTokensAndMapping(input: {
-    ownerId: string;
-    connectionId: string;
-    vehicleId: string;
-    externalVin: string;
-    externalAccountHash: string;
-    encryptedAccessToken: string;
-    encryptedIdToken: string;
-    encryptedRefreshToken: string;
-    accessTokenExpiresAt: Date;
-    idTokenExpiresAt: Date;
-    refreshTokenExpiresAt: Date;
-  }): Promise<boolean> {
-    return this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
-      const [vehicle] = await tx
-        .select({ vin: vehicles.vin })
-        .from(vehicles)
-        .where(and(eq(vehicles.ownerId, input.ownerId), eq(vehicles.id, input.vehicleId)))
-        .for("update")
-        .limit(1);
-      if (!vehicle || !vehicle.vin || vehicle.vin.toUpperCase() !== input.externalVin.toUpperCase())
-        return false;
-      const [connection] = await tx
+      const [ready] = await tx
         .update(bmwConnections)
         .set({
           status: "ready",
-          externalAccountHash: input.externalAccountHash,
-          encryptedAccessToken: input.encryptedAccessToken,
-          encryptedIdToken: input.encryptedIdToken,
-          encryptedRefreshToken: input.encryptedRefreshToken,
-          accessTokenExpiresAt: input.accessTokenExpiresAt,
-          idTokenExpiresAt: input.idTokenExpiresAt,
-          refreshTokenExpiresAt: input.refreshTokenExpiresAt,
-          tokenVersion: sql`${bmwConnections.tokenVersion} + 1`,
-          consentedAt: new Date(),
-          updatedAt: new Date()
+          stateVersion: sql`${bmwConnections.stateVersion} + 1`,
+          lastErrorCode: null,
+          updatedAt: now
         })
         .where(
-          and(eq(bmwConnections.ownerId, input.ownerId), eq(bmwConnections.id, input.connectionId))
+          and(
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, input.connectionId),
+            eq(bmwConnections.status, "mapping_required"),
+            eq(bmwConnections.stateVersion, attempt.expectedConnectionStateVersion)
+          )
         )
         .returning({ id: bmwConnections.id });
-      if (!connection) return false;
-      await tx
-        .insert(bmwVehicleLinks)
-        .values({
-          ownerId: input.ownerId,
-          vehicleId: input.vehicleId,
-          providerMode: "personal",
-          connectionId: input.connectionId,
-          externalVin: input.externalVin.toUpperCase(),
-          enabled: true,
-          verifiedAt: new Date()
+      if (!ready) throw new Error("authorization_state_changed");
+      const [finalized] = await tx
+        .update(bmwAuthorizationAttempts)
+        .set({
+          status: "linked",
+          linkClaimToken: null,
+          linkClaimExpiresAt: null,
+          linkClaimVin: null,
+          updatedAt: now
         })
-        .onConflictDoUpdate({
-          target: [bmwVehicleLinks.ownerId, bmwVehicleLinks.vehicleId],
-          set: {
-            connectionId: input.connectionId,
-            externalVin: input.externalVin.toUpperCase(),
-            enabled: true,
-            verifiedAt: new Date(),
-            updatedAt: new Date()
-          }
+        .where(
+          and(
+            eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
+            eq(bmwAuthorizationAttempts.id, input.attemptId),
+            eq(bmwAuthorizationAttempts.status, "linking"),
+            eq(bmwAuthorizationAttempts.linkClaimToken, input.claimToken)
+          )
+        )
+        .returning({ id: bmwAuthorizationAttempts.id });
+      if (!finalized) throw new Error("authorization_state_changed");
+      const [pending] = await tx
+        .select({ id: syncRuns.id })
+        .from(syncRuns)
+        .where(
+          and(
+            eq(syncRuns.ownerId, input.ownerId),
+            eq(syncRuns.connectionId, input.connectionId),
+            eq(syncRuns.vehicleId, input.vehicleId),
+            or(eq(syncRuns.status, "requested"), eq(syncRuns.status, "running"))
+          )
+        )
+        .limit(1);
+      if (!pending)
+        await tx.insert(syncRuns).values({
+          ownerId: input.ownerId,
+          connectionId: input.connectionId,
+          vehicleId: input.vehicleId,
+          kind: "initial_snapshot",
+          status: "requested",
+          requestedAt: now
         });
       return true;
     });
@@ -1063,44 +1138,6 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     return Boolean(row);
   }
 
-  async rotateTokens(input: {
-    ownerId: string;
-    connectionId: string;
-    expectedTokenVersion: number;
-    encryptedAccessToken: string;
-    encryptedIdToken: string;
-    encryptedRefreshToken?: string;
-    accessTokenExpiresAt: Date;
-    idTokenExpiresAt: Date;
-    refreshTokenExpiresAt?: Date;
-  }): Promise<boolean> {
-    const [row] = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
-      const set: Partial<typeof bmwConnections.$inferInsert> = {
-        encryptedAccessToken: input.encryptedAccessToken,
-        encryptedIdToken: input.encryptedIdToken,
-        accessTokenExpiresAt: input.accessTokenExpiresAt,
-        idTokenExpiresAt: input.idTokenExpiresAt,
-        tokenVersion: input.expectedTokenVersion + 1,
-        updatedAt: new Date()
-      };
-      if (input.encryptedRefreshToken) set.encryptedRefreshToken = input.encryptedRefreshToken;
-      if (input.refreshTokenExpiresAt) set.refreshTokenExpiresAt = input.refreshTokenExpiresAt;
-      return tx
-        .update(bmwConnections)
-        .set(set)
-        .where(
-          and(
-            eq(bmwConnections.ownerId, input.ownerId),
-            eq(bmwConnections.id, input.connectionId),
-            eq(bmwConnections.tokenVersion, input.expectedTokenVersion)
-          )
-        )
-        .returning({ id: bmwConnections.id });
-    });
-    return Boolean(row);
-  }
-
   async reserveRestRequest(
     ownerId: string,
     connectionId: string,
@@ -1138,38 +1175,104 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     };
   }
 
-  async withContainerLock<T>(ownerId: string, connectionId: string, operation: () => Promise<T>) {
-    const result = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
-      const [connection] = await tx
-        .select({ id: bmwConnections.id })
-        .from(bmwConnections)
-        .where(
-          and(
-            eq(bmwConnections.ownerId, ownerId),
-            eq(bmwConnections.id, connectionId),
-            eq(bmwConnections.status, "mapping_required")
+  async withContainerLock<T>(
+    ownerId: string,
+    connectionId: string,
+    operation: (state: { reconcileOnly: boolean }) => Promise<T>
+  ) {
+    const claimToken = randomUUID();
+    const deadline = Date.now() + 10_000;
+    let connection: { stateVersion: number; lastErrorCode: string | null } | undefined;
+    while (!connection) {
+      [connection] = await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+        return tx
+          .update(bmwConnections)
+          .set({
+            containerClaimToken: claimToken,
+            containerClaimExpiresAt: sql`clock_timestamp() + interval '60 seconds'`,
+            updatedAt: new Date()
+          })
+          .where(
+            and(
+              eq(bmwConnections.ownerId, ownerId),
+              eq(bmwConnections.id, connectionId),
+              eq(bmwConnections.status, "mapping_required"),
+              or(
+                isNull(bmwConnections.containerClaimToken),
+                sql`${bmwConnections.containerClaimExpiresAt} <= clock_timestamp()`
+              )
+            )
           )
-        )
-        .for("update")
-        .limit(1);
-      if (!connection) throw new Error("container_scope_unavailable");
-      try {
-        return { ok: true as const, value: await operation() };
-      } catch (error) {
+          .returning({
+            stateVersion: bmwConnections.stateVersion,
+            lastErrorCode: bmwConnections.lastErrorCode
+          });
+      });
+      if (connection) break;
+      const current = await this.getPrivateConnection(ownerId, connectionId);
+      if (!current || current.status !== "mapping_required")
+        throw new Error("container_scope_unavailable");
+      if (Date.now() >= deadline) throw new Error("container_operation_busy");
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    const reconcileOnly = connection.lastErrorCode === "container_creation_uncertain";
+    try {
+      const value = await operation({ reconcileOnly });
+      const [current] = await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+        return tx
+          .update(bmwConnections)
+          .set({
+            containerClaimToken: null,
+            containerClaimExpiresAt: null,
+            ...(reconcileOnly ? { lastErrorCode: null } : {}),
+            updatedAt: new Date()
+          })
+          .where(
+            and(
+              eq(bmwConnections.ownerId, ownerId),
+              eq(bmwConnections.id, connectionId),
+              eq(bmwConnections.status, "mapping_required"),
+              eq(bmwConnections.stateVersion, connection.stateVersion),
+              eq(bmwConnections.containerClaimToken, claimToken),
+              sql`${bmwConnections.containerClaimExpiresAt} > clock_timestamp()`
+            )
+          )
+          .returning({ id: bmwConnections.id });
+      });
+      if (!current) throw new Error("container_scope_unavailable");
+      return value;
+    } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error && typeof error.code === "string"
+          ? error.code
+          : null;
+      await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
         await tx
           .update(bmwConnections)
           .set({
-            status: "error",
-            lastErrorCode: "container_outcome_uncertain",
+            containerClaimToken: null,
+            containerClaimExpiresAt: null,
+            ...(code === "container_creation_uncertain"
+              ? { lastErrorCode: code }
+              : reconcileOnly && code === "container_required"
+                ? { lastErrorCode: null }
+                : {}),
             updatedAt: new Date()
           })
-          .where(and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.id, connectionId)));
-        return { ok: false as const, error };
-      }
-    });
-    if (!result.ok) throw result.error;
-    return result.value;
+          .where(
+            and(
+              eq(bmwConnections.ownerId, ownerId),
+              eq(bmwConnections.id, connectionId),
+              eq(bmwConnections.stateVersion, connection.stateVersion),
+              eq(bmwConnections.containerClaimToken, claimToken)
+            )
+          );
+      });
+      throw error;
+    }
   }
 
   async withSerializedRefresh<T>(input: {
@@ -1189,80 +1292,169 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
       write?: boolean;
     }>;
   }): Promise<T> {
-    return this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
-      const [connection] = await tx
-        .select()
-        .from(bmwConnections)
-        .where(
-          and(
-            eq(bmwConnections.ownerId, input.ownerId),
-            eq(bmwConnections.id, input.connectionId),
-            eq(bmwConnections.providerMode, "personal"),
-            eq(bmwConnections.status, "ready"),
-            eq(bmwConnections.liveEnabled, true)
-          )
-        )
-        .for("update")
-        .limit(1);
-      if (!connection) throw new Error("refresh_scope_unavailable");
-      if (input.streamFence) {
-        if (
-          connection.leaseOwner !== input.streamFence.leaseOwner ||
-          connection.leaseGeneration !== input.streamFence.leaseGeneration ||
-          !connection.leaseExpiresAt ||
-          connection.leaseExpiresAt <= input.now
-        )
-          throw new Error("refresh_fence_lost");
-      } else if (input.syncFence) {
-        const [claim] = await tx
-          .select({ id: syncRuns.id })
-          .from(syncRuns)
+    if (!input.streamFence && !input.syncFence) throw new Error("refresh_fence_lost");
+    const claimToken = randomUUID();
+    const deadline = Date.now() + 10_000;
+    let connection: typeof bmwConnections.$inferSelect | undefined;
+    while (!connection) {
+      [connection] = await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+        return tx
+          .update(bmwConnections)
+          .set({
+            refreshClaimToken: claimToken,
+            refreshClaimExpiresAt: sql`clock_timestamp() + interval '60 seconds'`,
+            updatedAt: new Date()
+          })
           .where(
             and(
-              eq(syncRuns.ownerId, input.ownerId),
-              eq(syncRuns.id, input.syncFence.runId),
-              eq(syncRuns.connectionId, input.connectionId),
-              eq(syncRuns.status, "running"),
-              eq(syncRuns.claimToken, input.syncFence.claimToken),
-              gt(syncRuns.claimExpiresAt, input.now)
+              eq(bmwConnections.ownerId, input.ownerId),
+              eq(bmwConnections.id, input.connectionId),
+              eq(bmwConnections.providerMode, "personal"),
+              eq(bmwConnections.status, "ready"),
+              eq(bmwConnections.liveEnabled, true),
+              or(
+                isNull(bmwConnections.refreshClaimToken),
+                sql`${bmwConnections.refreshClaimExpiresAt} <= clock_timestamp()`
+              ),
+              input.streamFence
+                ? and(
+                    eq(bmwConnections.leaseOwner, input.streamFence.leaseOwner),
+                    eq(bmwConnections.leaseGeneration, input.streamFence.leaseGeneration),
+                    sql`${bmwConnections.leaseExpiresAt} > clock_timestamp()`
+                  )
+                : undefined,
+              input.syncFence
+                ? sql`exists (
+                    select 1 from ${syncRuns}
+                    where ${syncRuns.ownerId} = ${input.ownerId}
+                      and ${syncRuns.id} = ${input.syncFence.runId}
+                      and ${syncRuns.connectionId} = ${input.connectionId}
+                      and ${syncRuns.status} = 'running'
+                      and ${syncRuns.claimToken} = ${input.syncFence.claimToken}
+                      and ${syncRuns.claimExpiresAt} > clock_timestamp()
+                  )`
+                : undefined
             )
           )
-          .limit(1);
-        if (!claim) throw new Error("refresh_fence_lost");
-      } else {
+          .returning();
+      });
+      if (connection) break;
+      const current = await this.getPrivateConnection(input.ownerId, input.connectionId);
+      if (
+        !current ||
+        current.providerMode !== "personal" ||
+        current.status !== "ready" ||
+        !current.liveEnabled
+      )
+        throw new Error("refresh_scope_unavailable");
+      if (
+        input.streamFence &&
+        (current.leaseOwner !== input.streamFence.leaseOwner ||
+          current.leaseGeneration !== input.streamFence.leaseGeneration ||
+          !current.leaseExpiresAt ||
+          current.leaseExpiresAt.getTime() <= Date.now())
+      )
         throw new Error("refresh_fence_lost");
+      if (input.syncFence) {
+        const syncFence = input.syncFence;
+        const [validClaim] = await this.db.transaction(async (tx) => {
+          await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+          return tx
+            .select({ id: syncRuns.id })
+            .from(syncRuns)
+            .where(
+              and(
+                eq(syncRuns.ownerId, input.ownerId),
+                eq(syncRuns.id, syncFence.runId),
+                eq(syncRuns.connectionId, input.connectionId),
+                eq(syncRuns.status, "running"),
+                eq(syncRuns.claimToken, syncFence.claimToken),
+                sql`${syncRuns.claimExpiresAt} > clock_timestamp()`
+              )
+            )
+            .limit(1);
+        });
+        if (!validClaim) throw new Error("refresh_fence_lost");
       }
+      if (Date.now() >= deadline) throw new Error("refresh_operation_busy");
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    try {
       const refreshed = await input.refresh(connection);
-      if (refreshed.write === false) return refreshed.value;
       const set: Partial<typeof bmwConnections.$inferInsert> = {
-        encryptedAccessToken: refreshed.encryptedAccessToken,
-        encryptedIdToken: refreshed.encryptedIdToken,
-        accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
-        idTokenExpiresAt: refreshed.idTokenExpiresAt,
-        tokenVersion: connection.tokenVersion + 1,
-        updatedAt: input.now
+        refreshClaimToken: null,
+        refreshClaimExpiresAt: null,
+        updatedAt: new Date()
       };
-      if (refreshed.encryptedRefreshToken)
-        set.encryptedRefreshToken = refreshed.encryptedRefreshToken;
-      if (refreshed.refreshTokenExpiresAt)
-        set.refreshTokenExpiresAt = refreshed.refreshTokenExpiresAt;
-      const [written] = await tx
-        .update(bmwConnections)
-        .set(set)
-        .where(
-          and(
-            eq(bmwConnections.ownerId, input.ownerId),
-            eq(bmwConnections.id, input.connectionId),
-            eq(bmwConnections.stateVersion, connection.stateVersion),
-            eq(bmwConnections.tokenVersion, connection.tokenVersion),
-            eq(bmwConnections.status, "ready")
+      if (refreshed.write !== false) {
+        Object.assign(set, {
+          encryptedAccessToken: refreshed.encryptedAccessToken,
+          encryptedIdToken: refreshed.encryptedIdToken,
+          accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
+          idTokenExpiresAt: refreshed.idTokenExpiresAt,
+          tokenVersion: connection.tokenVersion + 1
+        });
+        if (refreshed.encryptedRefreshToken)
+          set.encryptedRefreshToken = refreshed.encryptedRefreshToken;
+        if (refreshed.refreshTokenExpiresAt)
+          set.refreshTokenExpiresAt = refreshed.refreshTokenExpiresAt;
+      }
+      const [written] = await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+        return tx
+          .update(bmwConnections)
+          .set(set)
+          .where(
+            and(
+              eq(bmwConnections.ownerId, input.ownerId),
+              eq(bmwConnections.id, input.connectionId),
+              eq(bmwConnections.stateVersion, connection.stateVersion),
+              eq(bmwConnections.tokenVersion, connection.tokenVersion),
+              eq(bmwConnections.status, "ready"),
+              eq(bmwConnections.liveEnabled, true),
+              eq(bmwConnections.refreshClaimToken, claimToken),
+              sql`${bmwConnections.refreshClaimExpiresAt} > clock_timestamp()`,
+              input.streamFence
+                ? and(
+                    eq(bmwConnections.leaseOwner, input.streamFence.leaseOwner),
+                    eq(bmwConnections.leaseGeneration, input.streamFence.leaseGeneration),
+                    sql`${bmwConnections.leaseExpiresAt} > clock_timestamp()`
+                  )
+                : undefined,
+              input.syncFence
+                ? sql`exists (
+                    select 1 from ${syncRuns}
+                    where ${syncRuns.ownerId} = ${input.ownerId}
+                      and ${syncRuns.id} = ${input.syncFence.runId}
+                      and ${syncRuns.connectionId} = ${input.connectionId}
+                      and ${syncRuns.status} = 'running'
+                      and ${syncRuns.claimToken} = ${input.syncFence.claimToken}
+                      and ${syncRuns.claimExpiresAt} > clock_timestamp()
+                  )`
+                : undefined
+            )
           )
-        )
-        .returning({ id: bmwConnections.id });
+          .returning({ id: bmwConnections.id });
+      });
       if (!written) throw new Error("refresh_fence_lost");
       return refreshed.value;
-    });
+    } catch (error) {
+      await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+        await tx
+          .update(bmwConnections)
+          .set({ refreshClaimToken: null, refreshClaimExpiresAt: null, updatedAt: new Date() })
+          .where(
+            and(
+              eq(bmwConnections.ownerId, input.ownerId),
+              eq(bmwConnections.id, input.connectionId),
+              eq(bmwConnections.refreshClaimToken, claimToken)
+            )
+          );
+      });
+      throw error;
+    }
   }
 
   async requireReauthorization(ownerId: string, connectionId: string, errorCode: string) {
@@ -1544,6 +1736,10 @@ export class TelemetryRepository {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
       const providerMode = input.source === "mock" ? "mock" : "personal";
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.ownerId}, 17))`);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${input.ownerId}:${input.vehicleId}:identity`}, 0))`
+      );
       const [vehicle] = await tx
         .select({ id: vehicles.id, vin: vehicles.vin })
         .from(vehicles)
@@ -1557,27 +1753,41 @@ export class TelemetryRepository {
         .limit(1);
       if (!vehicle) throw new Error("Vehicle is unavailable in the worker scope.");
       if (!input.connectionId) throw new Error("A fenced BMW connection is required.");
-      const [scope] = await tx
-        .select({ id: bmwConnections.id, externalVin: bmwVehicleLinks.externalVin })
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
         .from(bmwConnections)
-        .innerJoin(
-          bmwVehicleLinks,
-          and(
-            eq(bmwVehicleLinks.ownerId, bmwConnections.ownerId),
-            eq(bmwVehicleLinks.connectionId, bmwConnections.id),
-            eq(bmwVehicleLinks.vehicleId, input.vehicleId),
-            eq(bmwVehicleLinks.providerMode, providerMode),
-            eq(bmwVehicleLinks.enabled, true)
-          )
-        )
         .where(
           and(
             eq(bmwConnections.ownerId, input.ownerId),
             eq(bmwConnections.id, input.connectionId),
             eq(bmwConnections.providerMode, providerMode),
-            eq(bmwConnections.status, "ready")
+            eq(bmwConnections.status, "ready"),
+            input.source === "bmw_mqtt"
+              ? and(
+                  eq(bmwConnections.liveEnabled, true),
+                  eq(bmwConnections.leaseOwner, input.leaseOwner ?? ""),
+                  eq(bmwConnections.leaseGeneration, input.leaseGeneration ?? -1),
+                  sql`${bmwConnections.leaseExpiresAt} > clock_timestamp()`
+                )
+              : undefined
           )
         )
+        .for("update")
+        .limit(1);
+      if (!connection) throw new Error("BMW worker scope is no longer authorized.");
+      const [scope] = await tx
+        .select({ id: bmwVehicleLinks.id, externalVin: bmwVehicleLinks.externalVin })
+        .from(bmwVehicleLinks)
+        .where(
+          and(
+            eq(bmwVehicleLinks.ownerId, input.ownerId),
+            eq(bmwVehicleLinks.connectionId, input.connectionId),
+            eq(bmwVehicleLinks.vehicleId, input.vehicleId),
+            eq(bmwVehicleLinks.providerMode, providerMode),
+            eq(bmwVehicleLinks.enabled, true)
+          )
+        )
+        .for("update")
         .limit(1);
       if (!scope) throw new Error("BMW worker scope is no longer authorized.");
       if (
@@ -1588,22 +1798,8 @@ export class TelemetryRepository {
       if (input.source === "bmw_mqtt") {
         if (!input.leaseOwner || input.leaseGeneration === undefined)
           throw new Error("A stream lease fence is required.");
-        const [lease] = await tx
-          .select({ id: bmwConnections.id })
-          .from(bmwConnections)
-          .where(
-            and(
-              eq(bmwConnections.ownerId, input.ownerId),
-              eq(bmwConnections.id, input.connectionId),
-              eq(bmwConnections.leaseOwner, input.leaseOwner),
-              eq(bmwConnections.leaseGeneration, input.leaseGeneration),
-              eq(bmwConnections.status, "ready"),
-              eq(bmwConnections.liveEnabled, true),
-              gt(bmwConnections.leaseExpiresAt, input.receivedAt)
-            )
-          )
-          .limit(1);
-        if (!lease) throw new Error("Stale BMW worker lease generation.");
+        // The locked connection row above is the stream lease fence. Its expiry is compared with
+        // database time at persistence, never with the earlier receipt timestamp.
       } else {
         if (!input.syncRunId || !input.syncClaimToken)
           throw new Error("A sync claim fence is required.");
@@ -1618,9 +1814,10 @@ export class TelemetryRepository {
               eq(syncRuns.vehicleId, input.vehicleId),
               eq(syncRuns.status, "running"),
               eq(syncRuns.claimToken, input.syncClaimToken),
-              gt(syncRuns.claimExpiresAt, input.receivedAt)
+              sql`${syncRuns.claimExpiresAt} > clock_timestamp()`
             )
           )
+          .for("update")
           .limit(1);
         if (!claim) throw new Error("Stale BMW sync claim.");
       }
@@ -1655,21 +1852,23 @@ export class TelemetryRepository {
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtextextended(${`${input.ownerId}:${input.vehicleId}:${measurement.descriptor}`}, 0))`
         );
-        const [sameTime] = await tx
-          .select({ dedupKey: telemetrySamples.dedupKey })
-          .from(telemetrySamples)
-          .where(
-            and(
-              eq(telemetrySamples.ownerId, input.ownerId),
-              eq(telemetrySamples.vehicleId, input.vehicleId),
-              eq(telemetrySamples.providerMode, providerMode),
-              eq(telemetrySamples.descriptor, measurement.descriptor),
-              eq(telemetrySamples.measuredAt, measurement.measuredAt),
-              eq(telemetrySamples.availability, "available")
-            )
-          )
-          .orderBy(asc(telemetrySamples.createdAt), asc(telemetrySamples.id))
-          .limit(1);
+        const [sameTime] = measurement.measuredAt
+          ? await tx
+              .select({ dedupKey: telemetrySamples.dedupKey })
+              .from(telemetrySamples)
+              .where(
+                and(
+                  eq(telemetrySamples.ownerId, input.ownerId),
+                  eq(telemetrySamples.vehicleId, input.vehicleId),
+                  eq(telemetrySamples.providerMode, providerMode),
+                  eq(telemetrySamples.descriptor, measurement.descriptor),
+                  eq(telemetrySamples.measuredAt, measurement.measuredAt),
+                  eq(telemetrySamples.availability, "available")
+                )
+              )
+              .orderBy(asc(telemetrySamples.createdAt), asc(telemetrySamples.id))
+              .limit(1)
+          : [];
         const conflict =
           measurement.availability === "available" &&
           Boolean(sameTime && sameTime.dedupKey !== measurement.dedupKey);
@@ -1686,6 +1885,8 @@ export class TelemetryRepository {
             receivedAt: input.receivedAt,
             normalizedValue:
               measurement.normalizedValue === null ? null : String(measurement.normalizedValue),
+            normalizedStatusCode: measurement.normalizedStatusCode,
+            structuredValue: measurement.structuredValue,
             canonicalUnit: measurement.canonicalUnit,
             originalValue: measurement.originalValue,
             originalUnit: measurement.originalUnit,
@@ -1719,7 +1920,8 @@ export class TelemetryRepository {
             providerMode,
             descriptor: measurement.descriptor,
             state: conflict ? "conflict" : measurement.availability,
-            observedAt: measurement.measuredAt,
+            observedAt: measurement.observedAt,
+            sourceMeasuredAt: measurement.measuredAt,
             lastValidAt:
               !conflict && measurement.availability === "available" ? measurement.measuredAt : null,
             reason: conflict ? "same_timestamp_conflict" : measurement.reason
@@ -1733,7 +1935,8 @@ export class TelemetryRepository {
             ],
             set: {
               state: conflict ? "conflict" : measurement.availability,
-              observedAt: measurement.measuredAt,
+              observedAt: measurement.observedAt,
+              sourceMeasuredAt: measurement.measuredAt,
               lastValidAt:
                 !conflict && measurement.availability === "available"
                   ? measurement.measuredAt
@@ -1744,7 +1947,7 @@ export class TelemetryRepository {
             setWhere: sql`excluded.observed_at >= ${telemetryAvailability.observedAt}`
           });
 
-        if (!conflict && measurement.availability === "available") {
+        if (!conflict && measurement.availability === "available" && measurement.measuredAt) {
           if (!newestAvailableMeasurement || measurement.measuredAt > newestAvailableMeasurement)
             newestAvailableMeasurement = measurement.measuredAt;
           await tx
@@ -1818,6 +2021,8 @@ export class TelemetryRepository {
           measuredAt: telemetrySamples.measuredAt,
           receivedAt: telemetrySamples.receivedAt,
           normalizedValue: telemetrySamples.normalizedValue,
+          normalizedStatusCode: telemetrySamples.normalizedStatusCode,
+          structuredValue: telemetrySamples.structuredValue,
           canonicalUnit: telemetrySamples.canonicalUnit,
           source: telemetrySamples.source
         })
@@ -1831,9 +2036,7 @@ export class TelemetryRepository {
             eq(telemetrySamples.providerMode, providerMode)
           )
         )
-        .then((rows) =>
-          rows.filter((row): row is LatestTelemetryRecord => row.normalizedValue !== null)
-        );
+        .then((rows) => rows as LatestTelemetryRecord[]);
     });
   }
 
