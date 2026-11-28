@@ -15,5 +15,8 @@ Overview; Maintenance; History; Wheels & Tires; Fuel & Consumption; Statistics &
 ## Data quality
 Use actual values only; estimate labels and unknown states visible. Distinguish vehicle lifetime, owner's actual ownership, recorded coverage and cost period. Imported history prior to acquisition is separate from owner spending. No sample facts outside demo. Keep original provenance and precision. Owner edits audited. Record once and surface across all views. Personal imports local only; demo fictional, separate tenant.
 
+## Information hierarchy
+Provide high information availability with low visual clutter. Primary information is immediately visible; secondary information belongs in lower-priority sections, expandable areas, or detail views, and not every stored field needs its own visual element. Prefer actual measured information over speculative estimates. User-defined maintenance schedules take priority over BMW recommendations, which remain supplemental. Final hierarchy and placement are refined through hands-on owner testing without crossing milestone boundaries or redesigning unrelated pages.
+
 ## Final handoff decisions
 Use self-hosted modular monolith + long-running worker on one EU VPS initially; target 4–8GB RAM, preferably 8GB if economical; no procurement now. GitHub private repo, local VS Code/Codex review workflow. Invite-only max ~10 initial users, no billing. Owner-assisted BMW setup only after approval for other users, with each person authorizing their own account. Friends can use manual mode independent of BMW. Future product and native app are expansion paths, not requirements now. Scope and visual references are approved; actual implementation choices and version pins still require bootstrap verification.

@@ -15,10 +15,9 @@ const principal: ApplicationPrincipal = {
 };
 
 const vehicle: VehicleWrite = {
-  nickname: "Track car",
   registrationNumber: null,
   vin: null,
-  model: null,
+  model: "Track car",
   chassis: null,
   modelYear: null,
   engine: null,

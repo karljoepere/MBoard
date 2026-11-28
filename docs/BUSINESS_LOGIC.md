@@ -1,7 +1,7 @@
 # Business rules
 
 ## Maintenance
-Custom distance/time intervals independently editable, earliest threshold wins (OR). Default seed:
+Custom distance/time intervals independently editable, earliest threshold wins (OR). The following table is the initial owner's vehicle-specific preference set, not a universal BMW/MBoard default. It must never be seeded into another user's vehicle, demo tenant, or automated test; actual owner records are entered/imported separately from synthetic data:
 | Type | km | months |
 |---|---:|---:|
 | Engine oil & filter | 5000 | 12 |

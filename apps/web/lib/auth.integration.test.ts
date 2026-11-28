@@ -24,7 +24,10 @@ const identities = new IdentityRepository(database.db);
 
 function authRequest(path: string, body?: unknown, cookie?: string, internal = false) {
   const headers = new Headers();
-  if (body !== undefined) headers.set("content-type", "application/json");
+  if (body !== undefined) {
+    headers.set("content-type", "application/json");
+    headers.set("origin", environment.APP_BASE_URL);
+  }
   if (cookie) headers.set("cookie", cookie);
   if (internal) headers.set("x-mboard-internal-auth", environment.MBOARD_INTERNAL_AUTH_SECRET);
   return new Request(`${environment.APP_BASE_URL}/api/auth${path}`, {
@@ -136,9 +139,80 @@ describe("invite-only Better Auth flow", () => {
     expect(signedIn.status).toBe(200);
     const cookie = signedIn.headers.get("set-cookie");
     expect(cookie).toContain("better-auth.session_token");
+    const signedInBody = (await signedIn.clone().json()) as { token: string };
     const session = await auth.handler(authRequest("/get-session", undefined, cookie ?? undefined));
     expect(session.status).toBe(200);
     expect((await session.json())?.user?.email).toBe(invitation.email);
+
+    const freshSessions = await auth.handler(
+      authRequest("/list-sessions", undefined, cookie ?? undefined)
+    );
+    expect(freshSessions.status).toBe(200);
+    expect(
+      ((await freshSessions.json()) as Array<{ token: string }>).some(
+        ({ token }) => token === signedInBody.token
+      )
+    ).toBe(true);
+
+    await administrative.pool.query("update sessions set created_at = $1 where token = $2", [
+      new Date(Date.now() - 25 * 60 * 60_000),
+      signedInBody.token
+    ]);
+    const staleSessions = await auth.handler(
+      authRequest("/list-sessions", undefined, cookie ?? undefined)
+    );
+    expect(staleSessions.status).toBe(403);
+    expect((await staleSessions.json()).code).toBe("SESSION_NOT_FRESH");
+
+    const freshSignIn = await auth.handler(
+      authRequest("/sign-in/email", { email: invitation.email, password, rememberMe: true })
+    );
+    expect(freshSignIn.status).toBe(200);
+    const freshCookie = freshSignIn.headers.get("set-cookie");
+    const freshSignInBody = (await freshSignIn.clone().json()) as { token: string };
+    const restoredSessions = await auth.handler(
+      authRequest("/list-sessions", undefined, freshCookie ?? undefined)
+    );
+    expect(restoredSessions.status).toBe(200);
+
+    const foreignToken = `foreign-${randomUUID()}`;
+    await administrative.pool.query(
+      "insert into sessions (token, user_id, expires_at) values ($1, $2, $3)",
+      [foreignToken, inviterId, new Date(Date.now() + 60 * 60_000)]
+    );
+    const foreignRevoke = await auth.handler(
+      authRequest("/revoke-session", { token: foreignToken }, freshCookie ?? undefined)
+    );
+    expect(foreignRevoke.status).toBe(200);
+    const foreignSession = await administrative.pool.query(
+      "select token from sessions where token = $1",
+      [foreignToken]
+    );
+    expect(foreignSession.rowCount).toBe(1);
+
+    const oldSessionRevoke = await auth.handler(
+      authRequest("/revoke-session", { token: signedInBody.token }, freshCookie ?? undefined)
+    );
+    expect(oldSessionRevoke.status).toBe(200);
+    expect((await oldSessionRevoke.json()).status).toBe(true);
+    const confirmedSessions = await auth.handler(
+      authRequest("/list-sessions", undefined, freshCookie ?? undefined)
+    );
+    expect(confirmedSessions.status).toBe(200);
+    expect(
+      ((await confirmedSessions.json()) as Array<{ token: string }>).some(
+        ({ token }) => token === signedInBody.token
+      )
+    ).toBe(false);
+
+    const currentSessionRevoke = await auth.handler(
+      authRequest("/revoke-session", { token: freshSignInBody.token }, freshCookie ?? undefined)
+    );
+    expect(currentSessionRevoke.status).toBe(200);
+    const revokedCurrentSession = await auth.handler(
+      authRequest("/get-session", undefined, freshCookie ?? undefined)
+    );
+    expect(await revokedCurrentSession.json()).toBeNull();
 
     const resetRequest = await auth.handler(
       authRequest("/request-password-reset", {

@@ -22,6 +22,55 @@
       "when": 1795726029103,
       "tag": "0002_magical_bastion",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795730102140,
+      "tag": "0003_gorgeous_ultimates",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795734000000,
+      "tag": "0004_bmw_review_fences",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795773600000,
+      "tag": "0005_sync_claim_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795774200000,
+      "tag": "0006_web_sync_cancellation",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795774237013,
+      "tag": "0007_bitter_quasar",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795792819674,
+      "tag": "0008_military_cerebro",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795795072606,
+      "tag": "0009_lethal_zombie",
+      "breakpoints": true
     }
   ]
 }

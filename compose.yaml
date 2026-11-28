@@ -12,6 +12,10 @@ services:
       MBOARD_DB_RUNTIME_PASSWORD: ${MBOARD_DB_RUNTIME_PASSWORD:?Run pnpm db:setup first}
       MBOARD_DB_TEST_RUNTIME_USER: ${MBOARD_DB_TEST_RUNTIME_USER:?Run pnpm db:setup first}
       MBOARD_DB_TEST_RUNTIME_PASSWORD: ${MBOARD_DB_TEST_RUNTIME_PASSWORD:?Run pnpm db:setup first}
+      MBOARD_DB_WORKER_USER: ${MBOARD_DB_WORKER_USER:-mboard_worker}
+      MBOARD_DB_WORKER_PASSWORD: ${MBOARD_DB_WORKER_PASSWORD:-worker-role-not-yet-provisioned}
+      MBOARD_DB_TEST_WORKER_USER: ${MBOARD_DB_TEST_WORKER_USER:-mboard_test_worker}
+      MBOARD_DB_TEST_WORKER_PASSWORD: ${MBOARD_DB_TEST_WORKER_PASSWORD:-test-worker-role-not-yet-provisioned}
     ports:
       - "127.0.0.1:54329:5432"
     healthcheck:

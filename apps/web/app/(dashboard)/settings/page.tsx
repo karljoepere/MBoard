@@ -1,19 +1,22 @@
 import { InvitationRepository } from "@mboard/db";
 
+import { BmwCarDataSettings } from "@/components/bmw-cardata-settings";
 import { GarageManager } from "@/components/garage-manager";
 import { InvitationManager } from "@/components/invitation-manager";
 import { PageHeader } from "@/components/page-header";
 import { SessionManager } from "@/components/session-manager";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { database } from "@/lib/server/database";
+import { personalBmwAccessAllowed } from "@/lib/server/bmw-gate";
 import { requirePrincipal } from "@/lib/server/session";
-import { vehicleService } from "@/lib/server/services";
+import { bmwService, vehicleService } from "@/lib/server/services";
 
 export default async function SettingsPage() {
   const principal = await requirePrincipal();
-  const [vehicles, selected] = await Promise.all([
+  const [vehicles, selected, connections] = await Promise.all([
     vehicleService.list(principal, true),
-    vehicleService.selected(principal)
+    vehicleService.selected(principal),
+    bmwService.list(principal)
   ]);
   const histories = await Promise.all(
     vehicles.map(
@@ -54,7 +57,7 @@ export default async function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Milestone 2 account, session, garage, odometer, and invitation controls."
+        description="Account, session, garage, odometer, invitation, and BMW connection controls."
       />
       <div className="space-y-4">
         <Card>
@@ -82,6 +85,17 @@ export default async function SettingsPage() {
             readings={readingMap}
           />
         </section>
+        <BmwCarDataSettings
+          connections={connections.map((connection) => ({
+            ...connection,
+            lastSuccessfulSyncAt: connection.lastSuccessfulSyncAt?.toISOString() ?? null,
+            lastMeasurementAt: connection.lastMeasurementAt?.toISOString() ?? null
+          }))}
+          vehicles={vehicles
+            .filter((vehicle) => vehicle.archivedAt === null)
+            .map(({ id, model, vin }) => ({ id, model, vin }))}
+          personalAllowed={personalBmwAccessAllowed(principal)}
+        />
         {principal.role === "administrator" ? (
           <InvitationManager invitations={invitationData} />
         ) : null}
@@ -90,15 +104,15 @@ export default async function SettingsPage() {
             <div>
               <h2 className="text-lg font-semibold">Deferred settings</h2>
               <p className="mt-1 text-sm text-muted">
-                BMW CarData, notifications, sharing, appearance, storage, exports, and deletion
-                remain scoped to later milestones.
+                Notifications, sharing, appearance, storage, exports, and deletion remain scoped to
+                later milestones.
               </p>
             </div>
           </CardHeader>
           <CardContent>
             <p className="text-sm text-muted">
-              BMW live connectivity remains disabled. This page does not expose placeholder controls
-              for unavailable actions.
+              Personal BMW live connectivity remains disabled unless the exact owner allowlist and
+              local server-only configuration are deliberately activated.
             </p>
           </CardContent>
         </Card>

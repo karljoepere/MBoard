@@ -19,7 +19,11 @@ const accounts = [
   { email: "e2e-isolation-attacker-desktop@example.invalid", vehicle: false },
   { email: "e2e-isolation-attacker-mobile@example.invalid", vehicle: false },
   { email: "e2e-security-desktop@example.invalid", vehicle: false },
-  { email: "e2e-security-mobile@example.invalid", vehicle: false }
+  { email: "e2e-security-mobile@example.invalid", vehicle: false },
+  { email: "e2e-sessions-desktop@example.invalid", vehicle: false },
+  { email: "e2e-sessions-mobile@example.invalid", vehicle: false },
+  { email: "e2e-odometer-desktop@example.invalid", vehicle: true, bmwReading: true },
+  { email: "e2e-odometer-mobile@example.invalid", vehicle: true, bmwReading: true }
 ] as const;
 
 async function main() {
@@ -53,7 +57,6 @@ async function main() {
       if (account.vehicle) {
         const garage = new GarageRepository(database.db);
         const vehicle = await garage.create(result.user.id, {
-          nickname: "Synthetic shell car",
           registrationNumber: null,
           vin: null,
           model: "Demo BMW M2",
@@ -73,6 +76,25 @@ async function main() {
           km: 64_000,
           measuredAt: new Date("2026-01-10T10:00:00Z")
         });
+        if ("bmwReading" in account && account.bmwReading) {
+          const client = await database.pool.connect();
+          try {
+            await client.query("begin");
+            await client.query("select set_config('mboard.owner_id', $1, true)", [result.user.id]);
+            await client.query(
+              `insert into odometer_readings
+                (owner_id, vehicle_id, km, measured_at, provenance, review_status, created_by_user_id)
+               values ($1, $2, $3, $4, 'bmw', 'needs_review', $1)`,
+              [result.user.id, vehicle.id, 64_010, new Date("2026-01-10T11:00:00Z")]
+            );
+            await client.query("commit");
+          } catch (error) {
+            await client.query("rollback");
+            throw error;
+          } finally {
+            client.release();
+          }
+        }
       }
     }
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");

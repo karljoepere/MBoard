@@ -1,6 +1,6 @@
 # MBoard — YOUR M. IN FOCUS.
 
-Private, invite-only BMW ownership dashboard. Milestone 2 adds local PostgreSQL, Better Auth identity, invitation-gated registration, forced tenant isolation, manual multi-vehicle garage management, and manual odometer history. BMW remains mock-only and disabled; no owner records, live telemetry, uploads, deployment, or external email service are used.
+Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
 ## Windows local startup
 
@@ -12,8 +12,15 @@ From the repository root:
 pnpm.cmd install --frozen-lockfile
 pnpm.cmd db:setup
 pnpm.cmd db:up
+pnpm.cmd db:vehicle-model-preflight
 pnpm.cmd db:migrate
 pnpm.cmd dev
+```
+
+In a second terminal, run the long-lived worker after migration and worker-role provisioning:
+
+```powershell
+pnpm.cmd worker
 ```
 
 `db:setup` creates ignored `.env.local` and `.env.test.local` files with independently generated auth/internal secrets. It refuses to overwrite or rotate either existing file. PostgreSQL 18.7 is pinned, binds only to `127.0.0.1:54329`, uses separate development and test databases/runtime roles, and persists development data in the named `mboard_postgres_data` volume. `db:up` waits for container health and migrations also check PostgreSQL readiness.
@@ -64,6 +71,8 @@ Password-reset messages use the same local capture. Production configuration rej
 pnpm.cmd db:up          # start localhost PostgreSQL; preserve the named volume
 pnpm.cmd db:down        # stop containers; preserve the named volume
 pnpm.cmd db:migrate     # apply committed migrations to development
+pnpm.cmd db:vehicle-model-preflight # count-only guard before Milestone 3 migration
+pnpm.cmd db:provision-worker # enable the least-privilege worker login after migration
 pnpm.cmd db:seed        # optional isolated fictional demo tenant; no login credentials
 pnpm.cmd db:generate    # generate a migration after an approved schema change
 ```
@@ -96,11 +105,19 @@ Remove-Item Env:PLAYWRIGHT_CHANNEL
 ## Architecture and boundaries
 
 - `apps/web`: authenticated Next.js UI, Better Auth, and versioned `/api/v1` route handlers.
-- `apps/worker`: separate long-lived worker boundary; BMW behavior remains disabled in this milestone.
+- `apps/worker`: separate long-lived worker for sync claims, token refresh coordination, REST snapshots, MQTT sessions, retention, and deterministic mock ingestion.
 - `packages/domain`: shared contracts and business boundaries.
 - `packages/db`: Drizzle schema/migrations, tenant-scoped repositories, PostgreSQL RLS context, and integration tests.
-- `packages/integrations`: isolated fictional Overview fixture retained for unit tests; never served to authenticated real-user pages.
+- `packages/integrations`: provider interfaces, deterministic mock, personal REST/MQTT adapters, descriptor registry, and credential encryption.
 
 Every domain operation derives `ownerId` from the trusted server session. Repositories use owner predicates, composite `(owner_id, vehicle_id)` foreign keys, and transaction-local forced RLS policies. Administrator role permits invitation administration only; it does not broaden vehicle access.
 
-See `docs/API.md`, `docs/adr/ADR-011-identity-database.md`, `docs/adr/ADR-012-milestone-2-security-consistency-review.md`, and `docs/PROGRESS.md` for contracts, decisions, actual checks, and known limitations. `private/` remains excluded and was not used.
+## BMW modes
+
+`BMW_PROVIDER=mock` and `BMW_PERSONAL_ENABLED=false` are the safe defaults. A mock connection can be created from Settings and the worker produces deterministic synthetic measurements. Mock values are visibly labelled and never presented as observed BMW data.
+
+Personal mode is a local-development-only, exact-owner-email gate. It requires all server-only values documented in `.env.example`, a 32-byte versioned AES key, the reviewed owner action, and a separately running worker. Generate secrets locally, never print or commit them, run the count-only model preflight before migration, and provision the worker login only after migration. Existing installations must add the new worker variables manually because `db:setup` deliberately refuses to overwrite environment files.
+
+MBoard never asks for a BMW password. The browser receives only the device user code and approved BMW verification URL; device codes, refresh/access/ID tokens, client ID, and streaming username remain server-side encrypted. Live refresh, MQTT reconnect, quota behavior, and vehicle values have not been validated by this implementation and require the manual owner checklist in `docs/BMW_INTEGRATION.md`. Hosted friend connections remain prohibited pending BMW/legal approval.
+
+See `docs/API.md`, `docs/BMW_INTEGRATION.md`, `docs/adr/ADR-013-bmw-cardata-boundaries.md`, and `docs/PROGRESS.md` for contracts, activation steps, decisions, actual checks, and known limitations. `private/` remains excluded and was not used.

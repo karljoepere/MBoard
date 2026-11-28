@@ -19,6 +19,19 @@ const serverEnvironmentSchema = z
     EMAIL_FROM: z.string().min(3),
     EMAIL_PROVIDER_API_KEY: z.string().min(1).optional(),
     MBOARD_INTERNAL_AUTH_SECRET: z.string().min(32),
+    BMW_PROVIDER: z.enum(["mock", "personal"]).default("mock"),
+    BMW_PERSONAL_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    BMW_ALLOWED_OWNER_EMAIL: z
+      .email()
+      .transform((value) => value.toLowerCase())
+      .optional(),
+    BMW_PERSONAL_CLIENT_ID: z.string().min(1).optional(),
+    BMW_STREAMING_USERNAME: z.string().min(1).optional(),
+    BMW_ENCRYPTION_ACTIVE_VERSION: z.coerce.number().int().positive().optional(),
+    BMW_ENCRYPTION_KEYS: z.string().min(1).optional(),
     TRUST_PROXY_HEADERS: z
       .enum(["true", "false"])
       .default("false")
@@ -43,6 +56,38 @@ const serverEnvironmentSchema = z
         message: "Trusted proxy CIDRs are required before forwarded IP headers can be used.",
         path: ["TRUSTED_PROXY_CIDRS"]
       });
+    }
+    if (value.BMW_PERSONAL_ENABLED) {
+      if (value.APP_ENV !== "development") {
+        context.addIssue({
+          code: "custom",
+          message:
+            "Personal BMW access is permitted only in the reviewed local development environment.",
+          path: ["BMW_PERSONAL_ENABLED"]
+        });
+      }
+      if (value.BMW_PROVIDER !== "personal") {
+        context.addIssue({
+          code: "custom",
+          message: "The personal BMW provider must be selected explicitly.",
+          path: ["BMW_PROVIDER"]
+        });
+      }
+      for (const field of [
+        "BMW_ALLOWED_OWNER_EMAIL",
+        "BMW_PERSONAL_CLIENT_ID",
+        "BMW_STREAMING_USERNAME",
+        "BMW_ENCRYPTION_ACTIVE_VERSION",
+        "BMW_ENCRYPTION_KEYS"
+      ] as const) {
+        if (value[field] === undefined) {
+          context.addIssue({
+            code: "custom",
+            message: "Personal BMW access requires explicit server-only configuration.",
+            path: [field]
+          });
+        }
+      }
     }
     if (value.APP_ENV === "production") {
       if (value.EMAIL_DELIVERY_MODE !== "external") {

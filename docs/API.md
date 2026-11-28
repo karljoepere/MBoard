@@ -1,4 +1,4 @@
-# Internal HTTP API — Milestone 2
+# Internal HTTP API — through Milestone 3
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -34,10 +34,9 @@ Vehicle write body:
 
 ```json
 {
-  "nickname": "string (required)",
   "registrationNumber": "string|null",
   "vin": "17-character VIN|null",
-  "model": "string|null",
+  "model": "non-blank string (required)",
   "chassis": "string|null",
   "modelYear": "integer|null",
   "engine": "string|null",
@@ -59,11 +58,24 @@ Unknown values remain `null`; zero is valid where the domain permits it. Selecti
 
 Every reading is append-only with `manual` provenance and its own timestamp. Measurements more than five minutes ahead of server time are rejected. The first successfully stored accepted value at a timestamp is authoritative; a different mileage at that exact timestamp is stored as `needs_review`. Exact repeated submissions are idempotent: the existing row is returned with HTTP `200` and `meta.duplicate=true` instead of adding history. A new row returns `201` and `meta.duplicate=false`. Legitimate historical values between accepted neighbors remain accepted; chronology conflicts are preserved as `needs_review` and excluded from the latest applicable reading.
 
+## BMW CarData and telemetry
+
+- `GET /api/v1/bmw/connections` — safe owner-scoped connection status; no credentials or external account identifier.
+- `POST /api/v1/bmw/connections` — body `{ vehicleId }`; creates/reuses the deterministic mock and queues a snapshot.
+- `POST /api/v1/bmw/connections/{connectionId}/sync` — body `{ vehicleId }`; owner-scoped, rate-limited, and coalesced.
+- `POST /api/v1/bmw/connections/{connectionId}/disconnect` — clears credentials/stops future work while preserving normalized history.
+- `POST /api/v1/bmw/authorize` — body `{ vehicleId }`; starts personal device authorization only after the local exact-owner feature gate.
+- `POST /api/v1/bmw/authorize/{attemptId}/poll` — respects provider interval/state; returns pending status or PRIMARY mapping choices, never tokens.
+- `POST /api/v1/bmw/authorize/{attemptId}/link` — body `{ vehicleId, vin, allowCreateContainer }`; verifies exact stored vehicle VIN and PRIMARY mapping, reuses a compatible container, and creates one only after explicit consent.
+- `GET /api/v1/vehicles/{vehicleId}/telemetry` — latest allowlisted measurements for that owner/vehicle; a foreign or unknown vehicle returns an empty collection.
+
+All responses are private/no-store. Personal endpoints fail with `403 personal_bmw_disabled` unless local development, provider selection, complete server-only configuration, and exact owner email all agree. Administrator role is not a bypass. The worker—not the browser—performs provider I/O and writes telemetry through a separately privileged database role.
+
 ## Status behavior
 
 - `400` invalid input/invitation
 - `401` missing or invalid authenticated session
-- `403` missing administrator permission, invalid mutation Origin, or blocked public signup
+- `403` missing administrator permission, invalid mutation Origin, blocked public signup, or disabled personal BMW gate
 - `404` resource unavailable within the current tenant (does not disclose cross-tenant existence)
 - `409` invitation registration finalization conflict
 - `429` rate limited

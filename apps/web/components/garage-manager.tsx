@@ -6,13 +6,13 @@ import { useState } from "react";
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 
 type Vehicle = {
   id: string;
-  nickname: string;
   registrationNumber: string | null;
   vin: string | null;
-  model: string | null;
+  model: string;
   chassis: string | null;
   modelYear: number | null;
   engine: string | null;
@@ -34,10 +34,9 @@ type Reading = {
 };
 
 const emptyVehicle = {
-  nickname: "",
   registrationNumber: null,
   vin: null,
-  model: null,
+  model: "",
   chassis: null,
   modelYear: null,
   engine: null,
@@ -62,10 +61,9 @@ function optionalNumber(form: FormData, name: string): number | null {
 function vehiclePayload(form: FormData) {
   const priceEur = optionalNumber(form, "acquisitionPriceEur");
   return {
-    nickname: String(form.get("nickname") ?? "").trim(),
     registrationNumber: optionalText(form, "registrationNumber"),
     vin: optionalText(form, "vin"),
-    model: optionalText(form, "model"),
+    model: String(form.get("model") ?? "").trim(),
     chassis: optionalText(form, "chassis"),
     modelYear: optionalNumber(form, "modelYear"),
     engine: optionalText(form, "engine"),
@@ -86,12 +84,12 @@ function VehicleFields({
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <label className="block text-sm font-medium">
-        Nickname *
+        Model *
         <input
           className={fieldClassName}
-          name="nickname"
-          defaultValue={vehicle.nickname}
-          maxLength={80}
+          name="model"
+          defaultValue={vehicle.model}
+          maxLength={120}
           required
         />
       </label>
@@ -113,15 +111,6 @@ function VehicleFields({
           minLength={17}
           maxLength={17}
           autoCapitalize="characters"
-        />
-      </label>
-      <label className="block text-sm font-medium">
-        Model
-        <input
-          className={fieldClassName}
-          name="model"
-          defaultValue={vehicle.model ?? ""}
-          maxLength={120}
         />
       </label>
       <label className="block text-sm font-medium">
@@ -265,7 +254,7 @@ export function GarageManager({
           <div>
             <h2 className="text-lg font-semibold">Add vehicle</h2>
             <p className="mt-1 text-sm text-muted">
-              Only a nickname is required. Unknown values stay unknown.
+              Model is required. Other unknown values stay unknown.
             </p>
           </div>
         </CardHeader>
@@ -308,7 +297,7 @@ export function GarageManager({
             <CardHeader>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-lg font-semibold">{vehicle.nickname}</h3>
+                  <h3 className="text-lg font-semibold">{vehicle.model}</h3>
                   {selectedId === vehicle.id ? (
                     <span className="rounded-full border border-accent/30 px-2 py-1 text-xs text-accent">
                       Selected
@@ -321,7 +310,7 @@ export function GarageManager({
                   ) : null}
                 </div>
                 <p className="mt-1 text-sm text-muted">
-                  {[vehicle.model, vehicle.chassis, vehicle.modelYear]
+                  {[vehicle.chassis, vehicle.modelYear, vehicle.engine]
                     .filter(Boolean)
                     .join(" · ") || "Identity details not recorded"}
                 </p>
@@ -439,11 +428,12 @@ export function GarageManager({
                             timeZone: "Europe/Tallinn"
                           }).format(new Date(reading.measuredAt))}
                         </span>
+                        <span className="text-muted">
+                          {odometerProvenanceLabel(reading.provenance)}
+                        </span>
                         {reading.reviewStatus === "needs_review" ? (
                           <span className="text-warning">Needs chronological review</span>
-                        ) : (
-                          <span className="text-muted">Manual</span>
-                        )}
+                        ) : null}
                       </li>
                     ))}
                   </ul>

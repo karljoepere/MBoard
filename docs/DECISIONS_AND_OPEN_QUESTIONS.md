@@ -19,8 +19,8 @@ This register complements the detailed specs. Scope decisions in the prose overr
 | Exact package versions & local Node/pnpm/Docker availability | 1–2 | inspect installed tooling and current docs, pin compatible versions; do not invent versions |
 | Final logo asset | 1 | approved stripes/wordmark concept only; create SVG draft for review, not official BMW logo; rights review before public launch |
 | BMW terms and multi-user processing | 3 / before connected beta | owner personal test verified; hosted friends/production require explicit authorization; admin help not workaround |
-| BMW refresh/token TTL, quota, topic/account, REST container and image endpoint | 3 | verify current official documentation and test under owner consent, no uncontrolled requests |
-| Other telematics/DTC/CBS details | 3+ | no confirmed support beyond tested descriptors; conditional UI, never infer no faults |
+| BMW refresh/token TTL, quota, topic/account, REST container and image endpoint | 3 | owner-only authorization, container detail/reuse, REST, MQTT and one automatic refresh/resubscription passed locally; failure paths, remote revocation and hosted use remain gated |
+| Four optional approved BMW descriptors | 3+ | battery replacement descriptor name independently documented; CBS and short/long weekly-distance wire semantics remain candidates pending authoritative/live verification; do not request them live yet |
 | Invoice/AIR import, dates, ownership and missing costs | 5+ | private draft only; check originals, user notes and duplicates; no guessed fields |
 | Actual tire usage periods | 6 | user confirms installation dates/km; current set is known, baseline not |
 | Fuel price provider / logo rights | 7 | verify API access, attribution, freshness, terms and permitted assets; fallback if unavailable |
@@ -30,4 +30,14 @@ This register complements the detailed specs. Scope decisions in the prose overr
 | Exact hosting provider, domain, cost & backup storage | 12 | recheck actual checkout, tax and availability, load/restore test before purchase |
 | Native app, commercialization and broader model support | Future | require product/legal review, observed usage and new scope |
 
-Scope tradeoffs: no OBD, GPS, live track timing, direct video uploads, refuel reminders, estimated health score, generic AI insights, public registration, subscription tiers, price scraping, auto market valuation, complex microservices. These are deliberate exclusions, not unfinished MVP bugs.
+Scope tradeoffs: no OBD, GPS, DTC/fault memory, Check Control, coolant temperature, tire pressure/temperature, live track timing, direct video uploads, refuel reminders, estimated health score, generic AI insights, public registration, subscription tiers, price scraping, auto market valuation, complex microservices. These are deliberate exclusions, not unfinished MVP bugs.
+
+## Preserved for Milestone 4 planning
+
+- Correct the Overview subtitle that references manual measurements in personal mode.
+- Present Settings timestamps as human-readable Europe/Tallinn local times.
+- Decide how the authenticated UI refreshes after newly persisted telemetry.
+- Refine connection/freshness states without conflating stream subscription, REST synchronization and vehicle measurement time.
+- Consider a clearly labelled estimate of fuel percentage from known tank capacity; never present it as BMW-reported data.
+- Consider last-known telemetry after disconnect with explicit historical provenance and disconnected-state warnings.
+- Review the existing garage layout separately from Milestone 3 correctness work.

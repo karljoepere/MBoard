@@ -4,7 +4,6 @@ const nullableShortText = (maximum: number) => z.string().trim().min(1).max(maxi
 
 export const vehicleWriteSchema = z
   .object({
-    nickname: z.string().trim().min(1).max(80),
     registrationNumber: nullableShortText(32),
     vin: z
       .string()
@@ -12,7 +11,7 @@ export const vehicleWriteSchema = z
       .toUpperCase()
       .regex(/^[A-HJ-NPR-Z0-9]{17}$/)
       .nullable(),
-    model: nullableShortText(120),
+    model: z.string().trim().min(1).max(120),
     chassis: nullableShortText(40),
     modelYear: z.number().int().min(1886).max(2200).nullable(),
     engine: nullableShortText(80),

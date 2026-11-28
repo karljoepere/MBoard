@@ -5,7 +5,16 @@ import { ZodError } from "zod";
 import { getServerEnvironment } from "./env";
 
 export function apiError(status: number, code: string, message: string): Response {
-  return Response.json({ error: { code, message } }, { status });
+  return Response.json(
+    { error: { code, message } },
+    { status, headers: { "cache-control": "private, no-store" } }
+  );
+}
+
+export function privateJson(data: unknown, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("cache-control", "private, no-store");
+  return Response.json(data, { ...init, headers });
 }
 
 export function invalidRequest(error: unknown): Response {

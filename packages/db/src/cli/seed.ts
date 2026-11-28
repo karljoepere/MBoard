@@ -30,7 +30,6 @@ try {
       .values({
         id: demoVehicleId,
         ownerId: demoUserId,
-        nickname: "Fictional demo car",
         model: "Demo BMW M2",
         chassis: "F87",
         modelYear: 2020

@@ -3,10 +3,9 @@ import { expect, test } from "@playwright/test";
 import { accountEmail, signIn } from "./helpers";
 
 const vehicleWrite = {
-  nickname: "Origin rejection",
   registrationNumber: null,
   vin: null,
-  model: null,
+  model: "Origin rejection",
   chassis: null,
   modelYear: null,
   engine: null,
@@ -35,6 +34,12 @@ test("API authorization, Origin checks, and secret-page headers fail closed", as
 
   await signIn(page, accountEmail("security", testInfo));
   expect((await page.request.get("/api/v1/invitations")).status()).toBe(403);
+  const personalBmw = await page.request.post("/api/v1/bmw/authorize", {
+    data: { vehicleId: "00000000-0000-4000-8000-000000000001" },
+    headers: { origin }
+  });
+  expect(personalBmw.status()).toBe(403);
+  expect((await personalBmw.json()).error.code).toBe("personal_bmw_disabled");
   expect(
     (
       await page.request.post("/api/v1/invitations", {
