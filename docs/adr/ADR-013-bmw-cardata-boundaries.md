@@ -16,6 +16,8 @@ MBoard needs deterministic development/CI behavior and an owner-only path to BMW
 - Require the user to confirm an exact PRIMARY VIN mapping. Reuse compatible containers and require explicit consent to create one. Coalesce/rate-limit manual snapshots, cap transient retries, honor `Retry-After`, and pace MQTT reconnects at 65 seconds or longer.
 - Disconnect locally clears credentials and stops future work but preserves normalized history. Do not claim remote revocation because no verified personal revocation endpoint is documented.
 
+Clarification (2026-11-28, Milestone 4 documentation review): "provider I/O in the worker" applies to snapshots, streaming, refresh and ingestion. Device authorization start, token polling, PRIMARY mapping and container inspection/creation are performed server-side by the owner-scoped web routes; the browser never calls BMW. The decision itself is unchanged.
+
 ## Consequences
 
 The app and worker have more explicit operational setup, including a separate database credential and encryption-key backup. On 2026-11-28 the owner accepted one controlled local authorization, container reuse, REST/MQTT ingestion, automatic refresh/resubscription, graceful shutdown, and local disconnect within the limitations recorded in `docs/BMW_INTEGRATION.md`. This does not establish production readiness, remote revocation, or hosted multi-user acceptance. Hosted friend authorization remains a separate legal/provider decision and is not enabled by this architecture.

@@ -1,12 +1,12 @@
 # Roadmap — execute one milestone at a time
 
-Current status (2026-11-28): M0–M3 are approved and merged. M4 — Overview is next but not authorized for implementation. See `docs/HANDOFF.md` for the verified baseline and continuation workflow.
+Current status (2026-11-28): M0–M3 are approved and merged (current `main` `333b839`). M4 — Overview is implemented on `feat/m4-overview` and awaits owner review; it is not merged. See `docs/HANDOFF.md` for the verified baseline and continuation workflow.
 
 0. Planning: current package, user reviews architecture, private repo; no deploy. Resolve external terms before connected friends. Check design logo/track assets. Mark actual data imports as draft.
 1. Bootstrap: pnpm workspaces, Node LTS, Next.js shell, strict TS, Tailwind/shadcn theme, mobile bottom nav, all routes with explicit placeholder states, mock data, lint/typecheck/test/build. No real data/auth yet; private local. Acceptance: 11 routes, no Diagnostics, desktop/mobile shell matches references, CI reproducible, README commands. Stop for review.
 2. Identity/database: Better Auth invite-only and sessions, profile/vehicle, scoped repos, migrations, manual odometer, demo seed, tenant tests. No real BMW. Add env validation and dev DB. Stop for review.
 3. BMW mock then personal live adapter: descriptor registry, ingestion, latest/odometer, REST and MQTT, encrypted credentials/refresh, lease/backoff, sync health. Live test only owner authorized; no friends. Validate actual refresh and quota. Stop for review.
-4. Overview: real/mock current snapshot, freshness, maintenance summary shell, recent events, actions, no duplicate timeline; no fake graphs.
+4. Overview: typed real/mock current snapshot (odometer, fuel with reported/estimated percentage, range, secondary 12 V battery), per-value age and connection health instead of a stale marker, disconnected history, manual-only presentation, working "Record odometer" quick action, visibility-gated refresh; no placeholder cards, duplicate timeline or fake graphs. M5/M6 and later add their own Overview sections from canonical data.
 5. Maintenance + History: canonical events, expenses, work items, custom schedules, Action Items, CBS, attachment foundation, lists/details, import draft review. Notification logic unit tests.
 6. Wheels & Tires: sets, usage periods, switch and history, unknown coverage.
 7. Fuel: manual log/receipt, candidates/dedup, consumption, provider price adapter and logo fallbacks.

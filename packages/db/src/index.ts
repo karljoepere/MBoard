@@ -2,4 +2,5 @@ export { createDatabase, type MBoardDatabase } from "./client";
 export { readDatabaseEnvironment, type DatabaseEnvironment } from "./config";
 export * from "./repositories";
 export * from "./bmw-repositories";
+export * from "./overview-repository";
 export * from "./schema";

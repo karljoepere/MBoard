@@ -16,7 +16,8 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M1 — bootstrap | Approved, CI passed, merged through [PR #1](https://github.com/karljoepere/MBoard/pull/1) | `e469990` |
 | M2 — identity, database, tenant isolation | Approved, CI/manual verification passed, merged through [PR #2](https://github.com/karljoepere/MBoard/pull/2) | `047d225` |
 | M3 — BMW CarData | Approved after reviews, owner-only live acceptance, final corrections and CI; merged through [PR #3](https://github.com/karljoepere/MBoard/pull/3) | Feature `0e769692aca698c8be1c7e9caebd8f99ee5d83b5`; merged `main` `d66018e64f3efce23c2351f80f38da7a3c6d8294` |
-| M4 — Overview | Next intended milestone; not authorized for implementation | No implementation branch |
+| Handoff/safeguards | Claude Code continuation docs and local safeguards merged through [PR #4](https://github.com/karljoepere/MBoard/pull/4) | Current `main` `333b8392b0a7a193ae78b43ecc0c9c601f26f87a` |
+| M4 — Overview | Implemented on `feat/m4-overview` from `333b839`; local verification complete; awaiting owner review; not committed, pushed or merged | See `docs/PROGRESS.md` and ADR-014 |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
@@ -31,7 +32,7 @@ At transition, the owner reported the personal BMW connection disconnected, the 
 MBoard is a modular monolith with one web process, one long-lived worker, PostgreSQL, and shared TypeScript packages:
 
 - `apps/web`: Next.js 16.4.6 App Router UI, Better Auth 1.7.27, server services, authenticated pages, `/api/auth`, and versioned `/api/v1` routes. UI components are in `apps/web/components`; server boundaries are under `apps/web/lib/server`; Playwright tests are in `apps/web/e2e`.
-- `apps/worker`: sync claiming, retention, token refresh coordination, REST snapshots, MQTT sessions/reconnect, ingestion, and sanitized lifecycle logging. The browser never opens BMW provider sessions.
+- `apps/worker`: sync claiming, retention, token refresh coordination, REST snapshots, MQTT sessions/reconnect, ingestion, and sanitized lifecycle logging. Provider I/O is not worker-only: device authorization start, token polling, PRIMARY mapping and container inspection/creation run server-side in owner-scoped web routes. The browser never calls BMW or opens provider sessions.
 - `packages/domain`: Zod-backed contracts and server-only vehicle/BMW use cases independent of Next.js.
 - `packages/db`: Drizzle ORM 0.45.4 schema, migrations, scoped repositories, RLS context, claims/leases/fencing, CLI commands, and real-PostgreSQL integration tests.
 - `packages/integrations`: BMW provider interface, deterministic mock, strict personal REST/MQTT adapters, descriptor registry, normalization, and AES-256-GCM credential envelopes.
@@ -42,7 +43,7 @@ Direct versions are pinned in tracked manifests and the lockfile. The establishe
 
 Server services derive `ownerId` from the authenticated principal. Repositories combine explicit owner predicates, composite tenant keys, transaction-local RLS context, and scoped worker privileges. The migration owner is never an application runtime. Database claims, generation leases, token-version compare-and-swap, and connection-first locking coordinate work without Redis.
 
-Migrations `0000` through `0009` in `packages/db/migrations` are applied history. Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-013 provide the detailed boundary decisions.
+Migrations `0000` through `0009` in `packages/db/migrations` are applied history. Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
 
 ## D. Local development environment
 
@@ -148,11 +149,13 @@ Reference map:
 - `docs/WORKFLOWS.md`: user interaction flows.
 - `docs/ROADMAP.md`: milestone boundaries and sequencing.
 - `docs/SECURITY.md`: tenant, auth, privacy, provider, and deployment boundaries.
-- `docs/adr/ADR-010` through `ADR-013`: implemented architecture decisions.
+- `docs/adr/ADR-010` through `ADR-014`: implemented architecture decisions.
 
-## J. Milestone 4 preparation
+## J. Milestone 4 — Overview
 
-M4 — Overview is next, but implementation requires an explicit owner-approved prompt. Preserve these live-test observations for planning:
+M4 is implemented on `feat/m4-overview` per the owner-approved prompt and awaits owner review (see `docs/PROGRESS.md`, UI_SPECIFICATION §01 and ADR-014). It adds a typed domain `OverviewService`/`OverviewReadPort`, a db `OverviewReadRepository`, per-field telemetry states, connection health with PostgreSQL-time lease evaluation, disconnected history, three primary metrics with reported/estimated fuel percentage, a secondary battery section, odometer-only manual vehicles, a working "Record odometer" quick action, visibility-gated refresh, and a shared Europe/Tallinn formatter. No migration or dependency was added. Personal-mode health and history are synthetic-tested only; no live BMW request was made.
+
+The original live-test observations that shaped M4 are retained for reference:
 
 - Correct the subtitle that references manual measurements while personal BMW data is active.
 - Present timestamps as human-readable Europe/Tallinn local times.

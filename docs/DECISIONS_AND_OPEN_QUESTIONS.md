@@ -2,7 +2,7 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
-Current phase: M0–M3 are approved and merged at `main` baseline `d66018e64f3efce23c2351f80f38da7a3c6d8294`. The items below under Milestone 4 planning remain questions for explicit owner review, not authorization to implement M4.
+Current phase: M0–M3 are approved and merged; the current `main` baseline is `333b8392b0a7a193ae78b43ecc0c9c601f26f87a` (M3 merged at `d66018e`, followed by the PR #4 handoff/safeguard merge). Milestone 4 — Overview is implemented on `feat/m4-overview` and awaits owner review; the former M4 planning items are resolved below.
 
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.
@@ -34,12 +34,13 @@ Current phase: M0–M3 are approved and merged at `main` baseline `d66018e64f3ef
 
 Scope tradeoffs: no OBD, GPS, DTC/fault memory, Check Control, coolant temperature, tire pressure/temperature, live track timing, direct video uploads, refuel reminders, estimated health score, generic AI insights, public registration, subscription tiers, price scraping, auto market valuation, complex microservices. These are deliberate exclusions, not unfinished MVP bugs.
 
-## Preserved for Milestone 4 planning
+## Milestone 4 planning items — resolved (owner-approved M4 scope)
 
-- Correct the Overview subtitle that references manual measurements in personal mode.
-- Present Settings timestamps as human-readable Europe/Tallinn local times.
-- Decide how the authenticated UI refreshes after newly persisted telemetry.
-- Refine connection/freshness states without conflating stream subscription, REST synchronization and vehicle measurement time.
-- Consider a clearly labelled estimate of fuel percentage from known tank capacity; never present it as BMW-reported data.
-- Consider last-known telemetry after disconnect with explicit historical provenance and disconnected-state warnings.
-- Review the existing garage layout separately from Milestone 3 correctness work.
+- Overview subtitle: mode-aware; no reference to manual measurements when BMW data is shown.
+- Timestamps: one shared formatter renders absolute Europe/Tallinn times and neutral relative ages on Overview and for the Settings BMW connection timestamps.
+- UI refresh: a client refresher calls `router.refresh()` every 60 s only while the tab is visible and health is `live` or `connected_not_streaming`, plus once on visibility/focus; no overlap, no provider call, no new endpoint.
+- Freshness: the generic stale marker is replaced by per-value age plus a connection health (`none`, `live`, `connected_not_streaming`, `action_needed`, `disconnected`) that keeps stream subscription, last REST synchronization and measurement time separate. Field-specific stale thresholds were not introduced.
+- Fuel percentage: BMW-reported when available; otherwise a labelled whole-percent estimate from the vehicle's tank capacity (cap 100 between 100–105 %, suppressed above 105 %); never both.
+- Disconnected history: last values remain visible through the retained disabled link and its provider mode, labelled "Disconnected · values received before <time>".
+- Garage layout: not redesigned in M4 (deferred); only its odometer submission logic was extracted for reuse.
+- See ADR-014 for the read model and health derivation.

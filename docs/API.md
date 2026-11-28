@@ -69,7 +69,7 @@ Every reading is append-only with `manual` provenance and its own timestamp. Mea
 - `POST /api/v1/bmw/authorize/{attemptId}/link` — body `{ vehicleId, vin, allowCreateContainer }`; verifies exact stored vehicle VIN and PRIMARY mapping, reuses a compatible container, and creates one only after explicit consent.
 - `GET /api/v1/vehicles/{vehicleId}/telemetry` — latest allowlisted measurements for that owner/vehicle; a foreign or unknown vehicle returns an empty collection.
 
-All responses are private/no-store. Personal endpoints fail with `403 personal_bmw_disabled` unless local development, provider selection, complete server-only configuration, and exact owner email all agree. Administrator role is not a bypass. The worker—not the browser—performs provider I/O and writes telemetry through a separately privileged database role.
+All responses are private/no-store. Personal endpoints fail with `403 personal_bmw_disabled` unless local development, provider selection, complete server-only configuration, and exact owner email all agree. Administrator role is not a bypass. The browser never calls BMW. Device authorization start, token polling, PRIMARY mapping and container inspection/creation run server-side inside these web routes; REST snapshots, MQTT streaming, token refresh and all telemetry writes run in the worker through a separately privileged database role. The Overview page reads normalized data server-side and its automatic refresh performs no provider request.
 
 ## Status behavior
 

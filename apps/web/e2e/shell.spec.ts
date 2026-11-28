@@ -76,19 +76,16 @@ test("Overview has no horizontal overflow and keeps primary metrics responsive",
     expect(dimensions.scrollWidth, `${viewport.width}px viewport overflowed`).toBeLessThanOrEqual(
       dimensions.clientWidth
     );
+    // Milestone 4: this synthetic vehicle is manual, so Overview shows exactly one primary metric
+    // (the odometer) and no telemetry, battery or connection blocks. The three-metric connected
+    // layout is asserted per breakpoint in overview.spec.ts.
     const cards = page.getByTestId("primary-metrics").locator(":scope > section");
-    await expect(cards).toHaveCount(4);
-    const boxes = await cards.evaluateAll((elements) =>
-      elements.map((element) => {
-        const rect = element.getBoundingClientRect();
-        return { x: rect.x, y: rect.y };
-      })
-    );
-    if (viewport.width >= 1024) expect(new Set(boxes.map(({ y }) => Math.round(y))).size).toBe(1);
-    else {
-      expect(Math.round(boxes[0]?.y ?? -1)).toBe(Math.round(boxes[1]?.y ?? -2));
-      expect(Math.round(boxes[2]?.y ?? -1)).toBe(Math.round(boxes[3]?.y ?? -2));
-      expect((boxes[2]?.y ?? 0) > (boxes[0]?.y ?? 0)).toBe(true);
-    }
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toHaveAccessibleName("Odometer");
+    await expect(cards.first()).toContainText("64,000 km");
+    await expect(page.getByTestId("battery-section")).toHaveCount(0);
+    await expect(page.getByTestId("connection-status")).toHaveCount(0);
+    const box = await cards.first().boundingBox();
+    expect((box?.x ?? -1) >= 0 && (box?.width ?? 0) <= viewport.width).toBe(true);
   }
 });

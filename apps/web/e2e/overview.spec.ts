@@ -1,0 +1,196 @@
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+
+import { accountEmail, signIn } from "./helpers";
+
+function localInputValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
+async function expectNoHorizontalOverflow(page: Page, label: string) {
+  const dimensions = await page.evaluate(() => ({
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth
+  }));
+  expect(dimensions.scrollWidth, `${label} overflowed`).toBeLessThanOrEqual(dimensions.clientWidth);
+}
+
+/** Checks the project width, then a 320 px phone, and optionally captures review screenshots. */
+async function checkWidths(page: Page, testInfo: TestInfo, fixture: string) {
+  const capture = process.env.MBOARD_CAPTURE_REVIEW === "1";
+  await expectNoHorizontalOverflow(page, `${testInfo.project.name} ${fixture}`);
+  if (capture)
+    await page.screenshot({
+      animations: "disabled",
+      fullPage: true,
+      path: `test-results/review-m4-${fixture}-${testInfo.project.name}.png`
+    });
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expectNoHorizontalOverflow(page, `320px ${fixture}`);
+  if (capture && testInfo.project.name === "mobile")
+    await page.screenshot({
+      animations: "disabled",
+      fullPage: true,
+      path: `test-results/review-m4-${fixture}-320.png`
+    });
+  if (original) await page.setViewportSize(original);
+}
+
+function quickActionsTrigger(page: Page, testInfo: TestInfo) {
+  return testInfo.project.name === "mobile"
+    ? page.getByRole("button", { name: "Open quick actions" })
+    : page.getByRole("button", { name: "Quick actions", exact: true });
+}
+
+async function openQuickActionsWithKeyboard(page: Page, testInfo: TestInfo) {
+  const trigger = quickActionsTrigger(page, testInfo);
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("dialog", { name: "Quick actions" });
+  await expect(menu).toBeVisible();
+  return { trigger, menu };
+}
+
+async function expectQuickActionMenu(page: Page, testInfo: TestInfo) {
+  const { trigger, menu } = await openQuickActionsWithKeyboard(page, testInfo);
+  await expect(menu.getByRole("button", { name: /Record odometer/ })).toBeEnabled();
+  const unavailable = menu.getByRole("button").filter({ hasText: /Available in Milestone \d+/ });
+  await expect(unavailable).toHaveCount(6);
+  for (const button of await unavailable.all()) await expect(button).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+}
+
+test("empty garage keeps onboarding and disables Record odometer with a reason", async ({
+  page
+}, testInfo) => {
+  await signIn(page, accountEmail("overview-empty", testInfo));
+  await expect(page.getByRole("heading", { name: "Your garage is empty" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add your first vehicle" })).toBeVisible();
+  if (testInfo.project.name === "mobile") {
+    const { menu } = await openQuickActionsWithKeyboard(page, testInfo);
+    const record = menu.getByRole("button", { name: /Record odometer/ });
+    await expect(record).toBeDisabled();
+    await expect(record).toContainText("Add or select a vehicle first");
+    await page.keyboard.press("Escape");
+  }
+  await checkWidths(page, testInfo, "empty");
+});
+
+test("manual vehicle shows only the odometer and records a reading from quick actions", async ({
+  page
+}, testInfo) => {
+  await signIn(page, accountEmail("overview-manual", testInfo));
+  const main = page.getByRole("main");
+  await expect(page.getByTestId("mode-badge")).toHaveText("Manual");
+  await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Odometer" })).toContainText("64,000 km");
+  await expect(page.getByRole("region", { name: "Fuel" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Range" })).toHaveCount(0);
+  await expect(page.getByTestId("battery-section")).toHaveCount(0);
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
+  await expect(main.getByRole("link", { name: /Factory specification/i })).toHaveCount(0);
+  await expect(main).not.toContainText(
+    /CarData|Synthetic mock|Next custom service|Active tire set/
+  );
+  await expect(main.getByRole("link", { name: "Manage vehicle and odometer" })).toBeVisible();
+
+  await expectQuickActionMenu(page, testInfo);
+
+  const { trigger, menu } = await openQuickActionsWithKeyboard(page, testInfo);
+  await menu.getByRole("button", { name: /Record odometer/ }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Record odometer" });
+  await expect(dialog).toBeVisible();
+  const km = dialog.getByLabel("Kilometres");
+  const measuredAt = dialog.getByLabel("Measured at");
+  await expect(km).toBeFocused();
+  await expect(measuredAt).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+
+  await km.fill("64100");
+  await measuredAt.fill(localInputValue(new Date(Date.now() + 2 * 24 * 60 * 60_000)));
+  await km.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("The reading was not saved");
+
+  await measuredAt.fill(localInputValue(new Date(Date.now() - 60_000)));
+  await km.focus();
+  await km.press("Enter");
+  await expect(dialog.getByText("Reading recorded.")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(page.getByRole("region", { name: "Odometer" })).toContainText("64,100 km");
+  await expect(page.getByRole("region", { name: "Odometer" })).toContainText("Manual");
+
+  await checkWidths(page, testInfo, "manual");
+});
+
+test("mock connection shows synthetic labelling, three metrics and a secondary battery section", async ({
+  page
+}, testInfo) => {
+  await signIn(page, accountEmail("overview-mock", testInfo));
+  const main = page.getByRole("main");
+  await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
+  await expect(page.getByTestId("connection-status")).toContainText(
+    "Synthetic mock · snapshots only · Last successful sync"
+  );
+  await expect(main.getByText(/These are not BMW data/)).toBeVisible();
+  const cards = page.getByTestId("primary-metrics").locator(":scope > section");
+  await expect(cards).toHaveCount(3);
+  const fuel = page.getByRole("region", { name: "Fuel" });
+  await expect(fuel).toContainText("31 L");
+  await expect(fuel).toContainText("≈ 60 % · estimated from tank capacity");
+  await expect(fuel).toContainText("Synthetic mock ·");
+  await expect(page.getByRole("region", { name: "Range" })).toContainText("250 km");
+  await expect(main).not.toContainText(/BMW REST|BMW MQTT|Stale|BMW-reported/);
+  await expect(main).not.toContainText(/Next custom service|Active tire set|Factory specification/);
+
+  const battery = page.getByTestId("battery-section");
+  await expect(battery).toContainText("12.4 V");
+  await expect(battery).not.toContainText("State of charge");
+  await expect(battery).not.toContainText("Condition");
+  const metricsBox = await page.getByTestId("primary-metrics").boundingBox();
+  const batteryBox = await battery.boundingBox();
+  expect((batteryBox?.y ?? 0) > (metricsBox?.y ?? 0) + (metricsBox?.height ?? 0) - 1).toBe(true);
+
+  const boxes = await cards.evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return { y: Math.round(rect.y) };
+    })
+  );
+  if (testInfo.project.name === "mobile") {
+    expect(boxes[1]?.y).toBe(boxes[2]?.y);
+    expect((boxes[1]?.y ?? 0) > (boxes[0]?.y ?? 0)).toBe(true);
+  } else expect(new Set(boxes.map(({ y }) => y)).size).toBe(1);
+
+  await expectQuickActionMenu(page, testInfo);
+  await checkWidths(page, testInfo, "mock");
+});
+
+test("disconnected mock keeps historical values with explicit labelling", async ({
+  page
+}, testInfo) => {
+  await signIn(page, accountEmail("overview-disconnected", testInfo));
+  await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
+  await expect(page.getByTestId("connection-status")).toContainText(
+    "Disconnected · Last successful sync"
+  );
+  await expect(page.getByTestId("historical-notice")).toContainText(
+    "Disconnected · values received before"
+  );
+  await expect(page.getByRole("main").getByText(/Historical synthetic mock values/)).toBeVisible();
+  const fuel = page.getByRole("region", { name: "Fuel" });
+  await expect(fuel).toContainText("31 L");
+  await expect(fuel).toContainText("Historical · Synthetic mock ·");
+  await expect(page.getByRole("region", { name: "Range" })).toContainText("250 km");
+  await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(3);
+  await checkWidths(page, testInfo, "disconnected");
+});

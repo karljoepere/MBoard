@@ -7,6 +7,7 @@ import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
+import { odometerRequestBody } from "@/lib/client/odometer-submission";
 
 type Vehicle = {
   id: string;
@@ -374,11 +375,21 @@ export function GarageManager({
                       event.preventDefault();
                       const formElement = event.currentTarget;
                       const form = new FormData(formElement);
+                      const body = odometerRequestBody(
+                        String(form.get("km") ?? ""),
+                        String(form.get("measuredAt") ?? "")
+                      );
+                      if (!body) {
+                        setMessage(undefined);
+                        setError("The change could not be saved. Check the fields and try again.");
+                        return;
+                      }
                       if (
-                        await mutate(`/api/v1/vehicles/${vehicle.id}/odometer-readings`, "POST", {
-                          km: Number(form.get("km")),
-                          measuredAt: new Date(String(form.get("measuredAt"))).toISOString()
-                        })
+                        await mutate(
+                          `/api/v1/vehicles/${vehicle.id}/odometer-readings`,
+                          "POST",
+                          body
+                        )
                       )
                         formElement.reset();
                     }}

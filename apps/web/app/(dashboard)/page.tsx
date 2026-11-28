@@ -1,42 +1,161 @@
-import { BatteryMedium, Disc3, Fuel, Gauge, MapPin, Wrench } from "lucide-react";
+import { BatteryMedium, Fuel, Gauge, MapPin, Zap } from "lucide-react";
 import Link from "next/link";
-import { BMW_DESCRIPTORS } from "@mboard/integrations";
+import type { OverviewVehicleModel } from "@mboard/domain";
 
 import { MetricCard } from "@/components/metric-card";
+import { OverviewAutoRefresh } from "@/components/overview-auto-refresh";
 import { OverviewHero } from "@/components/overview-hero";
 import { PageHeader } from "@/components/page-header";
-import { QuickActions } from "@/components/quick-actions";
+import { QuickActionsMenu } from "@/components/quick-actions";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { requirePrincipal } from "@/lib/server/session";
+import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import {
-  bmwConnectionRepository,
-  telemetryRepository,
-  vehicleService
-} from "@/lib/server/services";
+  connectionStatusLine,
+  formatQuantity,
+  fuelPercentageLine,
+  historicalLabel,
+  modeBadgeLabel,
+  overviewSubtitle,
+  presentField,
+  shouldAutoRefresh,
+  type FieldPresentation
+} from "@/lib/overview-presentation";
+import { requirePrincipal } from "@/lib/server/session";
+import { overviewService } from "@/lib/server/services";
+import { formatAbsoluteTime, formatAge } from "@/lib/time-format";
 
-function formatNumber(value: number): string {
-  return new Intl.NumberFormat("en-GB").format(value);
+function withHistory(presentation: FieldPresentation, historical: boolean): FieldPresentation {
+  if (!historical || !presentation.hasValue) return presentation;
+  return {
+    ...presentation,
+    detail: `Historical · ${presentation.detail}`,
+    accessibleDetail: `Historical value. ${presentation.accessibleDetail}`
+  };
 }
 
-function formatDateTime(value: Date): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Europe/Tallinn"
-  }).format(value);
+function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
+  const reading = model.odometer;
+  if (!reading)
+    return (
+      <MetricCard icon={Gauge} label="Odometer" value="Unknown" detail="No reading recorded" />
+    );
+  const source = odometerProvenanceLabel(reading.provenance);
+  const age = formatAge(reading.measuredAt, now);
+  const absolute = formatAbsoluteTime(reading.measuredAt);
+  return (
+    <MetricCard
+      icon={Gauge}
+      label="Odometer"
+      value={formatQuantity(reading.km, "km", 0)}
+      detail={`${source} · ${age} · ${absolute}`}
+      accessibleDetail={`${source} reading, ${age}, at ${absolute} Tallinn time`}
+    />
+  );
 }
 
-function measurementDetail(measuredAt: Date, source: string): string {
-  const stale = Date.now() - measuredAt.getTime() > 24 * 60 * 60 * 1_000;
-  const sourceLabel =
-    source === "mock" ? "Synthetic mock" : source === "bmw_rest" ? "BMW REST" : "BMW MQTT";
-  return `${sourceLabel} · ${formatDateTime(measuredAt)}${stale ? " · Stale" : ""}`;
+function BatterySection({
+  model,
+  now,
+  historical
+}: {
+  model: OverviewVehicleModel;
+  now: Date;
+  historical: boolean;
+}) {
+  const { batteryVoltage, batteryStateOfCharge, batteryCondition } = model.telemetry;
+  const anyValue = [batteryVoltage, batteryStateOfCharge, batteryCondition].some(
+    (field) => field.state === "available"
+  );
+  const voltage = withHistory(
+    presentField(batteryVoltage, (value) => formatQuantity(value, "V", 2), now),
+    historical
+  );
+  return (
+    <Card
+      data-testid="battery-section"
+      aria-label="12 V battery"
+      className="mt-2 min-w-0 p-3.5 sm:p-4"
+    >
+      <div className="flex items-center gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+          <BatteryMedium className="size-[18px]" aria-hidden="true" />
+        </span>
+        <h2 className="text-sm font-semibold">12 V battery</h2>
+      </div>
+      {!anyValue ? (
+        <p className="mt-2 text-xs text-muted">No battery measurement is available.</p>
+      ) : (
+        <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-3">
+          <div>
+            <dt className="text-muted">Voltage</dt>
+            <dd className="font-semibold">{voltage.value}</dd>
+            <dd className="text-[11px] text-muted">
+              <span aria-hidden="true">{voltage.detail}</span>
+              <span className="sr-only">{voltage.accessibleDetail}</span>
+            </dd>
+          </div>
+          {batteryStateOfCharge.state === "available"
+            ? (() => {
+                const soc = withHistory(
+                  presentField(batteryStateOfCharge, (value) => formatQuantity(value, "%", 1), now),
+                  historical
+                );
+                return (
+                  <div>
+                    <dt className="text-muted">State of charge</dt>
+                    <dd className="font-semibold">{soc.value}</dd>
+                    <dd className="text-[11px] text-muted">
+                      <span aria-hidden="true">{soc.detail}</span>
+                      <span className="sr-only">{soc.accessibleDetail}</span>
+                    </dd>
+                  </div>
+                );
+              })()
+            : null}
+          {batteryCondition.state === "available"
+            ? (() => {
+                const condition = withHistory(
+                  presentField(batteryCondition, (code) => `Unmapped code ${code}`, now),
+                  historical
+                );
+                return (
+                  <div>
+                    <dt className="text-muted">Condition</dt>
+                    <dd className="font-semibold">{condition.value}</dd>
+                    <dd className="text-[11px] text-muted">
+                      No verified status mapping ·{" "}
+                      <span aria-hidden="true">{condition.detail}</span>
+                      <span className="sr-only">{condition.accessibleDetail}</span>
+                    </dd>
+                  </div>
+                );
+              })()
+            : null}
+        </dl>
+      )}
+    </Card>
+  );
+}
+
+function ConnectionStatus({ model }: { model: OverviewVehicleModel }) {
+  const line = connectionStatusLine(model);
+  if (!line) return null;
+  return (
+    <div data-testid="connection-status" className="mb-3 text-sm text-muted">
+      <p>{line}</p>
+      {model.health === "disconnected" ? (
+        <p data-testid="historical-notice" className="mt-1 font-medium text-warning">
+          {historicalLabel(model.connection?.historicalSince ?? null)}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 export default async function OverviewPage() {
   const principal = await requirePrincipal();
-  const selected = await vehicleService.selected(principal);
-  if (!selected) {
+  const model = await overviewService.selected(principal);
+  if (model.kind === "empty") {
     return (
       <>
         <PageHeader
@@ -64,187 +183,78 @@ export default async function OverviewPage() {
       </>
     );
   }
-  const linkedConnection = await bmwConnectionRepository.getLinkedConnection(
-    principal.userId,
-    selected.id
+
+  const now = new Date();
+  const connected = model.health !== "none";
+  const historical = model.health === "disconnected";
+  const fuel = withHistory(
+    presentField(model.telemetry.fuelLitres, (value) => formatQuantity(value, "L", 1), now),
+    historical
   );
-  const [latestOdometer, telemetry] = await Promise.all([
-    vehicleService.latestOdometer(principal, selected.id),
-    linkedConnection
-      ? telemetryRepository.latest(principal.userId, selected.id, linkedConnection.providerMode)
-      : Promise.resolve([])
-  ]);
-  const byDescriptor = new Map(
-    telemetry.map((measurement) => [measurement.descriptor, measurement])
+  const range = withHistory(
+    presentField(model.telemetry.rangeKm, (value) => formatQuantity(value, "km", 0), now),
+    historical
   );
-  const fuel = byDescriptor.get(BMW_DESCRIPTORS.FUEL_LITERS);
-  const fuelPercent = byDescriptor.get(BMW_DESCRIPTORS.FUEL_PERCENT);
-  const range = byDescriptor.get(BMW_DESCRIPTORS.REMAINING_RANGE);
-  const voltage = byDescriptor.get(BMW_DESCRIPTORS.BATTERY_VOLTAGE);
-  const batterySoc = byDescriptor.get(BMW_DESCRIPTORS.BATTERY_STATE_OF_CHARGE);
-  const batteryCondition = byDescriptor.get(BMW_DESCRIPTORS.BATTERY_REPLACEMENT_DEMAND);
-  const activeConnection = linkedConnection?.status === "disconnected" ? null : linkedConnection;
+
   return (
     <>
-      <PageHeader
-        title="Overview"
-        description="Actual entered identity and latest applicable manual measurement."
-      />
-      <OverviewHero
-        vehicle={selected}
-        connectionMode={activeConnection?.providerMode ?? "manual"}
-      />
-      <div data-testid="primary-metrics" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <MetricCard
-          icon={Gauge}
-          label="Odometer"
-          value={latestOdometer ? `${formatNumber(latestOdometer.km)} km` : "Unknown"}
-          detail={
-            latestOdometer
-              ? `${latestOdometer.provenance === "manual" ? "Manual" : "BMW"} · ${formatDateTime(latestOdometer.measuredAt)}`
-              : "No reading recorded"
-          }
-        />
-        <MetricCard
-          icon={Fuel}
-          label="Fuel remaining"
-          value={fuel ? `${Number(fuel.normalizedValue).toLocaleString("en-GB")} L` : "Unavailable"}
-          detail={
-            fuel ? measurementDetail(fuel.measuredAt, fuel.source) : "No measurement recorded"
-          }
-        />
-        <MetricCard
-          icon={MapPin}
-          label="Remaining range"
-          value={range ? `${formatNumber(Number(range.normalizedValue))} km` : "Unavailable"}
-          detail={
-            range ? measurementDetail(range.measuredAt, range.source) : "No measurement recorded"
-          }
-        />
-        <MetricCard
-          icon={Fuel}
-          label="Fuel level"
-          value={
-            fuelPercent
-              ? `${Number(fuelPercent.normalizedValue).toLocaleString("en-GB")}%`
-              : "Unavailable"
-          }
-          detail={
-            fuelPercent
-              ? measurementDetail(fuelPercent.measuredAt, fuelPercent.source)
-              : "No measurement recorded"
-          }
-        />
-      </div>
+      <PageHeader title="Overview" description={overviewSubtitle(model)} />
+      <OverviewAutoRefresh enabled={shouldAutoRefresh(model.health)} />
+      <OverviewHero vehicle={model.vehicle} modeLabel={modeBadgeLabel(model.mode)} />
+      <ConnectionStatus model={model} />
       <div
-        data-testid="secondary-metrics"
-        className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
+        data-testid="primary-metrics"
+        className={
+          connected
+            ? "grid grid-cols-2 gap-2 sm:grid-cols-3 [&>section:first-child]:col-span-2 sm:[&>section:first-child]:col-span-1"
+            : "grid gap-2 sm:max-w-sm"
+        }
       >
-        <Card className="min-w-0 p-3.5 sm:p-4">
-          <div className="flex items-center gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-              <BatteryMedium className="size-[18px]" aria-hidden="true" />
-            </span>
-            <div>
-              <p className="text-xs leading-4 text-muted">12 V battery</p>
-              <p className="mt-0.5 text-sm font-semibold">BMW-reported measurements</p>
-            </div>
-          </div>
-          <dl className="mt-3 grid gap-3 text-xs">
-            <div>
-              <dt className="text-muted">Condition</dt>
-              <dd className="font-semibold">
-                {batteryCondition?.normalizedStatusCode
-                  ? `BMW code ${batteryCondition.normalizedStatusCode}`
-                  : "Unavailable"}
-              </dd>
-              <dd className="text-[11px] text-muted">
-                {batteryCondition
-                  ? measurementDetail(batteryCondition.measuredAt, batteryCondition.source)
-                  : "No verified status mapping"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted">Voltage</dt>
-              <dd className="font-semibold">
-                {voltage
-                  ? `${Number(voltage.normalizedValue).toLocaleString("en-GB")} V`
-                  : "Unavailable"}
-              </dd>
-              <dd className="text-[11px] text-muted">
-                {voltage
-                  ? measurementDetail(voltage.measuredAt, voltage.source)
-                  : "No measurement recorded"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted">State of charge</dt>
-              <dd className="font-semibold">
-                {batterySoc
-                  ? `${Number(batterySoc.normalizedValue).toLocaleString("en-GB")}%`
-                  : "Unavailable"}
-              </dd>
-              <dd className="text-[11px] text-muted">
-                {batterySoc
-                  ? measurementDetail(batterySoc.measuredAt, batterySoc.source)
-                  : "No measurement recorded"}
-              </dd>
-            </div>
-          </dl>
-        </Card>
-        <MetricCard
-          secondary
-          icon={Wrench}
-          label="Next custom service"
-          value="Not calculated"
-          detail="Deferred to the maintenance milestone"
-        />
-        <MetricCard
-          secondary
-          icon={Disc3}
-          label="Active tire set"
-          value="Not recorded"
-          detail="Unknown is distinct from zero"
-        />
+        <OdometerCard model={model} now={now} />
+        {connected ? (
+          <>
+            <MetricCard
+              icon={Fuel}
+              label="Fuel"
+              value={fuel.value}
+              subline={fuelPercentageLine(model.telemetry.fuelPercentage)}
+              detail={fuel.detail}
+              accessibleDetail={fuel.accessibleDetail}
+            />
+            <MetricCard
+              icon={MapPin}
+              label="Range"
+              value={range.value}
+              detail={range.detail}
+              accessibleDetail={range.accessibleDetail}
+            />
+          </>
+        ) : null}
       </div>
+      {connected ? <BatterySection model={model} now={now} historical={historical} /> : null}
       <Card className="mt-4">
-        <CardHeader>
+        <CardContent className="flex flex-col gap-3 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-lg font-semibold">Vehicle actions</h2>
+            <h2 className="font-semibold">Vehicle actions</h2>
             <p className="mt-1 text-sm text-muted">
-              Vehicle identity and manual odometer are available in My Garage.
+              Vehicle identity and odometer history are managed in My Garage.
             </p>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Link
-            className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm font-semibold text-accent"
-            href="/settings"
-          >
-            Manage vehicle and odometer
-          </Link>
-          <QuickActions />
-        </CardContent>
-      </Card>
-      <Card className="mt-4">
-        <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="font-semibold">
-              {activeConnection ? "Connection and measurement status" : "Telemetry is unavailable"}
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              {activeConnection
-                ? `${activeConnection.providerMode === "mock" ? "Synthetic mock" : "Personal CarData"} · ${activeConnection.status} · last successful sync ${activeConnection.lastSuccessfulSyncAt ? formatDateTime(activeConnection.lastSuccessfulSyncAt) : "never"}`
-                : "No provider connection is configured. Manual odometer remains functional."}
-            </p>
+          <div className="flex flex-wrap gap-2">
+            <QuickActionsMenu
+              vehicleId={model.vehicle.id}
+              triggerClassName="hidden min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
+            >
+              <Zap className="size-4" aria-hidden="true" />
+              Quick actions
+            </QuickActionsMenu>
+            <Link
+              className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm font-semibold text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              href="/settings"
+            >
+              Manage vehicle and odometer
+            </Link>
           </div>
-          <span className="shrink-0 rounded-full border border-border px-3 py-1.5 text-xs font-semibold text-muted">
-            {activeConnection?.providerMode === "mock"
-              ? "Mock mode"
-              : activeConnection
-                ? "Personal mode"
-                : "Manual mode"}
-          </span>
         </CardContent>
       </Card>
     </>

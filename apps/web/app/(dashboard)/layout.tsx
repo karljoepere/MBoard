@@ -26,7 +26,7 @@ export default async function DashboardLayout({
           {children}
         </main>
       </div>
-      <MobileNav />
+      <MobileNav selectedVehicleId={selected?.id ?? null} />
     </div>
   );
 }
