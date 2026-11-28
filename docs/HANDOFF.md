@@ -203,17 +203,21 @@ The official VS Code extension version observed during this handoff was 2.1.332;
 
 Official references: [project instructions and imports](https://code.claude.com/docs/en/memory), [settings scope and precedence](https://code.claude.com/docs/en/settings), and [permission rule syntax](https://code.claude.com/docs/en/permissions).
 
-Project-local `.claude/settings.local.json` is intentionally ignored. It denies built-in Read/Edit access to `private`, backups, uploads, credentials, real `.env*` files, common key/archive/raw-data/media formats, and reads/writes outside the workspace. A same-file negation keeps tracked `.env.example` available. It disables bypass-permissions mode and adds no blanket shell allow rules.
+Project-local `.claude/settings.local.json` is intentionally ignored. The current template contains 58 deny rules covering built-in Read/Edit access to `private`, backups, uploads, credentials, real `.env*` files, logs, local database files, BMW raw snapshots, and common key/archive/raw-data/media formats, plus reads/writes outside the workspace. A same-file negation keeps tracked `.env.example` available. It disables bypass-permissions mode and adds no blanket shell allow rules.
 
 For a new checkout, copy the tracked, non-personal template and then verify it in Claude Code:
 
 ```powershell
 New-Item -ItemType Directory -Force .claude | Out-Null
-Copy-Item .claude/settings.local.example.json .claude/settings.local.json
+if (Test-Path .claude/settings.local.json) {
+  Write-Warning "Existing local settings preserved. Review the template and merge missing safeguards manually."
+} else {
+  Copy-Item .claude/settings.local.example.json .claude/settings.local.json
+}
 git check-ignore -v .claude/settings.local.json
 ```
 
-Confirm the resulting rules in `/permissions` and the instruction files in `/context all`. Keep `.env.example` as the only environment-template exception. Do not commit the local file or copy personal approvals between machines. The template is compatible with the observed extension version; if a future version reports a rule invalid, consult the current official permission documentation before changing it.
+Never overwrite an existing local settings file with the template. When one exists, compare the files and merge only missing `permissions.deny` entries and safeguard keys while preserving existing valid settings, approvals, hooks, and unrelated preferences. Confirm the resulting rules in `/permissions` and the instruction files in `/context all`. Keep `.env.example` as the only environment-template exception. Do not commit the local file or copy personal approvals between machines. The template is compatible with the observed extension version; if a future version reports a rule invalid, consult the current official permission documentation before changing it.
 
 These rules are defense in depth, not a complete filesystem sandbox. Built-in file tools and recognized shell file commands honor them, but arbitrary scripts/subprocesses may not. Never use PowerShell, Bash, Node, Python, plugins, MCP tools, or external programs to bypass the restrictions. Leave actual deny-rule runtime testing to the first owner-controlled Claude Code session; validate with synthetic paths, not sensitive files.
 
