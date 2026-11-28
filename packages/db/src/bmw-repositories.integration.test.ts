@@ -80,6 +80,20 @@ function measurement(input: {
   };
 }
 
+async function within<T>(promise: Promise<T>, timeoutMs = 5_000): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("concurrency_test_timeout")), timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
 beforeAll(async () => {
   await administrative.db.insert(users).values([
     {
@@ -983,6 +997,123 @@ describe("BMW worker lease and telemetry ingestion", () => {
     const finalConnection = await workerConnections.getPrivateConnection(ownerId, connectionId);
     expect(finalConnection?.status).toBe(reauthorized ? "reauthorization_required" : "ready");
   });
+
+  it.each(["complete", "retry", "reauthorize"] as const)(
+    "keeps disconnect connection-first when racing sync %s",
+    async (operation) => {
+      const ownerId = randomUUID();
+      const vehicleId = randomUUID();
+      const connectionId = randomUUID();
+      const runId = randomUUID();
+      const claimToken = randomUUID();
+      const leaseOwner = `disconnect-race-${operation}`;
+      await administrative.db.insert(users).values({
+        id: ownerId,
+        email: `${ownerId}@disconnect-lock.invalid`,
+        name: "Disconnect lock owner",
+        emailVerified: true,
+        applicationAccessEnabled: true
+      });
+      await administrative.db.insert(vehicles).values({
+        id: vehicleId,
+        ownerId,
+        model: "Disconnect lock vehicle",
+        vin: "WBAAAAAA000000007"
+      });
+      await administrative.db.insert(bmwConnections).values({
+        id: connectionId,
+        ownerId,
+        providerMode: "personal",
+        status: "ready",
+        liveEnabled: true,
+        personalOwnerHash: `disconnect-lock-${operation}`,
+        encryptedAccessToken: "synthetic-access-envelope",
+        encryptedIdToken: "synthetic-id-envelope",
+        encryptedRefreshToken: "synthetic-refresh-envelope",
+        leaseOwner,
+        leaseGeneration: 1,
+        leaseExpiresAt: new Date(Date.now() + 60_000)
+      });
+      await administrative.db.insert(bmwVehicleLinks).values({
+        ownerId,
+        vehicleId,
+        providerMode: "personal",
+        connectionId,
+        externalVin: "WBAAAAAA000000007",
+        containerId: "disconnect-lock-container",
+        enabled: true,
+        verifiedAt: new Date()
+      });
+      await administrative.db.insert(syncRuns).values({
+        id: runId,
+        ownerId,
+        connectionId,
+        vehicleId,
+        kind: "manual_snapshot",
+        status: "running",
+        startedAt: new Date(),
+        attemptCount: 1,
+        claimOwner: leaseOwner,
+        claimToken,
+        claimExpiresAt: new Date(Date.now() + 60_000)
+      });
+
+      const workerOperation = () => {
+        if (operation === "complete")
+          return workerConnections.completeSync({
+            ownerId,
+            runId,
+            connectionId,
+            status: "succeeded",
+            claimToken
+          });
+        if (operation === "retry")
+          return workerConnections.retrySync({
+            ownerId,
+            runId,
+            connectionId,
+            errorCode: "provider_unavailable",
+            nextAttemptAt: new Date(Date.now() + 60_000),
+            claimToken
+          });
+        return workerConnections.requireReauthorization({
+          ownerId,
+          connectionId,
+          errorCode: "synthetic_permanent_failure",
+          expectedStateVersion: 0,
+          expectedTokenVersion: 0,
+          syncFence: { runId, claimToken }
+        });
+      };
+
+      const [workerResult, disconnected] = await within(
+        Promise.all([workerOperation(), runtimeConnections.disconnect(ownerId, connectionId)])
+      );
+      expect(typeof workerResult).toBe("boolean");
+      expect(disconnected).toBe(true);
+
+      const finalConnection = await runtimeConnections.getPrivateConnection(ownerId, connectionId);
+      expect(finalConnection).toMatchObject({
+        status: "disconnected",
+        liveEnabled: false,
+        streamStatus: "stopped",
+        encryptedAccessToken: null,
+        encryptedIdToken: null,
+        encryptedRefreshToken: null,
+        leaseOwner: null,
+        leaseExpiresAt: null
+      });
+      const [finalRun] = await administrative.db
+        .select({ status: syncRuns.status })
+        .from(syncRuns)
+        .where(eq(syncRuns.id, runId));
+      expect(finalRun?.status).not.toBe("running");
+      await expect(workerOperation()).resolves.toBe(false);
+      await expect(
+        runtimeConnections.getPrivateConnection(ownerId, connectionId)
+      ).resolves.toMatchObject({ status: "disconnected" });
+    }
+  );
 
   it("rejects refresh persistence after its originating REST claim expires", async () => {
     expect(await runtimeConnections.requestSync(ownerC, personalConnectionId, vehicleC)).toBe(true);

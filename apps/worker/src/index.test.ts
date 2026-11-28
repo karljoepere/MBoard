@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { createObservedFailureSignal, environmentSchema, nextRestRetryDelay } from "./index";
+import {
+  createObservedFailureSignal,
+  environmentSchema,
+  nextRestRetryDelay,
+  shouldLogMqttIngestionSummary
+} from "./index";
 
 describe("worker REST retry policy", () => {
   it("uses bounded exponential backoff with jitter", () => {
@@ -23,6 +28,19 @@ describe("worker stream failure observation", () => {
     await Promise.resolve();
     await signal.promise;
     expect(() => signal.throwIfFailed()).toThrow("synthetic_early_stream_failure");
+  });
+});
+
+describe("worker lifecycle observability", () => {
+  it("bounds MQTT ingestion summaries and ignores duplicate-only envelopes", () => {
+    expect(shouldLogMqttIngestionSummary({ inserted: 1, conflicts: 0 }, 0, 60_000)).toBe(true);
+    expect(shouldLogMqttIngestionSummary({ inserted: 1, conflicts: 0 }, 60_000, 119_999)).toBe(
+      false
+    );
+    expect(shouldLogMqttIngestionSummary({ inserted: 0, conflicts: 0 }, 0, 120_000)).toBe(false);
+    expect(shouldLogMqttIngestionSummary({ inserted: 0, conflicts: 1 }, 60_000, 120_000)).toBe(
+      true
+    );
   });
 });
 

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 
 type Vehicle = {
   id: string;
@@ -427,11 +428,12 @@ export function GarageManager({
                             timeZone: "Europe/Tallinn"
                           }).format(new Date(reading.measuredAt))}
                         </span>
+                        <span className="text-muted">
+                          {odometerProvenanceLabel(reading.provenance)}
+                        </span>
                         {reading.reviewStatus === "needs_review" ? (
                           <span className="text-warning">Needs chronological review</span>
-                        ) : (
-                          <span className="text-muted">Manual</span>
-                        )}
+                        ) : null}
                       </li>
                     ))}
                   </ul>

@@ -98,6 +98,14 @@ export function nextRestRetryDelay(
   return Math.round(base * (0.8 + random() * 0.4));
 }
 
+export function shouldLogMqttIngestionSummary(
+  result: { inserted: number; conflicts: number },
+  lastLoggedAt: number,
+  now: number
+): boolean {
+  return (result.inserted > 0 || result.conflicts > 0) && now - lastLoggedAt >= 60_000;
+}
+
 function ownerGateHash(email: string): string {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
@@ -242,7 +250,7 @@ async function freshPersonalTokens(
     tokenVersion: connection.tokenVersion
   };
   try {
-    return await dependencies.connections.withSerializedRefresh({
+    const tokens = await dependencies.connections.withSerializedRefresh({
       ownerId: target.ownerId,
       connectionId: target.connectionId,
       now,
@@ -346,6 +354,9 @@ async function freshPersonalTokens(
         };
       }
     });
+    if (refreshRequested)
+      log("info", "token_refresh_persisted", { tokenVersion: tokens.authTokenVersion });
+    return tokens;
   } catch (error) {
     if (error instanceof BmwProviderError && error.code === "invalid_grant") {
       await dependencies.connections.requireReauthorization({
@@ -384,6 +395,7 @@ async function runPersonalStreamSession(
   if (!dependencies.keyring) throw new Error("personal_provider_configuration_missing");
   let attempt = 0;
   let hasConnected = false;
+  let lastIngestionSummaryAt = 0;
   while (!signal.aborted) {
     const workerId = `${dependencies.processId}:stream:${randomUUID()}`;
     const now = new Date();
@@ -452,7 +464,7 @@ async function runPersonalStreamSession(
             const value = normalizeMeasurement(measurement, receivedAt);
             return value ? [{ ...value }] : [];
           });
-          await dependencies.telemetry.ingest({
+          const ingestion = await dependencies.telemetry.ingest({
             ownerId: target.ownerId,
             vehicleId: target.vehicleId,
             connectionId: target.connectionId,
@@ -463,6 +475,16 @@ async function runPersonalStreamSession(
             measurements,
             sanitizedRaw: sanitizedTelemetryEnvelope(measurements)
           });
+          const summaryAt = Date.now();
+          if (shouldLogMqttIngestionSummary(ingestion, lastIngestionSummaryAt, summaryAt)) {
+            lastIngestionSummaryAt = summaryAt;
+            log("info", "mqtt_ingestion_summary", {
+              measurementCount: measurements.length,
+              inserted: ingestion.inserted,
+              duplicates: ingestion.duplicates,
+              conflicts: ingestion.conflicts
+            });
+          }
         },
         onError: (error) => {
           if (streamReady) sessionFailure.fail(error);
@@ -471,7 +493,7 @@ async function runPersonalStreamSession(
       });
       streamReady = true;
       if (startupStreamError) throw startupStreamError;
-      await dependencies.connections.setStreamStatus({
+      const subscribed = await dependencies.connections.setStreamStatus({
         ownerId: target.ownerId,
         connectionId: target.connectionId,
         workerId,
@@ -479,6 +501,8 @@ async function runPersonalStreamSession(
         status: "subscribed",
         errorCode: null
       });
+      if (!subscribed) throw new Error("connection_lease_lost");
+      log("info", "mqtt_subscription_succeeded", { reconnected: hasConnected });
       if (hasConnected) {
         await dependencies.connections.requestReconcile(
           target.ownerId,
@@ -542,7 +566,6 @@ async function runPersonalStreamSession(
           streamFence: { leaseOwner: workerId, leaseGeneration: lease.generation }
         });
       log("error", "stream_session_failed", {
-        connectionId: target.connectionId,
         errorCode: sessionErrorCode
       });
     } finally {
@@ -660,7 +683,6 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
       claimToken: run.claim_token
     });
     log("info", completed ? "sync_succeeded" : "sync_completion_fenced", {
-      runId: run.id,
       provider: context.connection.providerMode
     });
   } catch (error) {
@@ -680,7 +702,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
         nextAttemptAt: new Date(Date.now() + retryDelayMs),
         claimToken: run.claim_token
       });
-      log("info", "sync_retry_scheduled", { runId: run.id, errorCode, retryDelayMs });
+      log("info", "sync_retry_scheduled", { errorCode, retryDelayMs });
     } else {
       await dependencies.connections.completeSync({
         ownerId: run.owner_id,
@@ -690,7 +712,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
         claimToken: run.claim_token,
         errorCode: errorCode.slice(0, 120)
       });
-      log("error", "sync_failed", { runId: run.id, errorCode });
+      log("error", "sync_failed", { errorCode });
     }
   }
   return true;
@@ -793,7 +815,6 @@ export async function startWorker(
           const session = runPersonalStreamSession(dependencies, target, abort.signal)
             .catch(() => {
               log("error", "stream_session_rejected", {
-                connectionId: target.connectionId,
                 errorCode: "stream_session_rejected"
               });
             })

@@ -149,6 +149,13 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}, 17))`);
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
+        .from(bmwConnections)
+        .where(and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.id, connectionId)))
+        .limit(1)
+        .for("update");
+      if (!connection) return [];
       await tx
         .update(bmwVehicleLinks)
         .set({ enabled: false, updatedAt: new Date() })
