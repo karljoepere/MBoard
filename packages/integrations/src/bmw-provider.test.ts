@@ -14,6 +14,24 @@ function json(body: unknown, status = 200, headers?: Record<string, string>): Re
   });
 }
 
+function containerSummary(containerId: string, state: "ACTIVE" | "DELETED" = "ACTIVE") {
+  return {
+    containerId,
+    name: `Synthetic ${containerId}`,
+    purpose: "Synthetic test",
+    state,
+    created: "2026-11-26T09:00:00.000Z"
+  };
+}
+
+function containerDetails(
+  containerId: string,
+  technicalDescriptors: readonly string[],
+  state: "ACTIVE" | "DELETED" = "ACTIVE"
+) {
+  return { ...containerSummary(containerId, state), technicalDescriptors };
+}
+
 function jwt(exp: number): string {
   return `header.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.signature`;
 }
@@ -217,14 +235,25 @@ describe("BMW personal provider", () => {
       retryAfterSeconds: 30
     });
 
-    const noContainers = new PersonalBmwCarDataProvider("synthetic-client", async () => json([]));
+    const noContainers = new PersonalBmwCarDataProvider("synthetic-client", async () =>
+      json({ containers: [] })
+    );
     await expect(
       noContainers.getOrCreateContainer("token", {
         name: "MBoard",
         descriptors: ["vehicle.vehicle.travelledDistance"],
         allowCreate: false
       })
-    ).rejects.toBeInstanceOf(BmwProviderError);
+    ).rejects.toMatchObject({
+      code: "container_required",
+      containerDiagnostics: {
+        containerCount: 0,
+        activeContainerCount: 0,
+        deletedContainerCount: 0,
+        minimumMissingDescriptorCount: 1,
+        missingAllowlistedDescriptors: ["vehicle.vehicle.travelledDistance"]
+      }
+    });
   });
 
   it("treats dispatched container 5xx, lost responses, and malformed success as uncertain", async () => {
@@ -237,7 +266,7 @@ describe("BMW personal provider", () => {
     ]) {
       const marked = vi.fn(async () => undefined);
       const transport = vi.fn(async (_url: string, init: RequestInit) =>
-        init.method === "POST" ? postResult() : json([])
+        init.method === "POST" ? postResult() : json({ containers: [] })
       );
       const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
       await expect(
@@ -254,7 +283,7 @@ describe("BMW personal provider", () => {
 
   it("keeps conclusive container rejection distinct and does not dispatch if durable marking fails", async () => {
     const rejected = new PersonalBmwCarDataProvider("synthetic-client", async (_url, init) =>
-      init.method === "POST" ? json({}, 403) : json([])
+      init.method === "POST" ? json({}, 403) : json({ containers: [] })
     );
     await expect(
       rejected.getOrCreateContainer("token", {
@@ -265,7 +294,7 @@ describe("BMW personal provider", () => {
       })
     ).rejects.toMatchObject({ code: "forbidden" });
 
-    const transport = vi.fn(async () => json([]));
+    const transport = vi.fn(async () => json({ containers: [] }));
     const markerFailure = new Error("durable_marker_failed");
     const notDispatched = new PersonalBmwCarDataProvider("synthetic-client", transport);
     await expect(
@@ -320,22 +349,21 @@ describe("BMW personal provider", () => {
   });
 
   it("reuses a compatible active container and filters non-primary mappings", async () => {
-    const transport = vi.fn(async (url: string) =>
-      url.endsWith("/mappings")
-        ? json([
-            { vin: "WBADUMMY000000001", mappingType: "PRIMARY" },
-            { vin: "WBADUMMY000000002", mappingType: "SECONDARY" }
-          ])
-        : json([
-            {
-              id: "compatible",
-              name: "Existing",
-              state: "ACTIVE",
-              technicalDescriptors: ["vehicle.vehicle.travelledDistance"]
-            }
-          ])
-    );
-    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
+    const transport = vi.fn(async (url: string, _init: RequestInit) => {
+      void _init;
+      if (url.endsWith("/mappings"))
+        return json([
+          { vin: "WBADUMMY000000001", mappingType: "PRIMARY" },
+          { vin: "WBADUMMY000000002", mappingType: "SECONDARY" }
+        ]);
+      if (url.endsWith("/customers/containers"))
+        return json({ containers: [containerSummary("compatible")] });
+      if (url.endsWith("/customers/containers/compatible"))
+        return json(containerDetails("compatible", ["vehicle.vehicle.travelledDistance"]));
+      throw new Error("unexpected synthetic URL");
+    });
+    const reserveBudget = vi.fn(async () => undefined);
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport, reserveBudget);
     expect(await provider.listVehicleMappings("token")).toHaveLength(1);
     expect(
       await provider.getOrCreateContainer("token", {
@@ -344,7 +372,162 @@ describe("BMW personal provider", () => {
         allowCreate: false
       })
     ).toMatchObject({ id: "compatible" });
+    expect(transport).toHaveBeenCalledTimes(3);
+    expect(reserveBudget).toHaveBeenCalledTimes(3);
+    expect(transport.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
+  });
+
+  it("reports genuine incompatibility only after documented active details are inspected", async () => {
+    const transport = vi.fn(async (url: string, _init: RequestInit) => {
+      void _init;
+      if (url.endsWith("/customers/containers"))
+        return json({
+          containers: [
+            containerSummary("active-incomplete"),
+            containerSummary("deleted-compatible", "DELETED")
+          ]
+        });
+      if (url.endsWith("/customers/containers/active-incomplete"))
+        return json(containerDetails("active-incomplete", ["vehicle.vehicle.travelledDistance"]));
+      throw new Error("unexpected synthetic URL");
+    });
+    const inspected = vi.fn();
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
+    await expect(
+      provider.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: [
+          "vehicle.vehicle.travelledDistance",
+          "vehicle.drivetrain.fuelSystem.remainingFuel"
+        ],
+        allowCreate: false,
+        onInspectionComplete: inspected
+      })
+    ).rejects.toMatchObject({
+      code: "container_required",
+      containerDiagnostics: {
+        containerCount: 2,
+        activeContainerCount: 1,
+        deletedContainerCount: 1,
+        minimumMissingDescriptorCount: 1,
+        missingAllowlistedDescriptors: ["vehicle.drivetrain.fuelSystem.remainingFuel"]
+      }
+    });
+    expect(inspected).toHaveBeenCalledOnce();
     expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
+  });
+
+  it.each([
+    [
+      "malformed details",
+      () => json({ ...containerSummary("candidate"), technicalDescriptors: null }),
+      "invalid_response"
+    ],
+    ["identity mismatch", () => json(containerDetails("different", [])), "invalid_response"],
+    [
+      "state mismatch",
+      () => json(containerDetails("candidate", [], "DELETED")),
+      "invalid_response"
+    ],
+    ["failed detail request", () => json({}, 503), "provider_unavailable"]
+  ])("blocks creation on %s", async (_label, detailResponse, code) => {
+    const transport = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/customers/containers"))
+        return json({ containers: [containerSummary("candidate")] });
+      if (url.endsWith("/customers/containers/candidate")) return detailResponse();
+      if (init.method === "POST") throw new Error("POST must not be dispatched");
+      throw new Error("unexpected synthetic URL");
+    });
+    const marked = vi.fn(async () => undefined);
+    const inspected = vi.fn();
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
+    await expect(
+      provider.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: ["vehicle.vehicle.travelledDistance"],
+        allowCreate: true,
+        beforeCreateDispatch: marked,
+        onInspectionComplete: inspected
+      })
+    ).rejects.toMatchObject({ code });
+    expect(marked).not.toHaveBeenCalled();
+    expect(inspected).not.toHaveBeenCalled();
+    expect(transport.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
+  });
+
+  it("counts detail inspection against the durable budget and blocks POST on exhaustion", async () => {
+    const transport = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/customers/containers"))
+        return json({ containers: [containerSummary("candidate")] });
+      if (init.method === "POST") throw new Error("POST must not be dispatched");
+      throw new Error("detail transport must not run after budget rejection");
+    });
+    const reserveBudget = vi.fn(async () => {
+      if (reserveBudget.mock.calls.length === 2)
+        throw new BmwProviderError("local_quota_exhausted", "synthetic quota");
+    });
+    const marked = vi.fn(async () => undefined);
+    const inspected = vi.fn();
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport, reserveBudget);
+    await expect(
+      provider.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: ["vehicle.vehicle.travelledDistance"],
+        allowCreate: true,
+        beforeCreateDispatch: marked,
+        onInspectionComplete: inspected
+      })
+    ).rejects.toMatchObject({ code: "local_quota_exhausted" });
+    expect(reserveBudget).toHaveBeenCalledTimes(2);
+    expect(transport).toHaveBeenCalledOnce();
+    expect(marked).not.toHaveBeenCalled();
+    expect(inspected).not.toHaveBeenCalled();
+  });
+
+  it("creates only after a complete inspection and validates the documented creation details", async () => {
+    const transport = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/customers/containers") && init.method !== "POST")
+        return json({ containers: [] });
+      if (url.endsWith("/customers/containers") && init.method === "POST")
+        return json(containerDetails("created", ["vehicle.vehicle.travelledDistance"]), 201);
+      throw new Error("unexpected synthetic URL");
+    });
+    const marked = vi.fn(async () => undefined);
+    const inspected = vi.fn();
+    const provider = new PersonalBmwCarDataProvider("synthetic-client", transport);
+    await expect(
+      provider.getOrCreateContainer("token", {
+        name: "MBoard",
+        descriptors: ["vehicle.vehicle.travelledDistance"],
+        allowCreate: true,
+        beforeCreateDispatch: marked,
+        onInspectionComplete: inspected
+      })
+    ).resolves.toMatchObject({
+      id: "created",
+      state: "ACTIVE",
+      descriptors: ["vehicle.vehicle.travelledDistance"]
+    });
+    expect(inspected).toHaveBeenCalledOnce();
+    expect(marked).toHaveBeenCalledOnce();
+    expect(transport.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
+  });
+
+  it("rejects legacy list arrays and undocumented container states", async () => {
+    for (const list of [
+      [containerSummary("legacy")],
+      { containers: [{ ...containerSummary("unknown"), state: "INACTIVE" }] }
+    ]) {
+      const provider = new PersonalBmwCarDataProvider("synthetic-client", async () => json(list));
+      await expect(
+        provider.getOrCreateContainer("token", {
+          name: "MBoard",
+          descriptors: ["vehicle.vehicle.travelledDistance"],
+          allowCreate: true
+        })
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    }
   });
 });
 

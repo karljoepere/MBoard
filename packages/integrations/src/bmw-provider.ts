@@ -62,9 +62,17 @@ export type BmwVehicleMapping = { vin: string; mappingType: "PRIMARY" | "SECONDA
 export type BmwContainer = {
   id: string;
   name: string | null;
-  state: "ACTIVE" | "INACTIVE" | "UNKNOWN";
+  state: "ACTIVE" | "DELETED";
   descriptors: readonly string[];
 };
+
+export type BmwContainerCompatibilityDiagnostics = Readonly<{
+  containerCount: number;
+  activeContainerCount: number;
+  deletedContainerCount: number;
+  minimumMissingDescriptorCount: number;
+  missingAllowlistedDescriptors: readonly string[];
+}>;
 
 export type BmwSnapshot = {
   vin: string;
@@ -94,6 +102,7 @@ export interface BmwProvider {
       descriptors: readonly string[];
       allowCreate: boolean;
       beforeCreateDispatch?: () => Promise<void>;
+      onInspectionComplete?: () => void;
     }
   ): Promise<BmwContainer>;
   getSnapshot(accessToken: string, vin: string, containerId: string): Promise<BmwSnapshot>;
@@ -118,7 +127,8 @@ export class BmwProviderError extends Error {
       | "container_required"
       | "container_creation_uncertain",
     message: string,
-    readonly retryAfterSeconds?: number
+    readonly retryAfterSeconds?: number,
+    readonly containerDiagnostics?: BmwContainerCompatibilityDiagnostics
   ) {
     super(message);
   }
@@ -155,6 +165,24 @@ const tokenResponseSchema = z.object({
   gcid: z.string().min(1),
   scope: z.string().min(1)
 });
+
+const containerSummarySchema = z
+  .object({
+    containerId: z.string().trim().min(1).max(256),
+    name: z.string().max(256).optional(),
+    purpose: z.string().max(1_024).optional(),
+    state: z.enum(["ACTIVE", "DELETED"]),
+    created: z.iso.datetime({ offset: true }).optional()
+  })
+  .strict();
+
+const containerListSchema = z
+  .object({ containers: z.array(containerSummarySchema).max(100) })
+  .strict();
+
+const containerDetailsSchema = containerSummarySchema
+  .extend({ technicalDescriptors: z.array(z.string().trim().min(1).max(256)).max(1_000) })
+  .strict();
 
 function assertPersonalUrl(value: string, expectedOrigin: string): URL {
   const url = new URL(value);
@@ -402,57 +430,83 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       descriptors: readonly string[];
       allowCreate: boolean;
       beforeCreateDispatch?: () => Promise<void>;
+      onInspectionComplete?: () => void;
     }
   ): Promise<BmwContainer> {
     const { value } = await this.apiJson(BMW_PERSONAL_ENDPOINTS.containers, accessToken);
-    const record = asRecord(value);
-    const rawContainers: unknown[] = Array.isArray(value)
-      ? value
-      : record && Array.isArray(record.containers)
-        ? record.containers
-        : (() => {
-            throw new BmwProviderError("invalid_response", "BMW returned invalid containers.");
-          })();
-    const containers = rawContainers.flatMap((item): BmwContainer[] => {
-      const itemRecord = asRecord(item);
-      if (!itemRecord) return [];
-      const id =
-        typeof itemRecord.id === "string"
-          ? itemRecord.id
-          : typeof itemRecord.containerId === "string"
-            ? itemRecord.containerId
-            : "";
-      const rawDescriptors = Array.isArray(itemRecord.technicalDescriptors)
-        ? itemRecord.technicalDescriptors.filter(
-            (entry): entry is string => typeof entry === "string"
-          )
-        : [];
-      if (!id) return [];
-      return [
-        {
-          id,
-          name: typeof itemRecord.name === "string" ? itemRecord.name : null,
-          state:
-            itemRecord.state === "ACTIVE"
-              ? "ACTIVE"
-              : itemRecord.state === "INACTIVE"
-                ? "INACTIVE"
-                : "UNKNOWN",
-          descriptors: rawDescriptors
-        }
-      ];
-    });
+    const parsedList = containerListSchema.safeParse(value);
+    if (!parsedList.success)
+      throw new BmwProviderError("invalid_response", "BMW returned an invalid container list.");
+    const summaries = parsedList.data.containers;
+    if (new Set(summaries.map(({ containerId }) => containerId)).size !== summaries.length)
+      throw new BmwProviderError(
+        "invalid_response",
+        "BMW returned duplicate container identities."
+      );
     const requested = [...new Set(input.descriptors)].sort();
-    const compatible = containers.find(
+    const activeSummaries = summaries.filter(({ state }) => state === "ACTIVE");
+    const activeContainers: BmwContainer[] = [];
+    for (const summary of activeSummaries) {
+      const detailsUrl = new URL(
+        `/customers/containers/${encodeURIComponent(summary.containerId)}`,
+        BMW_PERSONAL_ENDPOINTS.apiOrigin
+      );
+      const { value: detailsValue } = await this.apiJson(detailsUrl.toString(), accessToken);
+      const parsedDetails = containerDetailsSchema.safeParse(detailsValue);
+      if (!parsedDetails.success)
+        throw new BmwProviderError("invalid_response", "BMW returned malformed container details.");
+      const details = parsedDetails.data;
+      if (details.containerId !== summary.containerId)
+        throw new BmwProviderError(
+          "invalid_response",
+          "BMW container details did not match the requested identity."
+        );
+      if (details.state !== "ACTIVE")
+        throw new BmwProviderError(
+          "invalid_response",
+          "BMW container state changed during compatibility inspection."
+        );
+      activeContainers.push({
+        id: details.containerId,
+        name: details.name ?? summary.name ?? null,
+        state: details.state,
+        descriptors: [...new Set(details.technicalDescriptors)]
+      });
+    }
+    const closestActive = activeContainers
+      .map((container) => ({
+        container,
+        missing: requested.filter((descriptor) => !container.descriptors.includes(descriptor))
+      }))
+      .sort((left, right) => left.missing.length - right.missing.length)[0];
+    const containerDiagnostics: BmwContainerCompatibilityDiagnostics = {
+      containerCount: summaries.length,
+      activeContainerCount: activeContainers.length,
+      deletedContainerCount: summaries.filter(({ state }) => state === "DELETED").length,
+      minimumMissingDescriptorCount: closestActive?.missing.length ?? requested.length,
+      missingAllowlistedDescriptors: closestActive?.missing ?? requested
+    };
+    const compatible = activeContainers.find(
       (container) =>
         container.state === "ACTIVE" &&
         requested.every((descriptor) => container.descriptors.includes(descriptor))
     );
     if (compatible) return compatible;
+    input.onInspectionComplete?.();
     if (!input.allowCreate)
-      throw new BmwProviderError("container_required", "No compatible BMW container is available.");
-    if (containers.length >= BMW_PERSONAL_POLICY.maximumContainers)
-      throw new BmwProviderError("container_required", "The BMW container limit has been reached.");
+      throw new BmwProviderError(
+        "container_required",
+        "No compatible BMW container is available.",
+        undefined,
+        containerDiagnostics
+      );
+    if (summaries.length >= BMW_PERSONAL_POLICY.maximumContainers)
+      throw new BmwProviderError(
+        "container_required",
+        "The BMW container limit has been reached.",
+        undefined,
+        containerDiagnostics
+      );
     let created: unknown;
     let creationDispatched = false;
     try {
@@ -485,24 +539,22 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
         "BMW container creation outcome requires reconciliation."
       );
     }
-    const createdRecord = asRecord(created);
-    if (!createdRecord)
+    const parsedCreated = containerDetailsSchema.safeParse(created);
+    if (
+      !parsedCreated.success ||
+      parsedCreated.data.state !== "ACTIVE" ||
+      !requested.every((descriptor) => parsedCreated.data.technicalDescriptors.includes(descriptor))
+    )
       throw new BmwProviderError(
         "container_creation_uncertain",
         "BMW container creation outcome requires reconciliation."
       );
-    const id =
-      typeof createdRecord.id === "string"
-        ? createdRecord.id
-        : typeof createdRecord.containerId === "string"
-          ? createdRecord.containerId
-          : null;
-    if (!id)
-      throw new BmwProviderError(
-        "container_creation_uncertain",
-        "BMW container creation outcome requires reconciliation."
-      );
-    return { id, name: input.name, state: "ACTIVE", descriptors: requested };
+    return {
+      id: parsedCreated.data.containerId,
+      name: parsedCreated.data.name ?? input.name,
+      state: parsedCreated.data.state,
+      descriptors: [...new Set(parsedCreated.data.technicalDescriptors)]
+    };
   }
 
   async getSnapshot(accessToken: string, vin: string, containerId: string): Promise<BmwSnapshot> {

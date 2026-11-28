@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { bmwActionErrorText } from "@/lib/client/bmw-error";
 
 type Connection = {
   id: string;
@@ -60,11 +61,11 @@ export function BmwCarDataSettings({
     });
     const payload = (await response.json()) as {
       data?: Record<string, unknown>;
-      error?: { message?: string };
+      error?: { code?: string; message?: string };
     };
     setPending(false);
     if (!response.ok) {
-      setError(payload.error?.message ?? "The BMW action could not be completed.");
+      setError(bmwActionErrorText(payload.error));
       return null;
     }
     router.refresh();

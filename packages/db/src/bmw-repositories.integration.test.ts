@@ -516,6 +516,21 @@ describe("BMW worker lease and telemetry ingestion", () => {
         containerConnectionId,
         async ({ reconcileOnly }) => {
           expect(reconcileOnly).toBe(true);
+          throw failure("provider_unavailable");
+        }
+      )
+    ).rejects.toMatchObject({ code: "provider_unavailable" });
+    await expect(
+      workerConnections.getPrivateConnection(ownerB, containerConnectionId)
+    ).resolves.toMatchObject({ lastErrorCode: "container_creation_uncertain" });
+
+    await expect(
+      workerConnections.withContainerLock(
+        ownerB,
+        containerConnectionId,
+        async ({ reconcileOnly, markInspectionCompleted }) => {
+          expect(reconcileOnly).toBe(true);
+          markInspectionCompleted();
           throw failure("container_required");
         }
       )
@@ -1531,7 +1546,7 @@ describe("BMW worker lease and telemetry ingestion", () => {
       .where(eq(telemetrySamples.ownerId, ownerB));
     expect(repeatedSampleCount).toHaveLength(sampleCount.length);
 
-    const reconcileAt = new Date("2026-11-28T06:30:00Z");
+    const reconcileAt = new Date(Date.now() + 7 * 60 * 60_000);
     expect(
       await workerConnections.requestReconcile(ownerB, connection!.id, vehicleB, reconcileAt)
     ).toBe(true);

@@ -22,6 +22,7 @@ import {
   telemetrySamples,
   vehicles
 } from "./schema";
+import { containerUncertaintyUpdate } from "./container-coordination";
 
 const MOCK_EXTERNAL_VIN = "WBADUMMY000000001";
 const RAW_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
@@ -1181,6 +1182,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     operation: (state: {
       reconcileOnly: boolean;
       markCreationDispatched: () => Promise<void>;
+      markInspectionCompleted: () => void;
     }) => Promise<T>
   ) {
     const claimToken = randomUUID();
@@ -1221,6 +1223,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     }
     const reconcileOnly = connection.lastErrorCode === "container_creation_uncertain";
     let creationDispatched = false;
+    let inspectionCompleted = false;
     const markCreationDispatched = async () => {
       const [marked] = await this.db.transaction(async (tx) => {
         await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
@@ -1242,8 +1245,15 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
       if (!marked) throw new Error("container_scope_unavailable");
       creationDispatched = true;
     };
+    const markInspectionCompleted = () => {
+      inspectionCompleted = true;
+    };
     try {
-      const value = await operation({ reconcileOnly, markCreationDispatched });
+      const value = await operation({
+        reconcileOnly,
+        markCreationDispatched,
+        markInspectionCompleted
+      });
       const [current] = await this.db.transaction(async (tx) => {
         await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
         return tx
@@ -1273,16 +1283,11 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         error && typeof error === "object" && "code" in error && typeof error.code === "string"
           ? error.code
           : null;
-      const conclusivelyRejected =
-        code !== null &&
-        [
-          "unauthorized",
-          "forbidden",
-          "request_rejected",
-          "rate_limited",
-          "local_quota_exhausted",
-          "container_required"
-        ].includes(code);
+      const uncertaintyUpdate = containerUncertaintyUpdate({
+        errorCode: code,
+        reconcileOnly,
+        inspectionCompleted
+      });
       await this.db.transaction(async (tx) => {
         await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
         await tx
@@ -1290,11 +1295,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           .set({
             containerClaimToken: null,
             containerClaimExpiresAt: null,
-            ...(code === "container_creation_uncertain"
-              ? { lastErrorCode: code }
-              : conclusivelyRejected || (reconcileOnly && code === "container_required")
-                ? { lastErrorCode: null }
-                : {}),
+            ...(uncertaintyUpdate !== undefined ? { lastErrorCode: uncertaintyUpdate } : {}),
             updatedAt: new Date()
           })
           .where(
