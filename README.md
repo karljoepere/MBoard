@@ -2,6 +2,8 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
+Milestones 0–3 are approved and merged. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md); Milestone 4 is next but is not authorized for implementation until the owner approves its scope.
+
 ## Windows local startup
 
 Prerequisites: Node.js 24.x, pnpm 12.23.0, and Docker Desktop with Docker Compose. PowerShell may block script shims, so the commands below use `pnpm.cmd`.
@@ -118,6 +120,6 @@ Every domain operation derives `ownerId` from the trusted server session. Reposi
 
 Personal mode is a local-development-only, exact-owner-email gate. It requires all server-only values documented in `.env.example`, a 32-byte versioned AES key, the reviewed owner action, and a separately running worker. Generate secrets locally, never print or commit them, run the count-only model preflight before migration, and provision the worker login only after migration. Existing installations must add the new worker variables manually because `db:setup` deliberately refuses to overwrite environment files.
 
-MBoard never asks for a BMW password. The browser receives only the device user code and approved BMW verification URL; device codes, refresh/access/ID tokens, client ID, and streaming username remain server-side encrypted. Live refresh, MQTT reconnect, quota behavior, and vehicle values have not been validated by this implementation and require the manual owner checklist in `docs/BMW_INTEGRATION.md`. Hosted friend connections remain prohibited pending BMW/legal approval.
+MBoard never asks for a BMW password. The browser receives only the device user code and approved BMW verification URL; device codes, refresh/access/ID tokens, client ID, and streaming username remain server-side encrypted. The owner completed one controlled local authorization, REST/MQTT drive, automatic refresh/resubscription, graceful shutdown, and local-disconnect acceptance; exact evidence and unverified cases are recorded in `docs/BMW_INTEGRATION.md`. This is not production or hosted-friend authorization. Hosted friend connections remain prohibited pending BMW/legal approval.
 
 See `docs/API.md`, `docs/BMW_INTEGRATION.md`, `docs/adr/ADR-013-bmw-cardata-boundaries.md`, and `docs/PROGRESS.md` for contracts, activation steps, decisions, actual checks, and known limitations. `private/` remains excluded and was not used.

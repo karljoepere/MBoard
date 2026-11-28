@@ -1,7 +1,7 @@
 # ADR-013 — BMW CarData provider, worker, and credential boundaries
 
 Date: 2026-11-27
-Status: accepted for Milestone 3 owner review
+Status: accepted and merged through Milestone 3 / PR #3
 
 ## Context
 
@@ -18,7 +18,7 @@ MBoard needs deterministic development/CI behavior and an owner-only path to BMW
 
 ## Consequences
 
-The app and worker have more explicit operational setup, including a separate database credential and encryption-key backup. Live behavior cannot be called complete until the owner manually validates authorization, refresh rotation, stream reconnect, quotas, timestamps, units, and disconnect behavior. Hosted friend authorization remains a separate legal/provider decision and is not enabled by this architecture.
+The app and worker have more explicit operational setup, including a separate database credential and encryption-key backup. On 2026-11-28 the owner accepted one controlled local authorization, container reuse, REST/MQTT ingestion, automatic refresh/resubscription, graceful shutdown, and local disconnect within the limitations recorded in `docs/BMW_INTEGRATION.md`. This does not establish production readiness, remote revocation, or hosted multi-user acceptance. Hosted friend authorization remains a separate legal/provider decision and is not enabled by this architecture.
 
 ## Alternatives rejected
 

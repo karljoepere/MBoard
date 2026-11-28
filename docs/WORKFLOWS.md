@@ -2,6 +2,8 @@
 
 These are flows, not a mandate to implement all of them at once. Follow milestones. Every mutation has pending/success/error states, validates server-side, has retry/duplicate handling and accessible controls. Route changes preserve selected vehicle; if no accessible vehicle show add/manual state. Use standard date/number controls and make optional fields genuinely optional. No unsupported button should appear to work.
 
+Implementation status and agent continuation live in `docs/HANDOFF.md` and `docs/PROGRESS.md`. These product flows do not authorize future milestone work by themselves.
+
 ## Overview and navigation
 Desktop sidebar all 11 routes; selected page and vehicle; connection and last successful sync separate from last vehicle update. Mobile bottom nav Overview/Maintenance/+ /History/More, accessible More drawer for remaining routes. + opens menu with log maintenance, refuel, tire switch, expense, action item, photo. Actions route to reusable forms/dialogs. Demo only during bootstrap; do not show mock live data outside demo. Real no-data cards show reason/time/next relevant action.
 

@@ -21,10 +21,16 @@ ADR-001 modular monolith + worker; ADR-002 Postgres canonical events/expenses; A
 
 ADR-007 Admin-assisted BMW onboarding only after terms gate; isolated user consent and credential storage. No self-service onboarding wizard for friends initially. Admin operational role is separate from owner permission; it never broadens data access by default. ADR-008 GitHub private, local-first implementation, no hosting before validated local milestones. ADR-009 Internal versioned API prepares for native clients, PWA first; no public consumer API or native app in current scope.
 
-## Milestone 2 implemented boundary
+## Milestone 2 historical boundary
 
 The web runtime uses Better Auth's transactional Drizzle adapter and the non-owner PostgreSQL runtime role. Authentication routes live under `/api/auth`; MBoard domain routes are versioned under `/api/v1` and resolve the principal server-side. `packages/db` owns schema, migrations, and scoped repositories; UI modules do not query PostgreSQL directly. `apps/worker` now depends on the same domain/database boundary but remains functionally disabled and makes no BMW requests.
 
 PostgreSQL defense in depth combines owner predicates, composite ownership foreign keys, and forced RLS for `vehicles`, `selected_vehicle_preferences`, and `odometer_readings`. Repositories set `mboard.owner_id` only with `set_config(..., true)` inside the current transaction, preventing pool leakage. Auth tables remain outside RLS so Better Auth can resolve sessions; the web never exposes raw DB/auth access to the browser. See ADR-011 and `docs/API.md`.
 
 ADR-012 adds an application-admission gate beside Better Auth identity: password/session mechanisms stay library-owned, while invitation consumption or first-admin promotion atomically enables private application access. Development and test web processes bind to distinct loopback ports, custom mutations enforce configured Origin, and forwarded client IP headers remain disabled until a reviewed proxy topology exists.
+
+## Milestone 3 current boundary
+
+The worker is now functional for deterministic mock ingestion and an explicitly enabled, owner-only local personal BMW adapter. Provider I/O remains outside the browser. `packages/integrations` owns strict REST/MQTT adapters, the descriptor registry, normalization, and credential encryption; `packages/db` owns durable REST budgets, authorization/container claims, sync jobs, leases, token generations, tenant fences, and telemetry persistence. Settings initiates authorization/link/sync/disconnect through owner-scoped `/api/v1` routes; Overview reads only normalized server data.
+
+Mock and personal data are partitioned. Only seven verified descriptors may be requested live. Personal credentials use versioned AES-256-GCM envelopes; worker operations use the dedicated least-privilege role and database-clock fencing. Local disconnect clears credentials and future work while retaining history, but does not claim remote BMW revocation. The owner accepted one controlled local authorization, REST/MQTT drive, automatic refresh/resubscription, shutdown, and disconnect; production and hosted friends remain prohibited. See ADR-013, `docs/BMW_INTEGRATION.md`, and `docs/HANDOFF.md`.

@@ -1,6 +1,6 @@
 # Development progress
 
-Last implementation update: 2026-11-28. Milestone 1 was approved, passed GitHub Actions, and merged through PR #1 at baseline `e469990`. Milestone 2 was approved, passed GitHub Actions, manually verified, and merged through PR #2 at baseline `047d225`. Milestone 3 is authorized on `feat/bmw-cardata`; owner-only live acceptance succeeded within the documented limits and the final corrections remain uncommitted pending owner review.
+Last status update: 2026-11-28. Milestone 1 was approved and merged through PR #1 at `e469990`; Milestone 2 through PR #2 at `047d225`; and Milestone 3 through PR #3 after owner-only live acceptance, final review, and successful CI. The reviewed M3 feature commit is `0e769692aca698c8be1c7e9caebd8f99ee5d83b5`; the approved merged `main` baseline is `d66018e64f3efce23c2351f80f38da7a3c6d8294`. Milestone 4 is next but not authorized for implementation. Current continuation starts at `docs/HANDOFF.md`.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -9,7 +9,7 @@ Last implementation update: 2026-11-28. Milestone 1 was approved, passed GitHub 
 - [x] Repository initialized with remote `origin`, initial handoff commit `c36f414`, and `feat/bootstrap` branch.
 - [x] 1 Bootstrap — approved and merged through PR #1.
 - [x] 2 Identity/database and tenant isolation — approved and merged through PR #2.
-- [ ] 3 BMW mock then owner-only live adapter — authorized; implementation in progress.
+- [x] 3 BMW mock then owner-only live adapter — approved, CI passed, owner-only live acceptance completed within documented limits, merged through PR #3.
 - [ ] 4 Overview.
 - [ ] 5 Maintenance + History.
 - [ ] 6 Wheels & Tires.
@@ -21,7 +21,13 @@ Last implementation update: 2026-11-28. Milestone 1 was approved, passed GitHub 
 - [ ] 12 Hardening, deployment and owner pilot.
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
 
-## Session log — 2026-11-27 / Milestone 3 (in progress)
+## Session log — 2026-11-27 to 2026-11-28 / Milestone 3 (completed)
+
+The following entries are chronological implementation checkpoints. Interim failures, limitations, and “pending review” statements describe their historical moment; the current approved status is the summary above.
+
+- Final merge and handoff checkpoint (2026-11-28): independent final review, owner manual UI verification, GitHub Actions run `46151222176`, and PR #3 completed successfully. The feature commit `0e769692aca698c8be1c7e9caebd8f99ee5d83b5` merged to `main` at `d66018e64f3efce23c2351f80f38da7a3c6d8294`. M0–M3 are complete. M4 remains unimplemented and requires an explicit approved prompt. `docs/HANDOFF.md` is the durable continuation entry point.
+
+- Claude transition checkpoint (2026-11-28): created `chore/claude-handoff` from the clean approved `main` baseline. Root `AGENTS.md` is now agent-neutral, root `CLAUDE.md` imports it, and `docs/HANDOFF.md` records architecture, setup, M3 evidence, verification, remaining observations, M4 questions, roadmap, workflow, and a read-only first-session prompt. The observed official VS Code extension is Claude Code 2.1.332; no standalone CLI was available. The ignored local permission file and tracked public template parse as matching JSON with 50 deny rules, outside-workspace file blocking, bypass-mode disablement, and an `.env.example` exception. Ignore/tracked-path checks, changed-document link validation, targeted Prettier, credential-pattern audit, and `git diff --check` passed. The repository-wide Prettier command also reported 80 untouched baseline files on this Windows checkout, so none were mechanically rewritten; the changed Markdown/JSON files pass targeted formatting. No application/runtime, migration, dependency, lockfile, database, environment, process, live BMW, private-data, commit, push, PR, merge, deployment, or M4 implementation action occurred.
 
 - Owner-only live acceptance result (2026-11-28): the owner completed device authorization/token acquisition, PRIMARY mapping, documented container list/detail inspection, compatible-container reuse without creation, linking, REST ingestion, MQTT subscription and real-drive ingestion. REST showed odometer 83,972 km, fuel 15 L, range 119 km and stale 12.26 V battery data while unavailable percentages remained unknown; MQTT later showed 83,978 km, 13 L, 101 km at 12:09:31 UTC without overwriting the older battery timestamp or the 11:45:22.550 UTC REST-sync time. Automatic refresh advanced token version 2→3 and resubscribed without observed errors. After graceful worker stop, local disconnect cleared encrypted tokens/lease, disabled live access and retained the canonical BMW odometer plus 12 telemetry samples. No post-refresh drive, remote revocation, before/after row count, or disconnect-during-ingestion test occurred; production and hosted friends remain prohibited.
 

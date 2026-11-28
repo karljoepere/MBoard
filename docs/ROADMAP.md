@@ -1,5 +1,7 @@
 # Roadmap — execute one milestone at a time
 
+Current status (2026-11-28): M0–M3 are approved and merged. M4 — Overview is next but not authorized for implementation. See `docs/HANDOFF.md` for the verified baseline and continuation workflow.
+
 0. Planning: current package, user reviews architecture, private repo; no deploy. Resolve external terms before connected friends. Check design logo/track assets. Mark actual data imports as draft.
 1. Bootstrap: pnpm workspaces, Node LTS, Next.js shell, strict TS, Tailwind/shadcn theme, mobile bottom nav, all routes with explicit placeholder states, mock data, lint/typecheck/test/build. No real data/auth yet; private local. Acceptance: 11 routes, no Diagnostics, desktop/mobile shell matches references, CI reproducible, README commands. Stop for review.
 2. Identity/database: Better Auth invite-only and sessions, profile/vehicle, scoped repos, migrations, manual odometer, demo seed, tenant tests. No real BMW. Add env validation and dev DB. Stop for review.
@@ -17,6 +19,4 @@
 
 Definition of done each: tests pass and reported, user reviews UI/behavior, migration and data impact documented, no secrets, no invented data, code small and maintainable, docs updated, commit/PR. Do not leap ahead. CI and repo setup in milestone 1; this package not compiled application.
 
-First Codex prompt: Read AGENTS.md, README and docs/ROADMAP.md, docs/DESIGN_SYSTEM.md, UI_SPECIFICATION and PROJECT_SPEC. Implement milestone 1 only. First inspect local tools and package compatibility, propose concise plan; create pnpm workspace + Next.js shell and mock-only UI navigation. Do not connect BMW, deploy, add secrets, or use private/ data. Run lint, typecheck, unit tests and production build; report actual results and blockers, stop before milestone 2. Ask before changing agreed stack.
-
-Handoff note: milestone 1 is approved to begin locally. The `docs/CODEX_START.md` prompt supersedes the shorter example above. Maintain `docs/PROGRESS.md`. The friend-connected beta includes the owner-assisted consent flow described in BMW_INTEGRATION, not a self-service wizard, and remains blocked until provider approval. Manual beta may be considered after security tests.
+Historical bootstrap prompts are retained in `docs/CODEX_START.md` only as project history and must not be executed against the current application. New sessions start from `docs/HANDOFF.md`. The friend-connected beta includes the owner-assisted consent flow described in BMW_INTEGRATION, not a self-service wizard, and remains blocked until provider approval. Manual beta may be considered only after the applicable security milestones.

@@ -1,4 +1,6 @@
-# First Codex session — copy this prompt into VS Code Codex
+# Historical Milestone 1 Codex bootstrap prompt
+
+> **Obsolete for current development.** This file records the original Milestone 1 bootstrap prompt. M0–M3 are now approved and merged. Do not execute the prompt below against the current application. Start from `docs/HANDOFF.md`, root `AGENTS.md`, and the current owner-approved task.
 
 ```text
 You are helping me build MBoard, a private BMW ownership dashboard. This folder contains a detailed approved planning handoff, not an existing working application.
