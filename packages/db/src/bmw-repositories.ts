@@ -2147,7 +2147,9 @@ export class TelemetryRepository {
       return tx
         .select({
           descriptor: telemetrySamples.descriptor,
-          measuredAt: telemetrySamples.measuredAt,
+          // The projection's non-null timestamp, equal by construction to the referenced available
+          // sample's source time; selecting it keeps the result honestly typed without a cast.
+          measuredAt: telemetryLatest.measuredAt,
           receivedAt: telemetrySamples.receivedAt,
           normalizedValue: telemetrySamples.normalizedValue,
           normalizedStatusCode: telemetrySamples.normalizedStatusCode,
@@ -2164,8 +2166,7 @@ export class TelemetryRepository {
             eq(telemetryLatest.providerMode, providerMode),
             eq(telemetrySamples.providerMode, providerMode)
           )
-        )
-        .then((rows) => rows as LatestTelemetryRecord[]);
+        );
     });
   }
 

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { navigationIcons } from "@/components/icon-map";
-import { QuickActions } from "@/components/quick-actions";
+import { QuickActionsMenu } from "@/components/quick-actions";
 import {
   Sheet,
   SheetClose,
@@ -37,7 +37,7 @@ function MobileLink({ href, icon, label }: (typeof persistentMobileItems)[number
   );
 }
 
-export function MobileNav() {
+export function MobileNav({ selectedVehicleId }: { selectedVehicleId: string | null }) {
   const [overview, maintenance, history] = persistentMobileItems;
 
   if (!overview || !maintenance || !history) {
@@ -52,26 +52,13 @@ export function MobileNav() {
       <div className="mx-auto flex h-16 max-w-lg items-center px-2">
         <MobileLink {...overview} />
         <MobileLink {...maintenance} />
-        <Sheet>
-          <SheetTrigger asChild>
-            <button
-              className="mx-1 inline-flex size-14 shrink-0 -translate-y-3 items-center justify-center rounded-full bg-primary text-white shadow-[0_12px_32px_rgba(40,85,169,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label="Open quick actions"
-              type="button"
-            >
-              <Plus className="size-7" aria-hidden="true" />
-            </button>
-          </SheetTrigger>
-          <SheetContent>
-            <SheetTitle>Quick actions</SheetTitle>
-            <SheetDescription>
-              These workflows are listed for orientation and unlock in their approved milestones.
-            </SheetDescription>
-            <div className="mt-5">
-              <QuickActions compact />
-            </div>
-          </SheetContent>
-        </Sheet>
+        <QuickActionsMenu
+          vehicleId={selectedVehicleId}
+          triggerClassName="mx-1 inline-flex size-14 shrink-0 -translate-y-3 items-center justify-center rounded-full bg-primary text-white shadow-[0_12px_32px_rgba(40,85,169,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          triggerLabel="Open quick actions"
+        >
+          <Plus className="size-7" aria-hidden="true" />
+        </QuickActionsMenu>
         <MobileLink {...history} />
         <Sheet>
           <SheetTrigger asChild>

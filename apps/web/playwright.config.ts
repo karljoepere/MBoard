@@ -47,6 +47,18 @@ export default defineConfig({
       }
     },
     {
+      // The tablet width exercises only the Milestone 4 Overview suite; the shell, security and
+      // workflow suites keep their established desktop/mobile accounts and coverage.
+      name: "tablet",
+      testMatch: /overview\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        browserName: "chromium",
+        extraHTTPHeaders: { "x-real-ip": "192.0.2.32" },
+        viewport: { height: 1024, width: 768 }
+      }
+    },
+    {
       name: "mobile",
       use: {
         ...devices["iPhone 13"],

@@ -1,8 +1,34 @@
-import { Camera, CircleDollarSign, ClipboardPlus, Fuel, ListTodo, Repeat2 } from "lucide-react";
+"use client";
 
+import {
+  Camera,
+  CircleDollarSign,
+  ClipboardPlus,
+  Fuel,
+  Gauge,
+  ListTodo,
+  Repeat2
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useRef, useState, type ReactNode } from "react";
+
+import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger
+} from "@/components/ui/sheet";
+import {
+  localDateTimeInputValue,
+  odometerOutcomeMessage,
+  odometerRequestBody,
+  submitOdometerReading
+} from "@/lib/client/odometer-submission";
 
-const actions = [
+const unavailableActions = [
   { icon: ClipboardPlus, label: "Log maintenance", milestone: "Milestone 5" },
   { icon: Fuel, label: "Add refuel", milestone: "Milestone 7" },
   { icon: Repeat2, label: "Switch tire set", milestone: "Milestone 6" },
@@ -11,27 +37,192 @@ const actions = [
   { icon: Camera, label: "Add photo", milestone: "Milestone 10" }
 ] as const;
 
-export function QuickActions({ compact = false }: { compact?: boolean }) {
+/** Bottom sheet on phones; centred dialog from the `md` breakpoint. */
+const dialogClassName =
+  "md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-[min(32rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:pb-5";
+
+type SubmissionState =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: "success"; message: string }
+  | { kind: "error"; message: string };
+
+function RecordOdometerForm({ vehicleId }: { vehicleId: string }) {
+  const router = useRouter();
+  const [state, setState] = useState<SubmissionState>({ kind: "idle" });
+  const [defaultMeasuredAt] = useState(() => localDateTimeInputValue(new Date()));
+  const pending = state.kind === "pending";
+
   return (
-    <div className={compact ? "grid gap-2" : "grid gap-2 sm:grid-cols-2 xl:grid-cols-3"}>
-      {actions.map(({ icon: Icon, label, milestone }) => (
-        <Button
-          key={label}
-          type="button"
-          variant="subtle"
-          className="h-auto min-h-14 justify-start px-3 py-2 text-left"
-          disabled
-          title={`${label} becomes available in ${milestone}`}
+    <form
+      className="mt-5 space-y-4"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (pending) return;
+        const formElement = event.currentTarget;
+        const form = new FormData(formElement);
+        const body = odometerRequestBody(
+          String(form.get("km") ?? ""),
+          String(form.get("measuredAt") ?? "")
+        );
+        if (!body) {
+          setState({ kind: "error", message: "Enter the kilometres and the measurement time." });
+          return;
+        }
+        setState({ kind: "pending" });
+        const result = await submitOdometerReading(vehicleId, body);
+        if (!result.ok) {
+          setState({ kind: "error", message: result.message });
+          return;
+        }
+        setState({ kind: "success", message: odometerOutcomeMessage(result.outcome) });
+        const kmInput = formElement.elements.namedItem("km");
+        if (kmInput instanceof HTMLInputElement) kmInput.value = "";
+        router.refresh();
+      }}
+    >
+      <label className="block text-sm font-medium">
+        Kilometres
+        <input
+          className={fieldClassName}
+          name="km"
+          type="number"
+          inputMode="numeric"
+          min="0"
+          step="1"
+          required
+          aria-describedby="record-odometer-status"
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        Measured at
+        <input
+          className={fieldClassName}
+          name="measuredAt"
+          type="datetime-local"
+          defaultValue={defaultMeasuredAt}
+          required
+        />
+      </label>
+      <div id="record-odometer-status" aria-live="polite" className="min-h-5 text-sm">
+        {state.kind === "success" ? <p className="text-accent">{state.message}</p> : null}
+        {state.kind === "error" ? (
+          <p role="alert" className="text-danger">
+            {state.message}
+          </p>
+        ) : null}
+      </div>
+      <Button type="submit" disabled={pending} aria-busy={pending}>
+        {pending ? "Saving…" : "Save reading"}
+      </Button>
+    </form>
+  );
+}
+
+export function QuickActionsMenu({
+  vehicleId,
+  triggerClassName,
+  triggerLabel,
+  children
+}: {
+  vehicleId: string | null;
+  triggerClassName: string;
+  triggerLabel?: string;
+  children: ReactNode;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [odometerOpen, setOdometerOpen] = useState(false);
+  const [odometerSession, setOdometerSession] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const openingOdometer = useRef(false);
+
+  return (
+    <>
+      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+        <SheetTrigger asChild>
+          <button
+            ref={triggerRef}
+            className={triggerClassName}
+            aria-label={triggerLabel}
+            type="button"
+          >
+            {children}
+          </button>
+        </SheetTrigger>
+        <SheetContent
+          className={dialogClassName}
+          onCloseAutoFocus={(event) => {
+            // Focus moves into the odometer dialog instead of back to the trigger.
+            if (openingOdometer.current) event.preventDefault();
+          }}
         >
-          <Icon className="size-5 shrink-0 text-accent" aria-hidden="true" />
-          <span>
-            <span className="block">{label}</span>
-            <span className="block text-[10px] font-normal text-muted">
-              Available in {milestone}
-            </span>
-          </span>
-        </Button>
-      ))}
-    </div>
+          <SheetTitle>Quick actions</SheetTitle>
+          <SheetDescription>
+            Record a new entry for the selected vehicle. More actions will be added over time.
+          </SheetDescription>
+          <div className="mt-5 grid gap-2">
+            <Button
+              type="button"
+              variant="subtle"
+              className="h-auto min-h-14 justify-start px-3 py-2 text-left"
+              disabled={vehicleId === null}
+              title={vehicleId === null ? "Add or select a vehicle first" : undefined}
+              onClick={() => {
+                openingOdometer.current = true;
+                setOdometerSession((session) => session + 1);
+                setMenuOpen(false);
+                setOdometerOpen(true);
+              }}
+            >
+              <Gauge className="size-5 shrink-0 text-accent" aria-hidden="true" />
+              <span>
+                <span className="block">Record odometer</span>
+                <span className="block text-[10px] font-normal text-muted">
+                  {vehicleId === null
+                    ? "Add or select a vehicle first"
+                    : "Manual reading for the selected vehicle"}
+                </span>
+              </span>
+            </Button>
+            {unavailableActions.map(({ icon: Icon, label, milestone }) => (
+              <Button
+                key={label}
+                type="button"
+                variant="subtle"
+                className="h-auto min-h-14 justify-start px-3 py-2 text-left"
+                disabled
+                title={`${label} becomes available in ${milestone}`}
+              >
+                <Icon className="size-5 shrink-0 text-accent" aria-hidden="true" />
+                <span>
+                  <span className="block">{label}</span>
+                  <span className="block text-[10px] font-normal text-muted">
+                    Available in {milestone}
+                  </span>
+                </span>
+              </Button>
+            ))}
+          </div>
+        </SheetContent>
+      </Sheet>
+      {vehicleId !== null ? (
+        <Sheet open={odometerOpen} onOpenChange={setOdometerOpen}>
+          <SheetContent
+            className={dialogClassName}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              openingOdometer.current = false;
+              triggerRef.current?.focus();
+            }}
+          >
+            <SheetTitle>Record odometer</SheetTitle>
+            <SheetDescription>
+              Adds a manual reading with its own time. Existing readings are never overwritten.
+            </SheetDescription>
+            <RecordOdometerForm key={odometerSession} vehicleId={vehicleId} />
+          </SheetContent>
+        </Sheet>
+      ) : null}
+    </>
   );
 }

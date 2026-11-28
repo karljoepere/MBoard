@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { bmwActionErrorText } from "@/lib/client/bmw-error";
+import { formatAbsoluteTime } from "@/lib/time-format";
 
 type Connection = {
   id: string;
@@ -252,8 +253,14 @@ export function BmwCarDataSettings({
                       {connection.status} · stream {connection.streamStatus}
                     </p>
                     <p className="mt-1 text-muted">
-                      Last successful sync: {connection.lastSuccessfulSyncAt ?? "Never"} · latest
-                      measurement: {connection.lastMeasurementAt ?? "Unavailable"}
+                      Last successful sync:{" "}
+                      {connection.lastSuccessfulSyncAt
+                        ? formatAbsoluteTime(connection.lastSuccessfulSyncAt)
+                        : "Never"}{" "}
+                      · latest measurement:{" "}
+                      {connection.lastMeasurementAt
+                        ? formatAbsoluteTime(connection.lastMeasurementAt)
+                        : "Unavailable"}
                     </p>
                     {connection.lastErrorCode ? (
                       <p className="mt-1 text-warning">

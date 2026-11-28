@@ -32,7 +32,10 @@ test("login, empty garage onboarding, vehicle creation, and manual odometer work
     });
   }
   await page.goto("/");
-  await expect(page.getByText("Mock mode", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
+  await expect(page.getByTestId("connection-status")).toContainText(
+    "Synthetic mock · snapshots only"
+  );
   if (process.env.MBOARD_CAPTURE_REVIEW === "1") {
     await page.screenshot({
       animations: "disabled",
