@@ -277,6 +277,7 @@ describe("Overview read model against real PostgreSQL", () => {
       }
     });
     expect(disconnected?.connection?.historicalSince).toBeInstanceOf(Date);
+    expect(disconnected?.connection?.inactiveReason).toBe("connection_disconnected");
   });
 
   it("denies foreign and archived vehicles and never leaks connection state", async () => {
@@ -599,5 +600,30 @@ describe("Overview read model against real PostgreSQL", () => {
       .where(eq(bmwConnections.id, leaseConnectionId));
     snapshot = await runtimeOverview.read(owners.lease, vehiclesByOwner.lease, descriptors);
     expect(snapshot.link?.leaseActive).toBe(false);
+  });
+
+  it("reports a link disabled by a VIN change as inactive, not as an owner disconnect", async () => {
+    const updated = await runtimeGarage.update(owners.lease, vehiclesByOwner.lease, {
+      registrationNumber: null,
+      vin: "WBAMVERV000000009",
+      model: "Synthetic lease",
+      chassis: null,
+      modelYear: null,
+      engine: null,
+      fuelType: null,
+      preferredFuelGrade: null,
+      fuelTankLiters: null,
+      acquiredOn: null,
+      acquisitionKm: null,
+      acquisitionPriceEurCents: null
+    });
+    expect(updated).not.toBeNull();
+    const model = await overviewService.forVehicle(principal(owners.lease), vehiclesByOwner.lease);
+    expect(model).toMatchObject({
+      mode: "personal",
+      health: "disconnected",
+      connection: { inactiveReason: "link_inactive" }
+    });
+    expect(model?.connection?.historicalSince).toBeInstanceOf(Date);
   });
 });

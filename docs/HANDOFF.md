@@ -17,7 +17,7 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M2 — identity, database, tenant isolation | Approved, CI/manual verification passed, merged through [PR #2](https://github.com/karljoepere/MBoard/pull/2) | `047d225` |
 | M3 — BMW CarData | Approved after reviews, owner-only live acceptance, final corrections and CI; merged through [PR #3](https://github.com/karljoepere/MBoard/pull/3) | Feature `0e769692aca698c8be1c7e9caebd8f99ee5d83b5`; merged `main` `d66018e64f3efce23c2351f80f38da7a3c6d8294` |
 | Handoff/safeguards | Claude Code continuation docs and local safeguards merged through [PR #4](https://github.com/karljoepere/MBoard/pull/4) | Current `main` `333b8392b0a7a193ae78b43ecc0c9c601f26f87a` |
-| M4 — Overview | Implemented on `feat/m4-overview` from `333b839`; local verification complete; awaiting owner review; not committed, pushed or merged | See `docs/PROGRESS.md` and ADR-014 |
+| M4 — Overview | Implemented on `feat/m4-overview` from `333b839` (`cc9da06` plus the M4 review-correction commit), pushed; PR and merge pending owner approval | See `docs/PROGRESS.md` and ADR-014 |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 

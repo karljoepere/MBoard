@@ -13,25 +13,14 @@ import {
   connectionStatusLine,
   formatQuantity,
   fuelPercentageLine,
-  historicalLabel,
   modeBadgeLabel,
   overviewSubtitle,
   presentField,
-  shouldAutoRefresh,
-  type FieldPresentation
+  shouldAutoRefresh
 } from "@/lib/overview-presentation";
 import { requirePrincipal } from "@/lib/server/session";
 import { overviewService } from "@/lib/server/services";
 import { formatAbsoluteTime, formatAge } from "@/lib/time-format";
-
-function withHistory(presentation: FieldPresentation, historical: boolean): FieldPresentation {
-  if (!historical || !presentation.hasValue) return presentation;
-  return {
-    ...presentation,
-    detail: `Historical · ${presentation.detail}`,
-    accessibleDetail: `Historical value. ${presentation.accessibleDetail}`
-  };
-}
 
 function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
   const reading = model.odometer;
@@ -53,23 +42,12 @@ function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }
   );
 }
 
-function BatterySection({
-  model,
-  now,
-  historical
-}: {
-  model: OverviewVehicleModel;
-  now: Date;
-  historical: boolean;
-}) {
+function BatterySection({ model, now }: { model: OverviewVehicleModel; now: Date }) {
   const { batteryVoltage, batteryStateOfCharge, batteryCondition } = model.telemetry;
   const anyValue = [batteryVoltage, batteryStateOfCharge, batteryCondition].some(
     (field) => field.state === "available"
   );
-  const voltage = withHistory(
-    presentField(batteryVoltage, (value) => formatQuantity(value, "V", 2), now),
-    historical
-  );
+  const voltage = presentField(batteryVoltage, (value) => formatQuantity(value, "V", 2), now);
   return (
     <Card
       data-testid="battery-section"
@@ -96,9 +74,10 @@ function BatterySection({
           </div>
           {batteryStateOfCharge.state === "available"
             ? (() => {
-                const soc = withHistory(
-                  presentField(batteryStateOfCharge, (value) => formatQuantity(value, "%", 1), now),
-                  historical
+                const soc = presentField(
+                  batteryStateOfCharge,
+                  (value) => formatQuantity(value, "%", 1),
+                  now
                 );
                 return (
                   <div>
@@ -114,9 +93,10 @@ function BatterySection({
             : null}
           {batteryCondition.state === "available"
             ? (() => {
-                const condition = withHistory(
-                  presentField(batteryCondition, (code) => `Unmapped code ${code}`, now),
-                  historical
+                const condition = presentField(
+                  batteryCondition,
+                  (code) => `Unmapped code ${code}`,
+                  now
                 );
                 return (
                   <div>
@@ -141,14 +121,16 @@ function ConnectionStatus({ model }: { model: OverviewVehicleModel }) {
   const line = connectionStatusLine(model);
   if (!line) return null;
   return (
-    <div data-testid="connection-status" className="mb-3 text-sm text-muted">
-      <p>{line}</p>
-      {model.health === "disconnected" ? (
-        <p data-testid="historical-notice" className="mt-1 font-medium text-warning">
-          {historicalLabel(model.connection?.historicalSince ?? null)}
-        </p>
-      ) : null}
-    </div>
+    <p
+      data-testid="connection-status"
+      className={
+        model.health === "disconnected"
+          ? "mb-3 text-sm font-medium text-warning"
+          : "mb-3 text-sm text-muted"
+      }
+    >
+      {line}
+    </p>
   );
 }
 
@@ -186,14 +168,15 @@ export default async function OverviewPage() {
 
   const now = new Date();
   const connected = model.health !== "none";
-  const historical = model.health === "disconnected";
-  const fuel = withHistory(
-    presentField(model.telemetry.fuelLitres, (value) => formatQuantity(value, "L", 1), now),
-    historical
+  const fuel = presentField(
+    model.telemetry.fuelLitres,
+    (value) => formatQuantity(value, "L", 1),
+    now
   );
-  const range = withHistory(
-    presentField(model.telemetry.rangeKm, (value) => formatQuantity(value, "km", 0), now),
-    historical
+  const range = presentField(
+    model.telemetry.rangeKm,
+    (value) => formatQuantity(value, "km", 0),
+    now
   );
 
   return (
@@ -231,7 +214,7 @@ export default async function OverviewPage() {
           </>
         ) : null}
       </div>
-      {connected ? <BatterySection model={model} now={now} historical={historical} /> : null}
+      {connected ? <BatterySection model={model} now={now} /> : null}
       <Card className="mt-4">
         <CardContent className="flex flex-col gap-3 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>

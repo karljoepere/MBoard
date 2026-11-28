@@ -5,7 +5,6 @@ import {
   connectionHealthLabel,
   connectionStatusLine,
   fuelPercentageLine,
-  historicalLabel,
   modeBadgeLabel,
   overviewSubtitle,
   presentField,
@@ -36,15 +35,65 @@ describe("provenance labels", () => {
   });
 });
 
+function vehicleModel(
+  overrides: Partial<Omit<OverviewVehicleModel, "connection">> & {
+    connection?: Partial<NonNullable<OverviewVehicleModel["connection"]>> | null;
+  } = {}
+): OverviewVehicleModel {
+  const { connection, ...rest } = overrides;
+  return {
+    kind: "vehicle",
+    vehicle: {
+      id: "vehicle-a",
+      model: "Synthetic M2",
+      chassis: null,
+      modelYear: null,
+      engine: null
+    },
+    mode: "personal",
+    health: "live",
+    odometer: null,
+    connection:
+      connection === null
+        ? null
+        : {
+            providerMode: "personal",
+            lastSuccessfulSyncAt: measuredAt,
+            historicalSince: null,
+            inactiveReason: null,
+            ...connection
+          },
+    telemetry: {
+      fuelLitres: { state: "available", value: 13, unit: "litres", measuredAt, provenance: "bmw" },
+      fuelPercentage: { kind: "none" },
+      rangeKm: { state: "no_data" },
+      batteryVoltage: { state: "no_data" },
+      batteryStateOfCharge: { state: "no_data" },
+      batteryCondition: { state: "no_data" }
+    },
+    ...rest
+  };
+}
+
+const disconnectedAt = new Date("2026-11-28T12:56:00Z");
+const syncedAt = new Date("2026-11-28T11:45:00Z");
+
 describe("subtitle and connection health text", () => {
-  it("does not mention manual measurements when BMW data is shown", () => {
+  it("does not mention manual measurements or repeat the disconnect in subtitles", () => {
     const personal = overviewSubtitle({ mode: "personal", health: "live" });
     expect(personal).not.toMatch(/manual/i);
-    expect(overviewSubtitle({ mode: "mock", health: "connected_not_streaming" })).toMatch(
-      /not BMW data/
-    );
-    expect(overviewSubtitle({ mode: "personal", health: "disconnected" })).toMatch(/Historical/);
     expect(overviewSubtitle({ mode: "manual", health: "none" })).toMatch(/odometer/);
+    const disconnectedPersonal = overviewSubtitle({ mode: "personal", health: "disconnected" });
+    expect(disconnectedPersonal).toBe("BMW measurements and the canonical odometer reading.");
+    expect(disconnectedPersonal).not.toMatch(/disconnect|historical/i);
+  });
+
+  it("keeps the not-BMW-data warning on every mock subtitle", () => {
+    for (const health of ["connected_not_streaming", "action_needed", "disconnected"] as const) {
+      const subtitle = overviewSubtitle({ mode: "mock", health });
+      expect(subtitle).toBe("Synthetic mock measurements for development. These are not BMW data.");
+      expect(subtitle).not.toMatch(/disconnect/i);
+    }
   });
 
   it("labels mock health distinctly and never as live BMW data", () => {
@@ -59,30 +108,106 @@ describe("subtitle and connection health text", () => {
   });
 
   it("combines health and last successful sync in one line", () => {
-    const model = {
-      health: "live",
-      mode: "personal",
-      connection: {
-        providerMode: "personal",
-        lastSuccessfulSyncAt: measuredAt,
-        historicalSince: null
-      }
-    } as Pick<OverviewVehicleModel, "health" | "mode" | "connection"> as OverviewVehicleModel;
-    expect(connectionStatusLine(model)).toBe("Live · Last successful sync 28 Nov 2026, 14:09");
+    const model = vehicleModel();
+    expect(connectionStatusLine(model)).toBe("Live · last successful sync 28 Nov 2026, 14:09");
+    expect(connectionStatusLine(vehicleModel({ connection: { lastSuccessfulSyncAt: null } }))).toBe(
+      "Live · no successful sync recorded"
+    );
     expect(
-      connectionStatusLine({
-        ...model,
-        connection: { ...model.connection!, lastSuccessfulSyncAt: null }
-      })
-    ).toBe("Live · Last successful sync never");
-    expect(connectionStatusLine({ ...model, connection: null })).toBeNull();
+      connectionStatusLine(vehicleModel({ mode: "mock", health: "connected_not_streaming" }))
+    ).toBe("Synthetic mock · snapshots only · last successful sync 28 Nov 2026, 14:09");
+    expect(connectionStatusLine(vehicleModel({ connection: null }))).toBeNull();
   });
 
-  it("labels disconnected values as historical with the disconnect time", () => {
-    expect(historicalLabel(measuredAt)).toBe(
-      "Disconnected · values received before 28 Nov 2026, 14:09"
+  it("states a disconnect once, with its time, the last sync and the retained values", () => {
+    const line = connectionStatusLine(
+      vehicleModel({
+        health: "disconnected",
+        connection: {
+          lastSuccessfulSyncAt: syncedAt,
+          historicalSince: disconnectedAt,
+          inactiveReason: "connection_disconnected"
+        }
+      })
     );
-    expect(historicalLabel(null)).toBe("Disconnected · historical values");
+    expect(line).toBe(
+      "Disconnected 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 13:45 · showing last received values"
+    );
+    expect(line?.match(/Disconnected/g)).toHaveLength(1);
+  });
+
+  it("falls back sensibly when the disconnect or sync time is unknown or nothing was received", () => {
+    expect(
+      connectionStatusLine(
+        vehicleModel({
+          health: "disconnected",
+          connection: {
+            lastSuccessfulSyncAt: null,
+            historicalSince: null,
+            inactiveReason: "connection_disconnected"
+          }
+        })
+      )
+    ).toBe("Disconnected · no successful sync recorded · showing last received values");
+    expect(
+      connectionStatusLine(
+        vehicleModel({
+          health: "disconnected",
+          connection: {
+            historicalSince: disconnectedAt,
+            inactiveReason: "connection_disconnected"
+          },
+          telemetry: {
+            fuelLitres: { state: "no_data" },
+            fuelPercentage: { kind: "none" },
+            rangeKm: { state: "no_data" },
+            batteryVoltage: { state: "unavailable", observedAt: measuredAt, provenance: "bmw" },
+            batteryStateOfCharge: { state: "no_data" },
+            batteryCondition: { state: "no_data" }
+          }
+        })
+      )
+    ).toBe(
+      "Disconnected 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 14:09 · no values were received"
+    );
+  });
+
+  it("labels an inactive link accurately instead of calling it disconnected", () => {
+    const line = connectionStatusLine(
+      vehicleModel({
+        health: "disconnected",
+        connection: {
+          lastSuccessfulSyncAt: syncedAt,
+          historicalSince: disconnectedAt,
+          inactiveReason: "link_inactive"
+        }
+      })
+    );
+    expect(line).toBe(
+      "BMW link inactive since 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 13:45 · showing last received values"
+    );
+    expect(line).not.toMatch(/Disconnected/);
+    expect(
+      connectionStatusLine(
+        vehicleModel({
+          health: "disconnected",
+          connection: { historicalSince: null, inactiveReason: "link_inactive" }
+        })
+      )
+    ).toMatch(/^BMW link inactive · /);
+    expect(
+      connectionStatusLine(
+        vehicleModel({
+          mode: "mock",
+          health: "disconnected",
+          connection: {
+            providerMode: "mock",
+            historicalSince: disconnectedAt,
+            inactiveReason: "link_inactive"
+          }
+        })
+      )
+    ).toMatch(/^Synthetic mock link inactive since 28 Nov 2026, 14:56 · /);
   });
 
   it("auto-refreshes only live or connected-not-streaming health", () => {

@@ -41,6 +41,13 @@ Scope tradeoffs: no OBD, GPS, DTC/fault memory, Check Control, coolant temperatu
 - UI refresh: a client refresher calls `router.refresh()` every 60 s only while the tab is visible and health is `live` or `connected_not_streaming`, plus once on visibility/focus; no overlap, no provider call, no new endpoint.
 - Freshness: the generic stale marker is replaced by per-value age plus a connection health (`none`, `live`, `connected_not_streaming`, `action_needed`, `disconnected`) that keeps stream subscription, last REST synchronization and measurement time separate. Field-specific stale thresholds were not introduced.
 - Fuel percentage: BMW-reported when available; otherwise a labelled whole-percent estimate from the vehicle's tank capacity (cap 100 between 100–105 %, suppressed above 105 %); never both.
-- Disconnected history: last values remain visible through the retained disabled link and its provider mode, labelled "Disconnected · values received before <time>".
+- Disconnected history: last values remain visible through the retained disabled link and its provider mode. The state appears once, in one status line, for example "Disconnected 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 13:45 · showing last received values"; a link disabled by a VIN change or archive while the connection is not disconnected reads "BMW link inactive since <time>" (M4 review correction).
 - Garage layout: not redesigned in M4 (deferred); only its odometer submission logic was extracted for reuse.
 - See ADR-014 for the read model and health derivation.
+
+## Deferred Settings polish
+
+Recorded during the M4 review; not implemented and not scheduled. Each needs its own owner-approved task.
+
+- Garage layout review: list existing vehicles first, open add-vehicle on click, move vehicle editing and manual odometer entry into compact dialogs, and make archive less prominent.
+- Compact active-session list: one line per session such as "Chrome on Windows · current session · expires …", with the full user agent available as a tooltip.

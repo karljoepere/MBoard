@@ -158,7 +158,7 @@ export function QuickActionsMenu({
         >
           <SheetTitle>Quick actions</SheetTitle>
           <SheetDescription>
-            Record an odometer reading now. Other workflows unlock in their approved milestones.
+            Record a new entry for the selected vehicle. More actions will be added over time.
           </SheetDescription>
           <div className="mt-5 grid gap-2">
             <Button

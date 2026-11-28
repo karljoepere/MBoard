@@ -38,30 +38,50 @@ export function connectionHealthLabel(
   }
 }
 
+/** The single status line carries any disconnected state, so subtitles never repeat it. */
 export function overviewSubtitle(model: Pick<OverviewVehicleModel, "mode" | "health">): string {
   if (model.health === "none") return "Vehicle identity and the latest recorded odometer reading.";
-  if (model.health === "disconnected")
-    return model.mode === "mock"
-      ? "Historical synthetic mock values received before the mock was disconnected."
-      : "Historical BMW values received before the connection was disconnected.";
   if (model.mode === "mock")
     return "Synthetic mock measurements for development. These are not BMW data.";
+  if (model.health === "disconnected")
+    return "BMW measurements and the canonical odometer reading.";
   return "Latest BMW measurements and the canonical odometer reading.";
 }
 
-/** Health and last successful sync in one compact line. */
+function inactiveLabel(model: OverviewVehicleModel): string {
+  const connection = model.connection;
+  const since = connection?.historicalSince ? formatAbsoluteTime(connection.historicalSince) : null;
+  if (connection?.inactiveReason === "link_inactive") {
+    const subject = model.mode === "mock" ? "Synthetic mock link inactive" : "BMW link inactive";
+    return since ? `${subject} since ${since}` : subject;
+  }
+  return since ? `Disconnected ${since}` : "Disconnected";
+}
+
+function hasAnyTelemetryValue(model: OverviewVehicleModel): boolean {
+  const { fuelLitres, rangeKm, batteryVoltage, batteryStateOfCharge, batteryCondition } =
+    model.telemetry;
+  return [fuelLitres, rangeKm, batteryVoltage, batteryStateOfCharge, batteryCondition].some(
+    (field) => field.state === "available"
+  );
+}
+
+/**
+ * Health (or the inactive state) and last successful sync in one compact line, for example
+ * "Disconnected 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 13:45 · showing last
+ * received values". Unknown times fall back to wording without a time.
+ */
 export function connectionStatusLine(model: OverviewVehicleModel): string | null {
   if (!model.connection) return null;
   const sync = model.connection.lastSuccessfulSyncAt
-    ? formatAbsoluteTime(model.connection.lastSuccessfulSyncAt)
-    : "never";
-  return `${connectionHealthLabel(model.health, model.mode)} · Last successful sync ${sync}`;
-}
-
-export function historicalLabel(since: Date | null): string {
-  return since
-    ? `Disconnected · values received before ${formatAbsoluteTime(since)}`
-    : "Disconnected · historical values";
+    ? `last successful sync ${formatAbsoluteTime(model.connection.lastSuccessfulSyncAt)}`
+    : "no successful sync recorded";
+  if (model.health !== "disconnected")
+    return `${connectionHealthLabel(model.health, model.mode)} · ${sync}`;
+  const values = hasAnyTelemetryValue(model)
+    ? "showing last received values"
+    : "no values were received";
+  return `${inactiveLabel(model)} · ${sync} · ${values}`;
 }
 
 export function shouldAutoRefresh(health: ConnectionHealth): boolean {

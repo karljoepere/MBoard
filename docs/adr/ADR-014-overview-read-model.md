@@ -1,7 +1,7 @@
 # ADR-014 — Overview read model and connection-health derivation
 
 Date: 2026-11-28
-Status: implemented on `feat/m4-overview`; awaiting owner review
+Status: Accepted; merged through the M4 PR
 
 ## Context
 
@@ -32,7 +32,8 @@ The Milestone 3 Overview page imported repositories and `@mboard/integrations` d
 - **Presentation.**
   - Each value shows a neutral age (future skew within 5 minutes reads "just now") and its absolute Europe/Tallinn time; there is no stale marker.
   - One status line combines health with the last successful sync.
-  - A disconnected link shows "Disconnected · values received before <disconnect time>".
+  - A disconnected state appears once, in the status line: "Disconnected <time> · last successful sync <time> · showing last received values", falling back to wording without a time when either is unknown and to "no values were received" when nothing was retained. Value cards carry no extra historical prefix, and subtitles never repeat the disconnect (mock subtitles keep their not-BMW-data warning).
+  - The view model exposes `inactiveReason`: `connection_disconnected` or `link_inactive`.
 - **Refresh.** A client component calls `router.refresh()` inside a transition. It refreshes every 60 s while the document is visible and health is `live` or `connected_not_streaming`, and once on visibility or focus. Refreshes never overlap, and it makes no provider calls and adds no endpoint.
 
 ## Consequences
@@ -40,4 +41,4 @@ The Milestone 3 Overview page imported repositories and `@mboard/integrations` d
 - No migration was needed: the web role already had `SELECT` on the telemetry tables, and the link row is retained by disconnect.
 - Personal-mode health, history and dispute handling are verified with synthetic PostgreSQL tests and the owner's later manual UI review. No live BMW request was made in M4.
 - Field-specific stale thresholds were deliberately not introduced. Age is shown neutrally and health is reported separately.
-- A link disabled for a reason other than disconnect (a VIN change or archive) is also presented as disconnected history.
+- A link disabled while its connection is not disconnected (a VIN change or archive) keeps the `disconnected` health and history display but is labelled "BMW link inactive since <time>" ("Synthetic mock link inactive" for a mock link) through `inactiveReason: "link_inactive"`.

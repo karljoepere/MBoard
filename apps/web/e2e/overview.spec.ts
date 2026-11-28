@@ -58,6 +58,10 @@ async function openQuickActionsWithKeyboard(page: Page, testInfo: TestInfo) {
 
 async function expectQuickActionMenu(page: Page, testInfo: TestInfo) {
   const { trigger, menu } = await openQuickActionsWithKeyboard(page, testInfo);
+  await expect(menu).toContainText(
+    "Record a new entry for the selected vehicle. More actions will be added over time."
+  );
+  await expect(menu).not.toContainText(/approved milestones/);
   await expect(menu.getByRole("button", { name: /Record odometer/ })).toBeEnabled();
   const unavailable = menu.getByRole("button").filter({ hasText: /Available in Milestone \d+/ });
   await expect(unavailable).toHaveCount(6);
@@ -139,7 +143,7 @@ test("mock connection shows synthetic labelling, three metrics and a secondary b
   const main = page.getByRole("main");
   await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
   await expect(page.getByTestId("connection-status")).toContainText(
-    "Synthetic mock · snapshots only · Last successful sync"
+    "Synthetic mock · snapshots only · last successful sync"
   );
   await expect(main.getByText(/These are not BMW data/)).toBeVisible();
   const cards = page.getByTestId("primary-metrics").locator(":scope > section");
@@ -175,21 +179,24 @@ test("mock connection shows synthetic labelling, three metrics and a secondary b
   await checkWidths(page, testInfo, "mock");
 });
 
-test("disconnected mock keeps historical values with explicit labelling", async ({
+test("disconnected mock keeps last received values under one disconnected status line", async ({
   page
 }, testInfo) => {
   await signIn(page, accountEmail("overview-disconnected", testInfo));
   await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
-  await expect(page.getByTestId("connection-status")).toContainText(
-    "Disconnected · Last successful sync"
+  const status = page.getByTestId("connection-status");
+  await expect(status).toHaveText(
+    /^Disconnected \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · last successful sync \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · showing last received values$/
   );
-  await expect(page.getByTestId("historical-notice")).toContainText(
-    "Disconnected · values received before"
-  );
-  await expect(page.getByRole("main").getByText(/Historical synthetic mock values/)).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main.getByText(/Disconnected/)).toHaveCount(1);
+  await expect(main).not.toContainText(/Historical|values received before/);
+  await expect(
+    main.getByText("Synthetic mock measurements for development. These are not BMW data.")
+  ).toBeVisible();
   const fuel = page.getByRole("region", { name: "Fuel" });
   await expect(fuel).toContainText("31 L");
-  await expect(fuel).toContainText("Historical · Synthetic mock ·");
+  await expect(fuel).toContainText("Synthetic mock ·");
   await expect(page.getByRole("region", { name: "Range" })).toContainText("250 km");
   await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(3);
   await checkWidths(page, testInfo, "disconnected");

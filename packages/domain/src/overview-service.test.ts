@@ -6,6 +6,7 @@ import {
   OverviewService,
   buildOverviewModel,
   classifyConnectionHealth,
+  classifyInactiveReason,
   deriveFuelPercentage,
   numericFieldState,
   statusFieldState,
@@ -162,6 +163,33 @@ describe("connection health classification", () => {
     expect(
       classifyConnectionHealth(link({ providerMode: "mock", connectionStatus: "error" }))
     ).toBe("action_needed");
+  });
+});
+
+describe("inactive link reason", () => {
+  it("is null for every non-disconnected health", () => {
+    expect(classifyInactiveReason(null)).toBeNull();
+    expect(classifyInactiveReason(link())).toBeNull();
+    expect(classifyInactiveReason(link({ connectionStatus: "error" }))).toBeNull();
+    expect(classifyInactiveReason(link({ leaseActive: false }))).toBeNull();
+  });
+
+  it("distinguishes an owner disconnect from a link disabled by a VIN change or archive", () => {
+    expect(
+      classifyInactiveReason(link({ linkEnabled: false, connectionStatus: "disconnected" }))
+    ).toBe("connection_disconnected");
+    expect(
+      classifyInactiveReason(link({ linkEnabled: true, connectionStatus: "disconnected" }))
+    ).toBe("connection_disconnected");
+    for (const connectionStatus of ["ready", "error", "reauthorization_required"] as const)
+      expect(classifyInactiveReason(link({ linkEnabled: false, connectionStatus }))).toBe(
+        "link_inactive"
+      );
+    expect(
+      classifyInactiveReason(
+        link({ providerMode: "mock", linkEnabled: false, connectionStatus: "ready" })
+      )
+    ).toBe("link_inactive");
   });
 });
 
@@ -366,7 +394,8 @@ describe("Overview view models", () => {
     expect(model.connection).toEqual({
       providerMode: "personal",
       lastSuccessfulSyncAt: measuredAt,
-      historicalSince: null
+      historicalSince: null,
+      inactiveReason: null
     });
     expect(model.telemetry.fuelPercentage).toEqual({ kind: "estimated", percent: 25 });
     expect(model.telemetry.rangeKm).toMatchObject({ state: "available", value: 101 });
@@ -393,11 +422,40 @@ describe("Overview view models", () => {
     expect(model.health).toBe("disconnected");
     expect(model.mode).toBe("personal");
     expect(model.connection?.historicalSince).toEqual(since);
+    expect(model.connection?.inactiveReason).toBe("connection_disconnected");
     expect(model.telemetry.fuelLitres).toMatchObject({
       state: "available",
       value: 13,
       measuredAt
     });
+  });
+});
+
+describe("inactive link view model", () => {
+  it("keeps disconnected health and history but exposes the link-inactive reason", () => {
+    const since = new Date("2026-11-28T13:00:00Z");
+    const model = buildOverviewModel({
+      vehicle: vehicle(),
+      odometer: null,
+      snapshot: {
+        link: link({
+          linkEnabled: false,
+          connectionStatus: "ready",
+          streamStatus: "stopped",
+          leaseActive: false,
+          historicalSince: since
+        }),
+        telemetry: [numeric(OVERVIEW_TELEMETRY_DESCRIPTORS.rangeKm, 101, "km")]
+      }
+    });
+    expect(model.health).toBe("disconnected");
+    expect(model.connection).toEqual({
+      providerMode: "personal",
+      lastSuccessfulSyncAt: measuredAt,
+      historicalSince: since,
+      inactiveReason: "link_inactive"
+    });
+    expect(model.telemetry.rangeKm).toMatchObject({ state: "available", value: 101 });
   });
 });
 

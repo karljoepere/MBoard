@@ -113,6 +113,13 @@ export type FuelPercentage =
 export type ConnectionHealth =
   "none" | "live" | "connected_not_streaming" | "action_needed" | "disconnected";
 
+/**
+ * `connection_disconnected`: the owner disconnected the connection. `link_inactive`: the vehicle
+ * link was disabled while the connection itself was not disconnected (for example after a VIN
+ * change or archive). Both keep the `disconnected` health and show retained history.
+ */
+export type InactiveReason = "connection_disconnected" | "link_inactive";
+
 export type OverviewVehicleModel = {
   kind: "vehicle";
   vehicle: Pick<VehicleRecord, "id" | "model" | "chassis" | "modelYear" | "engine">;
@@ -123,6 +130,8 @@ export type OverviewVehicleModel = {
     providerMode: ProviderMode;
     lastSuccessfulSyncAt: Date | null;
     historicalSince: Date | null;
+    /** Why health is `disconnected`; `null` for any other health. */
+    inactiveReason: InactiveReason | null;
   } | null;
   telemetry: {
     fuelLitres: TelemetryFieldState<number>;
@@ -149,6 +158,11 @@ export function classifyConnectionHealth(link: OverviewLinkRecord | null): Conne
   return link.streamStatus === "subscribed" && link.leaseActive
     ? "live"
     : "connected_not_streaming";
+}
+
+export function classifyInactiveReason(link: OverviewLinkRecord | null): InactiveReason | null {
+  if (classifyConnectionHealth(link) !== "disconnected" || !link) return null;
+  return link.connectionStatus === "disconnected" ? "connection_disconnected" : "link_inactive";
 }
 
 function provenanceOf(mode: ProviderMode): TelemetryProvenance {
@@ -304,7 +318,8 @@ export function buildOverviewModel(input: {
     connection: {
       providerMode: mode,
       lastSuccessfulSyncAt: link.lastSuccessfulSyncAt,
-      historicalSince: health === "disconnected" ? link.historicalSince : null
+      historicalSince: health === "disconnected" ? link.historicalSince : null,
+      inactiveReason: classifyInactiveReason(link)
     },
     telemetry: {
       fuelLitres,
