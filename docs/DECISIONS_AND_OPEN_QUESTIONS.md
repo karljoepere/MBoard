@@ -2,6 +2,8 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
+Current phase: M0–M3 are approved and merged at `main` baseline `d66018e64f3efce23c2351f80f38da7a3c6d8294`. The items below under Milestone 4 planning remain questions for explicit owner review, not authorization to implement M4.
+
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.
 - English dark-first responsive web/PWA, MBoard branding; eleven routes, no Diagnostics. Overview no duplicated timeline; Action Items = Issue or Task in Maintenance. Mobile + menu.

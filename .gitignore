@@ -44,3 +44,7 @@ MBoard-private*.zip
 *.backup
 *.tgz
 .envrc
+
+# Local coding-agent configuration
+.claude/settings.local.json
+CLAUDE.local.md

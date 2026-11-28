@@ -1,0 +1,234 @@
+# MBoard continuation handoff
+
+This is the current entry point for Claude web, Claude Code, ChatGPT reviewers, and future implementation agents. It summarizes verified repository state and points to authoritative specifications without replacing them. Always verify Git and runtime state locally; no planning conversation automatically carries into another tool or session.
+
+## A. Project overview
+
+MBoard is a private, invite-only BMW ownership dashboard. It is owner-first but architected for roughly 5–10 invited users with strict tenant isolation. Manual vehicle and ownership tracking is a first-class mode; BMW CarData is an optional source, not a prerequisite or the domain model.
+
+The approved MVP covers the eleven routes and milestone sequence in `docs/PROJECT_SPEC.md` and `docs/ROADMAP.md`. Later ideas such as a native app, broader commercialization, connected friends, and public deployment remain future work behind explicit product, provider, legal, privacy, and operational gates. A visible mockup element is not approved functionality unless the text specifications support it.
+
+## B. Current verified development status
+
+| Milestone | Status | Reviewed baseline |
+|---|---|---|
+| M0 — planning/specifications | Approved | Initial handoff history begins at `c36f414` |
+| M1 — bootstrap | Approved, CI passed, merged through [PR #1](https://github.com/karljoepere/MBoard/pull/1) | `e469990` |
+| M2 — identity, database, tenant isolation | Approved, CI/manual verification passed, merged through [PR #2](https://github.com/karljoepere/MBoard/pull/2) | `047d225` |
+| M3 — BMW CarData | Approved after reviews, owner-only live acceptance, final corrections and CI; merged through [PR #3](https://github.com/karljoepere/MBoard/pull/3) | Feature `0e769692aca698c8be1c7e9caebd8f99ee5d83b5`; merged `main` `d66018e64f3efce23c2351f80f38da7a3c6d8294` |
+| M4 — Overview | Next intended milestone; not authorized for implementation | No implementation branch |
+
+M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
+
+All eleven routes exist, but most post-M3 feature pages remain honest placeholders or partial foundations. Overview is not yet the final M4 product. Maintenance, history, tires, fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
+
+The successful M3 GitHub Actions run is [46151222176](https://github.com/karljoepere/MBoard/actions/runs/46151222176).
+
+At transition, the owner reported the personal BMW connection disconnected, the web and worker processes stopped, and Docker/PostgreSQL available. Process state is ephemeral; every future local session must verify it before acting.
+
+## C. Architecture and repository map
+
+MBoard is a modular monolith with one web process, one long-lived worker, PostgreSQL, and shared TypeScript packages:
+
+- `apps/web`: Next.js 16.4.6 App Router UI, Better Auth 1.7.27, server services, authenticated pages, `/api/auth`, and versioned `/api/v1` routes. UI components are in `apps/web/components`; server boundaries are under `apps/web/lib/server`; Playwright tests are in `apps/web/e2e`.
+- `apps/worker`: sync claiming, retention, token refresh coordination, REST snapshots, MQTT sessions/reconnect, ingestion, and sanitized lifecycle logging. The browser never opens BMW provider sessions.
+- `packages/domain`: Zod-backed contracts and server-only vehicle/BMW use cases independent of Next.js.
+- `packages/db`: Drizzle ORM 0.45.4 schema, migrations, scoped repositories, RLS context, claims/leases/fencing, CLI commands, and real-PostgreSQL integration tests.
+- `packages/integrations`: BMW provider interface, deterministic mock, strict personal REST/MQTT adapters, descriptor registry, normalization, and AES-256-GCM credential envelopes.
+- `infra`: local PostgreSQL/Compose foundation; deployment/Caddy/backup work remains later scope.
+- `.github/workflows/ci.yml`: frozen install, generated isolated configuration, PostgreSQL, migrations, format, lint, typecheck, unit/integration/E2E, production build, and diff checks.
+
+Direct versions are pinned in tracked manifests and the lockfile. The established core includes Node 24.x (`>=24 <25`), pnpm 12.23.0, React 19.3.1, TypeScript 6.0.3, Tailwind 4.3.5, Zod 4.6.7, PostgreSQL 18.7, node-postgres 8.23.1, MQTT.js 5.16.1, Vitest 5.1.2, and Playwright 1.65.1. Do not silently upgrade or substitute them.
+
+Server services derive `ownerId` from the authenticated principal. Repositories combine explicit owner predicates, composite tenant keys, transaction-local RLS context, and scoped worker privileges. The migration owner is never an application runtime. Database claims, generation leases, token-version compare-and-swap, and connection-first locking coordinate work without Redis.
+
+Migrations `0000` through `0009` in `packages/db/migrations` are applied history. Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-013 provide the detailed boundary decisions.
+
+## D. Local development environment
+
+The owner's current Windows checkout is `C:\Users\karlj\Desktop\Projektid\MBoard`; other machines should use their own clone path. PowerShell examples use `.cmd` shims because script execution policy may block `.ps1` shims.
+
+Prerequisites: Node 24.x, pnpm 12.23.0, Docker Desktop/Compose, and PostgreSQL through the tracked Compose setup. PostgreSQL binds only to loopback port 54329 and uses a named persistent development volume. Development and test databases, migration owners, web runtime roles, and worker roles are distinct. Worker logins are provisioned explicitly and remain least privilege.
+
+Initial setup and normal startup:
+
+```powershell
+pnpm.cmd install --frozen-lockfile
+pnpm.cmd db:setup
+pnpm.cmd db:up
+pnpm.cmd db:vehicle-model-preflight
+pnpm.cmd db:migrate
+pnpm.cmd db:provision-worker
+pnpm.cmd db:verify-worker
+pnpm.cmd dev
+```
+
+Start `pnpm.cmd worker` in a separate terminal only when the approved task requires it and the configured provider mode is understood. Stop web/worker with Ctrl+C. `pnpm.cmd db:down` stops PostgreSQL without deleting its named volume. Never add `-v` or reset `mboard_dev` during ordinary work.
+
+The web server binds to `127.0.0.1:3000` and is opened at the exactly configured application origin, normally `http://localhost:3000`. Custom mutations require that exact Origin; do not casually alternate hostnames. Playwright starts a separate fresh server on `127.0.0.1:3100`.
+
+Supported root scripts are defined in `package.json`: `dev`, `worker`, `build`, `format`, `format:check`, `lint`, `typecheck`, `test:unit`, `test:integration`, `test:e2e`, `db:setup`, `db:up`, `db:down`, `db:migrate`, `db:generate`, `db:seed`, `db:vehicle-model-preflight`, `db:provision-worker`, `db:verify-worker`, `local:provision-worker-env`, `worker:smoke-local`, and `admin:bootstrap`.
+
+`test:integration` and `test:e2e` may reset only the guarded `mboard_test` database after validating test environment, endpoint, role, and connected-database identity. They must never target development or remove the persistent volume. Environment values, passwords, keys, BMW identifiers, and owner data must not be reproduced in documentation or command output.
+
+## E. BMW CarData implementation
+
+`BMW_PROVIDER=mock` and `BMW_PERSONAL_ENABLED=false` are the safe defaults. Mock mode is deterministic, visually labelled, isolated from personal measurements, and used by development/CI. Personal mode is restricted to local development, explicit enablement, complete server-only configuration, and an exact allowed-owner-email check; administrator status is not a bypass.
+
+The implemented personal flow uses PKCE device authorization without collecting a BMW password, maps the confirmed PRIMARY vehicle, lists containers, retrieves each active candidate's detail, validates identity/state/descriptors, and reuses a compatible container. Container creation requires explicit owner approval. Durable request budgeting covers REST calls. Pre-dispatch intent, claims, uncertainty markers, and reconciliation prevent an uncertain POST from being repeated blindly.
+
+The worker performs strict REST snapshots and MQTT 5 TLS subscription/reconnect. Automatic rotating refresh tokens are stored with token-version fencing. Stream leases, REST job claims, generation checks, database-clock fences, bounded retries, and connection-first locking prevent stale work from restoring disconnected state. Provider values are normalized with source measurement, envelope, and receipt/arrival times kept distinct. Cross-transport identity deduplicates equivalent REST/MQTT measurements without conflating genuine same-time conflicts.
+
+Credentials are versioned AES-256-GCM envelopes with random nonces and owner/connection/credential-kind AAD; keys stay outside PostgreSQL. Only allowlisted normalized evidence is retained. Availability distinguishes missing/unavailable from zero, latest projections are monotonic, and canonical BMW-provenance odometer readings remain separate from manual readings. Disconnect clears local credentials/leases, cancels work, and disables live access while preserving normalized telemetry and odometer history. It is not remote BMW authorization revocation; no verified personal revocation endpoint is implemented.
+
+The seven verified descriptors allowed in live container requests are:
+
+1. `vehicle.vehicle.travelledDistance`
+2. `vehicle.drivetrain.fuelSystem.remainingFuel`
+3. `vehicle.drivetrain.fuelSystem.level`
+4. `vehicle.drivetrain.lastRemainingRange`
+5. `vehicle.electricalSystem.battery.voltage`
+6. `vehicle.electricalSystem.battery.stateOfCharge`
+7. `vehicle.status.serviceDistance.next`
+
+Four additional registry candidates are typed/persisted if received but are not requested live until authoritative support is verified:
+
+1. `vehicle.electricalSystem.battery.serviceDemand.replace`
+2. `vehicle.status.conditionBasedServices`
+3. `vehicle.vehicle.averageWeeklyDistanceShortTerm`
+4. `vehicle.vehicle.averageWeeklyDistanceLongTerm`
+
+Operational logs expose bounded refresh/subscription/ingestion outcomes only, without tokens, VINs, account/container/connection identifiers, payloads, or unfiltered exceptions. `docs/BMW_INTEGRATION.md` and ADR-013 are authoritative for protocol and rollout boundaries.
+
+## F. Actual M3 acceptance evidence
+
+On 2026-11-28 the owner explicitly performed a controlled local personal-mode acceptance. Device authorization/token acquisition, PRIMARY mapping, list/detail inspection, compatible active-container reuse with creation unchecked, linking, initial REST ingestion, UI display, MQTT connection/subscription, and real-drive ingestion succeeded.
+
+Sanitized tracked evidence records REST odometer 83,972 km, remaining fuel 15 L, remaining range 119 km, and stale 12.26 V battery voltage, with unavailable percentages remaining unknown. After the drive, MQTT provided odometer 83,978 km, fuel 13 L, range 101 km, and latest measurement 2026-11-28 12:09:31 UTC. MQTT provenance appeared on updated fields; the older REST battery value/time and last REST synchronization remained unchanged.
+
+Automatic refresh advanced token version 2 to 3 and MQTT resubscribed without an observed worker error. The worker then stopped gracefully. Local disconnect set disconnected/stopped state, disabled live access, cleared access/ID/refresh credential columns and the lease, and retained 12 telemetry samples plus the canonical BMW odometer reading.
+
+This did not live-verify a separate drive after refresh, remote BMW revocation, before/after telemetry row counts, or disconnect during active ingestion. Concurrent disconnect cases are covered by guarded PostgreSQL tests, not a live provider race. Nothing here authorizes production or hosted multi-user personal BMW use.
+
+## G. Verification baseline
+
+Final M3 local verification reported:
+
+- 90 unit tests passed.
+- 36 guarded PostgreSQL integration tests passed.
+- 25 Playwright tests passed and one desktop-only case was intentionally skipped.
+- 151 tests passed in total, excluding the expected skip.
+- Frozen installation/lockfile policy, Prettier, zero-warning ESLint, strict workspace typecheck, fresh and upgrade migration verification, production build, isolated mock-worker smoke, diff checks, and credential/private-path audits passed.
+
+These are implementer-reported local results. The live BMW results above are owner-observed. Independent reviews were completed separately. GitHub Actions run 46151222176 passed the merged M3 change.
+
+Known resolved environment issues are preserved in `docs/PROGRESS.md`: Node 24 sandbox launches sometimes failed with `uv_os_get_passwd ENOMEM`; isolated reruns outside that sandbox passed. Next.js permits only one development lock for the project, so E2E required stopping the existing dev server before the isolated server could start. A React Strict Mode E2E mock race and an RLS seed-context omission were fixed before the final complete passing runs.
+
+## H. Remaining non-blocking technical observations
+
+- `SessionManager` could additionally harden handling of rejected client promises, beyond normal API error responses.
+- Database concurrency tests execute parallel operations with bounded timeouts but do not deterministically force every possible PostgreSQL lock interleaving.
+- Container response parsing is intentionally strict; monitor future official provider compatibility rather than relaxing it speculatively.
+- Confirm BMW's treatment of `DELETED` containers when applying provider container-count limits before changing current behavior.
+
+These observations do not reopen M3. Personal BMW production/friend use, remote revocation, provider/legal authorization, backup/key recovery, and failure-path drills remain gated.
+
+## I. Product and design continuity
+
+The approved navigation is Overview; Maintenance; History; Wheels & Tires; Fuel & Consumption; Statistics & Expenses; Modifications; Track Days; Factory Specification; Gallery; Settings. Desktop uses the sidebar. Mobile keeps Overview, Maintenance, quick-add, History, and More. The design remains dark-first, responsive, accessible, and MBoard-branded.
+
+Mockups under `design/mockups` are visual references, not data or definitive functional contracts. Text specifications and documented corrections take precedence. Canonical events, expenses, files, and records must be reused across views rather than copied. Unknown, estimated, approximate, and observed states remain visibly distinct.
+
+Reference map:
+
+- `docs/PROJECT_SPEC.md`: goals, approved navigation, MVP and data-quality rules.
+- `docs/UI_SPECIFICATION.md`: page-level behavior and mockup corrections.
+- `docs/DESIGN_SYSTEM.md`: responsive visual/accessibility system.
+- `docs/BUSINESS_LOGIC.md`: canonical calculations and business rules.
+- `docs/WORKFLOWS.md`: user interaction flows.
+- `docs/ROADMAP.md`: milestone boundaries and sequencing.
+- `docs/SECURITY.md`: tenant, auth, privacy, provider, and deployment boundaries.
+- `docs/adr/ADR-010` through `ADR-013`: implemented architecture decisions.
+
+## J. Milestone 4 preparation
+
+M4 — Overview is next, but implementation requires an explicit owner-approved prompt. Preserve these live-test observations for planning:
+
+- Correct the subtitle that references manual measurements while personal BMW data is active.
+- Present timestamps as human-readable Europe/Tallinn local times.
+- Keep connection status, last successful REST synchronization, and actual vehicle-measurement freshness separate.
+- Decide an authenticated automatic UI-refresh strategy.
+- Define field-specific freshness rather than one generic stale threshold.
+- Consider a clearly labelled estimated fuel percentage derived from a known tank capacity; never label it BMW-reported.
+- Decide whether disconnected mode shows last-known telemetry with historical provenance and a clear warning.
+- Preserve a usable manual odometer workflow.
+- Review the existing garage layout.
+- Show maintenance, active tire, action-item, and recent-event sections only where current canonical data supports them; otherwise use honest unavailable/empty states.
+
+The owner must resolve product presentation, refresh cadence, per-field thresholds, tank-capacity source/override, disconnected-history behavior, and which partial sections belong in M4. Do not implement later milestone storage merely to fill Overview cards, and do not fabricate statistics.
+
+## K. Remaining roadmap
+
+- M4: real/mock Overview and freshness presentation.
+- M5: canonical Maintenance + History, expenses, work/action items, attachments, schedules/CBS, and import-draft review.
+- M6: tire sets, usage periods, switching, and known/unknown mileage coverage.
+- M7: manual fuel records, candidate matching/deduplication, consumption, and a separately verified price-provider/logo strategy.
+- M8: coverage-aware statistics and expenses derived from canonical records.
+- M9: modifications and track days with flexible fields, snapshots, optional timing, and rights-cleared map assets.
+- M10: factory specification and private gallery with verified sources, optimization, quota, and external-video metadata.
+- M11: account/settings completion, notifications/outbox, scoped sharing, exports, deletion, quotas, and PWA shell.
+- M12: hardening, security review, backup/restore, performance, HTTPS/proxy, deployment, and owner pilot.
+- M13: invite-only manual friends beta; connected friends require a separate BMW/provider/legal/privacy gate.
+
+Dependencies flow from canonical records: Overview consumes existing data; maintenance/history establishes events/expenses/attachments; tires and fuel add their canonical records; statistics derives only from adequately covered records; media/storage precedes broader attachments/sharing; deployment follows backup/restore and security verification.
+
+## L. Future development workflow
+
+1. Owner and Claude web discuss and approve one milestone/task.
+2. Claude web prepares a bounded implementation prompt.
+3. Claude Code verifies branch, baseline, worktree, docs, and runtime state, then implements on a dedicated branch.
+4. Claude Code runs proportionate complete verification and reports actual failures, corrections, counts, limitations, and data/migration impact.
+5. Owner verifies relevant UI and behavior.
+6. Obtain independent review where security or complexity warrants it.
+7. Correct meaningful findings and rerun affected suites.
+8. Commit and push only when authorized.
+9. Open a PR, require successful CI and explicit owner approval, then merge.
+10. Synchronize local `main` and update durable continuity documentation.
+
+Claude web cannot see local uncommitted changes, development-database contents, local settings, or process state unless the owner supplies that evidence. Only one coding agent modifies the tree at a time.
+
+## Local Claude Code safeguards
+
+The official VS Code extension version observed during this handoff was 2.1.332; the standalone `claude` CLI was not available on the PowerShell path. Root `CLAUDE.md` imports `AGENTS.md`; do not run `/init`.
+
+Official references: [project instructions and imports](https://code.claude.com/docs/en/memory), [settings scope and precedence](https://code.claude.com/docs/en/settings), and [permission rule syntax](https://code.claude.com/docs/en/permissions).
+
+Project-local `.claude/settings.local.json` is intentionally ignored. The current template contains 58 deny rules covering built-in Read/Edit access to `private`, backups, uploads, credentials, real `.env*` files, logs, local database files, BMW raw snapshots, and common key/archive/raw-data/media formats, plus reads/writes outside the workspace. A same-file negation keeps tracked `.env.example` available. It disables bypass-permissions mode and adds no blanket shell allow rules.
+
+For a new checkout, copy the tracked, non-personal template and then verify it in Claude Code:
+
+```powershell
+New-Item -ItemType Directory -Force .claude | Out-Null
+if (Test-Path .claude/settings.local.json) {
+  Write-Warning "Existing local settings preserved. Review the template and merge missing safeguards manually."
+} else {
+  Copy-Item .claude/settings.local.example.json .claude/settings.local.json
+}
+git check-ignore -v .claude/settings.local.json
+```
+
+Never overwrite an existing local settings file with the template. When one exists, compare the files and merge only missing `permissions.deny` entries and safeguard keys while preserving existing valid settings, approvals, hooks, and unrelated preferences. Confirm the resulting rules in `/permissions` and the instruction files in `/context all`. Keep `.env.example` as the only environment-template exception. Do not commit the local file or copy personal approvals between machines. The template is compatible with the observed extension version; if a future version reports a rule invalid, consult the current official permission documentation before changing it.
+
+These rules are defense in depth, not a complete filesystem sandbox. Built-in file tools and recognized shell file commands honor them, but arbitrary scripts/subprocesses may not. Never use PowerShell, Bash, Node, Python, plugins, MCP tools, or external programs to bypass the restrictions. Leave actual deny-rule runtime testing to the first owner-controlled Claude Code session; validate with synthetic paths, not sensitive files.
+
+## M. First Claude Code session
+
+Copy this prompt into a fresh owner-controlled Claude Code session:
+
+```text
+You are onboarding to MBoard in read-only mode. Read root CLAUDE.md (including its @AGENTS.md import), docs/HANDOFF.md, docs/PROGRESS.md, docs/ROADMAP.md, and the relevant project/UI/business/workflow/security specifications. Verify the actual Git branch, HEAD, working tree, tracked manifests, and documented architecture rather than relying on remembered or Claude web context.
+
+Confirm your understanding of the completed and merged Milestone 3 baseline, explain the web/worker/shared-package/PostgreSQL/auth/provider architecture, summarize tenant and credential boundaries, and identify Milestone 4's intended scope plus unresolved owner decisions. Confirm that mock mode is the default, personal BMW is owner-only/local/disabled by default, hosted friends remain prohibited, and development data/applied migrations/private files must be preserved.
+
+During onboarding make no edits, commits, live BMW or other external provider requests, worker starts, database mutations/resets, environment changes, or private-file reads. Do not run /init. Report any material documentation inconsistency, then wait for explicit owner approval and a separate implementation prompt before beginning Milestone 4.
+```
