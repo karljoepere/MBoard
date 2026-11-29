@@ -9,3 +9,4 @@
 - Never inspect or upload private owner data or credentials without specific authorization, and never use shell commands to circumvent permission rules.
 - Never initiate a live BMW request or authorization on the owner's behalf without explicit, separate authorization.
 - Do not run `/init`; the repository already has a mature shared instruction hierarchy.
+- Run shell commands from the repository root without a cd prefix; the shell already starts in the project directory. Avoid compound commands that change directory.

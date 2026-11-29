@@ -3,11 +3,13 @@ import {
   expenseCategoryLabel,
   type HistoryEntry,
   type HistoryFilter,
-  type ServiceEventRecord
+  type ServiceEventRecord,
+  type VehicleAttachments
 } from "@mboard/domain";
 import { ArrowLeft, History } from "lucide-react";
 import Link from "next/link";
 
+import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import { fieldClassName } from "@/components/auth-shell";
 import { DeleteEventButton, DeleteExpenseButton } from "@/components/maintenance/history-actions";
 import { HistoryFilters } from "@/components/maintenance/history-filters";
@@ -18,6 +20,7 @@ import {
 } from "@/components/maintenance/launchers";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
+import { attachmentPanel, filesDeletedWith } from "@/lib/attachment-context";
 import {
   eventChoices,
   eventDraft,
@@ -34,7 +37,7 @@ import {
 import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { parseHistoryFilter } from "@/lib/server/maintenance-validation";
 import { requirePrincipal } from "@/lib/server/session";
-import { maintenanceService, vehicleService } from "@/lib/server/services";
+import { attachmentService, maintenanceService, vehicleService } from "@/lib/server/services";
 import { cn } from "@/lib/utils";
 
 function filterQuery(filter: HistoryFilter, entry?: string): string {
@@ -79,7 +82,8 @@ function EventDetail({
   today,
   context,
   choices,
-  listHref
+  listHref,
+  files
 }: {
   event: ServiceEventRecord;
   scheduleNames: Map<string, string>;
@@ -88,6 +92,7 @@ function EventDetail({
   context: ReturnType<typeof logContextFromView>;
   choices: ReturnType<typeof eventChoices>;
   listHref: string;
+  files: VehicleAttachments;
 }) {
   return (
     <article aria-labelledby="history-detail-heading" data-testid="history-detail">
@@ -160,9 +165,19 @@ function EventDetail({
                     vehicleId={vehicleId}
                     expenseId={expense.id}
                     amountCents={expense.amountCents}
+                    deletedFileCount={filesDeletedWith(files, [
+                      { kind: "expense", id: expense.id }
+                    ])}
                     afterHref={null}
                   />
                 </div>
+                <AttachmentsSection
+                  vehicleId={vehicleId}
+                  data={attachmentPanel(files, { kind: "expense", id: expense.id })}
+                  recordLabel="this expense"
+                  collapsible
+                  id={`attachments-expense-${expense.id}`}
+                />
               </li>
             ))}
           </ul>
@@ -187,12 +202,22 @@ function EventDetail({
           />
         </div>
       </section>
+      <AttachmentsSection
+        vehicleId={vehicleId}
+        data={attachmentPanel(files, { kind: "service_event", id: event.id })}
+        recordLabel="this service event"
+        id="attachments"
+      />
       <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4">
         <EditEventLauncher context={context} eventId={event.id} initial={eventDraft(event)} />
         <DeleteEventButton
           vehicleId={vehicleId}
           eventId={event.id}
           linkedExpenseAmounts={event.expenses.map((expense) => expense.amountCents)}
+          deletedFileCount={filesDeletedWith(files, [
+            { kind: "service_event", id: event.id },
+            ...event.expenses.map((expense) => ({ kind: "expense" as const, id: expense.id }))
+          ])}
           listHref={listHref}
         />
       </div>
@@ -229,12 +254,13 @@ export default async function HistoryPage({
     );
 
   const filter = parseHistoryFilter(params);
-  const [history, view, allEvents] = await Promise.all([
+  const [history, view, allEvents, files] = await Promise.all([
     maintenanceService.history(principal, vehicle.id, filter),
     maintenanceService.view(principal, vehicle.id),
-    maintenanceService.events(principal, vehicle.id)
+    maintenanceService.events(principal, vehicle.id),
+    attachmentService.vehicleAttachments(principal, vehicle.id)
   ]);
-  if (!history || !view) return null;
+  if (!history || !view || !files) return null;
   const selectedKey = typeof params.entry === "string" ? params.entry : null;
   const selected = history.entries.find((entry) => entry.key === selectedKey) ?? null;
   const context = logContextFromView(view);
@@ -376,6 +402,7 @@ export default async function HistoryPage({
                     context={context}
                     choices={choices}
                     listHref={listHref}
+                    files={files}
                   />
                 ) : (
                   <article aria-labelledby="history-detail-heading" data-testid="history-detail">
@@ -395,6 +422,12 @@ export default async function HistoryPage({
                         {selected.expense.description ?? "Not recorded"}
                       </dd>
                     </dl>
+                    <AttachmentsSection
+                      vehicleId={vehicle.id}
+                      data={attachmentPanel(files, { kind: "expense", id: selected.expense.id })}
+                      recordLabel="this expense"
+                      id="attachments"
+                    />
                     <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4">
                       <ExpenseLauncher
                         vehicleId={vehicle.id}
@@ -409,6 +442,9 @@ export default async function HistoryPage({
                         vehicleId={vehicle.id}
                         expenseId={selected.expense.id}
                         amountCents={selected.expense.amountCents}
+                        deletedFileCount={filesDeletedWith(files, [
+                          { kind: "expense", id: selected.expense.id }
+                        ])}
                         afterHref={listHref}
                       />
                     </div>

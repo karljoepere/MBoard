@@ -11,6 +11,8 @@ private/
 bmw_rest_snapshot.json
 bmw_telemetry.jsonl
 uploads/
+# Private attachment storage (development default MBOARD_STORAGE_DIR); never commit stored files
+.mboard-storage/
 backups/
 *.sql.gz
 # Build/cache

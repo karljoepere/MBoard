@@ -271,6 +271,54 @@ async function seedMaintenanceFixtures() {
   }
 }
 
+type AttachmentFixture = "attachments" | "messages" | "quota" | "victim" | "attacker";
+const attachmentAccounts = (["desktop", "tablet", "mobile"] as const).flatMap((project) =>
+  (["attachments", "messages", "quota", "victim", "attacker"] as const).map(
+    (fixture: AttachmentFixture) => ({
+      email: `e2e-m5b-${fixture}-${project}@example.invalid`,
+      fixture
+    })
+  )
+);
+
+/**
+ * Synthetic Milestone 5b fixtures: a vehicle with one service event and one action item each.
+ * No files are seeded; tests upload synthetic files through the API and UI.
+ */
+async function seedAttachmentFixtures() {
+  const garage = new GarageRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  for (const account of attachmentAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const vehicle = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M5b car"
+    });
+    const event = await maintenance.createEvent(ownerId, vehicle.id, {
+      occurredOn: "2026-03-14",
+      odometerKm: 63_500,
+      performer: "Synthetic Garage",
+      notes: null,
+      workItems: [{ description: "Synthetic oil service", scheduleId: null, performed: true }],
+      idempotencyKey: randomUUID(),
+      expense: { category: "maintenance", amountCents: 12_000, description: "Synthetic payment" }
+    });
+    if (!event.ok) throw new Error("Synthetic attachment event could not be created.");
+    const item = await maintenance.createActionItem(ownerId, vehicle.id, {
+      kind: "task",
+      title: "Synthetic attachment task",
+      status: "open",
+      priority: "medium",
+      deadlineOn: null,
+      estimatedCostCents: null,
+      notes: null,
+      resolvedByEventId: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!item.ok) throw new Error("Synthetic attachment action item could not be created.");
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -307,6 +355,7 @@ async function main() {
     }
     await seedOverviewFixtures();
     await seedMaintenanceFixtures();
+    await seedAttachmentFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

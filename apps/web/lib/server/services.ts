@@ -1,7 +1,17 @@
 import "server-only";
 
-import { BmwService, MaintenanceService, OverviewService, VehicleService } from "@mboard/domain";
 import {
+  ATTACHMENT_QUOTA_BYTES,
+  AttachmentService,
+  BmwService,
+  MaintenanceService,
+  OverviewService,
+  VehicleService,
+  storedFileRemover,
+  type AttachmentLogger
+} from "@mboard/domain";
+import {
+  AttachmentRepository,
   BmwConnectionRepository,
   GarageRepository,
   MaintenanceRepository,
@@ -9,11 +19,22 @@ import {
   OverviewReadRepository,
   TelemetryRepository
 } from "@mboard/db";
+import { LocalFileStorage } from "@mboard/integrations";
+import { SharpUploadProcessor } from "@mboard/integrations/uploads";
 
 import { database } from "./database";
+import { getServerEnvironment } from "./env";
 
+const environment = getServerEnvironment();
 const garageRepository = new GarageRepository(database.db);
 const odometerRepository = new OdometerRepository(database.db);
+
+/** Safe operational logging: an event name and an error code only, never paths or names. */
+const logAttachmentEvent: AttachmentLogger = (event, detail) => {
+  console.warn(`[mboard] ${event}${detail?.code ? ` code=${detail.code}` : ""}`);
+};
+
+export const fileStorage = new LocalFileStorage(environment.storageDirectory);
 
 export const vehicleService = new VehicleService(garageRepository, odometerRepository);
 
@@ -26,7 +47,20 @@ export const overviewService = new OverviewService(
 export const maintenanceService = new MaintenanceService(
   garageRepository,
   odometerRepository,
-  new MaintenanceRepository(database.db)
+  new MaintenanceRepository(database.db),
+  undefined,
+  storedFileRemover(fileStorage, logAttachmentEvent)
+);
+
+export const attachmentService = new AttachmentService(
+  garageRepository,
+  new AttachmentRepository(database.db),
+  fileStorage,
+  new SharpUploadProcessor(),
+  {
+    quotaBytes: environment.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES ?? ATTACHMENT_QUOTA_BYTES,
+    log: logAttachmentEvent
+  }
 );
 
 export const bmwConnectionRepository = new BmwConnectionRepository(database.db);

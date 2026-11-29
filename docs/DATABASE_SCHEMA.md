@@ -35,7 +35,7 @@ The implemented Milestone 2–3 subset is executable through committed Drizzle m
 | lap_times | track_day_id, optional lap number, time_ms, source; optional only if recorded |
 | factory_spec | vehicle_id, typed identity fields, original source, raw reference, verification status; no modification overwrite |
 | factory_options | vehicle_id, SA code, original label, category, source; unique code per source/reconciled record |
-| assets | owner_id, kind photo/document/thumbnail, storage key random, MIME, bytes, sha256, created_at, processing status, private; no public disk paths |
+| assets | owner_id, kind photo/document/thumbnail, storage key random, MIME, bytes, sha256, created_at, processing status, private; no public disk paths (M5b implements record attachments as `attachments`; see below) |
 | asset_links | asset_id and typed target FK (event, mod, tire set, track day, vehicle, album etc.), same owner checked; prefer explicit join tables over unconstrained polymorphic IDs |
 | albums / album_items | vehicle_id, title, cover, asset links, order; no file duplication |
 | video_links | vehicle_id, provider, canonical URL, title, thumbnail URL/asset, optional event link; never video blob |
@@ -84,3 +84,18 @@ Forward migration `0010_m5a_maintenance_history` adds six owner-scoped tables an
 | `action_items` | `(owner_id, vehicle_id)` → vehicles; `kind`, `title` 1–160, `status`, `priority`, `deadline_on`, `estimated_cost_cents` (planning only, never an expense), `notes` ≤ 2000; optional `(owner_id, vehicle_id, resolved_by_event_id)` → events ON DELETE RESTRICT and only when completed; `(status = completed) = (completed_at is not null)`; unique `(owner_id, idempotency_key)` |
 
 All six tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: custom types SELECT/INSERT; schedules SELECT/INSERT/UPDATE; events, expenses and action items SELECT/INSERT/UPDATE/DELETE; work items SELECT/INSERT/DELETE; USAGE on the four enums. Worker roles receive nothing (explicit REVOKE). Due status is computed on read; no schedule cycle, last-performed pointer or reminder state is stored. The logical `maintenance_types` default intervals, `maintenance_cycles`, expense allocations/status/estimates and event draft/quote status are intentionally not implemented in M5a.
+
+## Milestone 5b physical additions
+
+Forward migration `0011_m5b_attachments` adds four owner-scoped tables and two additive unique keys without altering applied migrations or existing rows. It seeds no rows.
+
+| Table | Key columns and constraints |
+|---|---|
+| `attachments` | `(owner_id, vehicle_id)` → vehicles (RESTRICT); unique `storage_key` (CHECK: lowercase UUID); `display_name` 5–120 characters, trimmed, no control characters or slashes; `media_type` in (`application/pdf`, `image/webp`); `kind` `document`/`image` matching the media type; `byte_size` 1–20,971,520; `sha256` 64 lowercase hex; `created_at`; unique `(owner_id, vehicle_id, id)`; index on `owner_id` (quota sum). No `updated_at`: rows are immutable |
+| `service_event_attachments` | primary key `(attachment_id, service_event_id)`; `(owner_id, vehicle_id, attachment_id)` → attachments and `(owner_id, vehicle_id, service_event_id)` → service_events, both RESTRICT; `created_at`; index `(owner_id, vehicle_id, service_event_id)` |
+| `expense_attachments` | primary key `(attachment_id, expense_id)`; owner+vehicle FKs to attachments and expenses, RESTRICT; index on the target |
+| `action_item_attachments` | primary key `(attachment_id, action_item_id)`; owner+vehicle FKs to attachments and action items, RESTRICT; index on the target |
+
+`expenses` and `action_items` gain the unique keys `expenses_owner_vehicle_id_unique` and `action_items_owner_vehicle_id_unique` on `(owner_id, vehicle_id, id)`, which the composite link FKs need. They are created before the FKs in the same migration, and existing rows cannot violate them because `id` is already the primary key.
+
+All four tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: SELECT, INSERT, DELETE on all four (no UPDATE). Worker roles receive nothing (explicit REVOKE). Deleting a record never cascades into links or files: the repositories remove links explicitly and delete files left without links only after confirmation. The file bytes live outside PostgreSQL in the private storage directory (ADR-016), which has no backup until M12. The logical `assets` catalogue's thumbnails and processing status are not implemented: processing is synchronous and the processed WebP is the preview.

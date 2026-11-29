@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { config as loadEnvironment } from "dotenv";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 loadEnvironment({
   path: resolve(process.cwd(), "../../.env.test.local"),
@@ -16,11 +17,18 @@ if (new URL(process.env.DATABASE_URL ?? "http://invalid").pathname !== "/mboard_
 }
 process.env.APP_BASE_URL = testBaseUrl;
 process.env.BETTER_AUTH_URL = testBaseUrl;
+// The E2E server stores attachments in its own temporary directory (cleared by the global
+// setup and removed by the teardown) and uses a test-only 3 MB quota so the quota message can
+// be exercised with small synthetic files.
+process.env.MBOARD_STORAGE_DIR = join(tmpdir(), "mboard-e2e-storage");
+process.env.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES = String(3 * 1024 * 1024);
 
 export default defineConfig({
   expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   timeout: process.env.CI ? 90_000 : 30_000,
   fullyParallel: false,
+  globalSetup: "./e2e/global-setup.ts",
+  globalTeardown: "./e2e/global-teardown.ts",
   reporter: "list",
   testDir: "./e2e",
   workers: process.env.CI ? 1 : 4,
@@ -47,10 +55,11 @@ export default defineConfig({
       }
     },
     {
-      // The tablet width exercises only the Overview (M4) and maintenance/history (M5a) suites;
-      // the shell, security and workflow suites keep their established desktop/mobile accounts.
+      // The tablet width exercises only the Overview (M4), maintenance/history (M5a) and
+      // attachment (M5b) suites; the shell, security and workflow suites keep their established
+      // desktop/mobile accounts.
       name: "tablet",
-      testMatch: /(overview|maintenance)\.spec\.ts$/,
+      testMatch: /(overview|maintenance|attachments)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         browserName: "chromium",

@@ -9,6 +9,7 @@ import { ScheduleActions } from "@/components/maintenance/schedule-actions";
 import { DueProgress, DueStatusBadge } from "@/components/maintenance/schedule-status";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { attachmentPanel, filesDeletedWith } from "@/lib/attachment-context";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import {
   actionItemDraft,
@@ -24,7 +25,7 @@ import {
   lastPerformedText
 } from "@/lib/maintenance-presentation";
 import { requirePrincipal } from "@/lib/server/session";
-import { maintenanceService, vehicleService } from "@/lib/server/services";
+import { attachmentService, maintenanceService, vehicleService } from "@/lib/server/services";
 import { formatAbsoluteTime } from "@/lib/time-format";
 
 function ScheduleCard({
@@ -101,20 +102,23 @@ export default async function MaintenancePage() {
       </>
     );
 
-  const [view, items, events, customTypes] = await Promise.all([
+  const [view, items, events, customTypes, files] = await Promise.all([
     maintenanceService.view(principal, vehicle.id),
     maintenanceService.actionItems(principal, vehicle.id),
     maintenanceService.events(principal, vehicle.id),
-    maintenanceService.types(principal)
+    maintenanceService.types(principal),
+    attachmentService.vehicleAttachments(principal, vehicle.id)
   ]);
-  if (!view) return null;
+  if (!view || !files) return null;
   const context = logContextFromView(view);
   const choices = eventChoices(events);
   const labels = new Map(events.map((event) => [event.id, eventChoiceLabel(event)]));
   const rows = items.map((item) => ({
     id: item.id,
     draft: actionItemDraft(item),
-    resolvedByLabel: item.resolvedByEventId ? (labels.get(item.resolvedByEventId) ?? null) : null
+    resolvedByLabel: item.resolvedByEventId ? (labels.get(item.resolvedByEventId) ?? null) : null,
+    attachments: attachmentPanel(files, { kind: "action_item", id: item.id }),
+    deletedFileCount: filesDeletedWith(files, [{ kind: "action_item", id: item.id }])
   }));
 
   return (

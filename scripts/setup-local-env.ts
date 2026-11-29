@@ -71,6 +71,8 @@ const development = [
   `DATABASE_MIGRATION_URL=postgres://${migratorUser}:${encode(migratorPassword)}@127.0.0.1:54329/mboard_dev`,
   `DATABASE_URL=postgres://${runtimeUser}:${encode(runtimePassword)}@127.0.0.1:54329/mboard_dev`,
   `DATABASE_WORKER_URL=postgres://${workerUser}:${encode(workerPassword)}@127.0.0.1:54329/mboard_dev`,
+  "# Private attachment storage; unset uses the ignored <repository>/.mboard-storage/ directory.",
+  "# MBOARD_STORAGE_DIR=",
   ""
 ].join("\n");
 
@@ -87,6 +89,7 @@ const test = [
   `DATABASE_MIGRATION_URL=postgres://${migratorUser}:${encode(migratorPassword)}@127.0.0.1:54329/mboard_test`,
   `DATABASE_URL=postgres://${testRuntimeUser}:${encode(testRuntimePassword)}@127.0.0.1:54329/mboard_test`,
   `DATABASE_WORKER_URL=postgres://${testWorkerUser}:${encode(testWorkerPassword)}@127.0.0.1:54329/mboard_test`,
+  "# Tests use their own temporary attachment storage directory; Playwright sets one per run.",
   ""
 ].join("\n");
 

@@ -16,13 +16,14 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M1 — bootstrap | Approved, CI passed, merged through [PR #1](https://github.com/karljoepere/MBoard/pull/1) | `e469990` |
 | M2 — identity, database, tenant isolation | Approved, CI/manual verification passed, merged through [PR #2](https://github.com/karljoepere/MBoard/pull/2) | `047d225` |
 | M3 — BMW CarData | Approved after reviews, owner-only live acceptance, final corrections and CI; merged through [PR #3](https://github.com/karljoepere/MBoard/pull/3) | Feature `0e769692aca698c8be1c7e9caebd8f99ee5d83b5`; merged `main` `d66018e64f3efce23c2351f80f38da7a3c6d8294` |
-| Handoff/safeguards | Claude Code continuation docs and local safeguards merged through [PR #4](https://github.com/karljoepere/MBoard/pull/4) | Current `main` `333b8392b0a7a193ae78b43ecc0c9c601f26f87a` |
-| M4 — Overview | Approved and merged through [PR #5](https://github.com/karljoepere/MBoard/pull/5); line-ending normalization chore merged through [PR #6](https://github.com/karljoepere/MBoard/pull/6) | Current `main` `710e2db7634fc630bf4737fc342531d9626305ae` |
-| M5a — Maintenance & History core | Implemented on `feat/m5a-maintenance-history` from `710e2db` (feature commit `2bd1c45`, then the owner-review correction round); awaiting owner review | See `docs/PROGRESS.md` and ADR-015 |
+| Handoff/safeguards | Claude Code continuation docs and local safeguards merged through [PR #4](https://github.com/karljoepere/MBoard/pull/4) | `333b8392b0a7a193ae78b43ecc0c9c601f26f87a` |
+| M4 — Overview | Approved and merged through [PR #5](https://github.com/karljoepere/MBoard/pull/5); line-ending normalization chore merged through [PR #6](https://github.com/karljoepere/MBoard/pull/6) | `710e2db7634fc630bf4737fc342531d9626305ae` |
+| M5a — Maintenance & History core | Approved and merged through [PR #7](https://github.com/karljoepere/MBoard/pull/7) (feature `2bd1c45`, review corrections `9b2ca85`, layout polish `f628ea2`) | Current `main` `4e80c18e9bb8ec064a712fede7765006b9157713` |
+| M5b — private file storage and attachments | In progress on `feat/m5b-attachments` from `4e80c18`; awaiting owner review when complete | See `docs/PROGRESS.md` and ADR-016 |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
-All eleven routes exist. Overview (M4) is complete; Maintenance and History have their M5a core (pending review). Attachments/import (M5b), tires, fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
+All eleven routes exist. Overview (M4) and the Maintenance and History core (M5a) are complete; M5b adds private attachments on events, expenses and action items. The guided history import (M5c), tires, fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
 
 The successful M3 GitHub Actions run is [46151222176](https://github.com/karljoepere/MBoard/actions/runs/46151222176).
 
@@ -44,7 +45,7 @@ Direct versions are pinned in tracked manifests and the lockfile. The establishe
 
 Server services derive `ownerId` from the authenticated principal. Repositories combine explicit owner predicates, composite tenant keys, transaction-local RLS context, and scoped worker privileges. The migration owner is never an application runtime. Database claims, generation leases, token-version compare-and-swap, and connection-first locking coordinate work without Redis.
 
-Migrations `0000` through `0009` in `packages/db/migrations` are applied history; M5a adds forward migration `0010_m5a_maintenance_history` (see `docs/PROGRESS.md` for its development application status). Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
+Migrations `0000` through `0010` in `packages/db/migrations` are applied history (`0010_m5a_maintenance_history` was applied to development during M5a); M5b adds forward migration `0011_m5b_attachments` (see `docs/PROGRESS.md` for its development application status). Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
 
 ## D. Local development environment
 
@@ -65,11 +66,13 @@ pnpm.cmd db:verify-worker
 pnpm.cmd dev
 ```
 
+Attachments (M5b) are stored outside the database in the server-only `MBOARD_STORAGE_DIR`. When it is unset, development uses the ignored `<repository>/.mboard-storage/` and tests use temporary directories (Playwright uses a per-run directory removed at teardown); production requires an explicit absolute path outside `public/` and `.next/`. The directory is validated when the server starts. It has no backup until M12, so do not treat stored files as backed up. `pnpm.cmd storage:verify` is a read-only report of attachment rows with missing files, orphan files (for example after a crash between file write and commit), size mismatches and interrupted writes; it prints counts and random storage keys only and changes nothing. Add `Read(.mboard-storage/**)` and `Edit(.mboard-storage/**)` to an existing local Claude Code settings file (the tracked template has them).
+
 Start `pnpm.cmd worker` in a separate terminal only when the approved task requires it and the configured provider mode is understood. Stop web/worker with Ctrl+C. `pnpm.cmd db:down` stops PostgreSQL without deleting its named volume. Never add `-v` or reset `mboard_dev` during ordinary work.
 
 The web server binds to `127.0.0.1:3000` and is opened at the exactly configured application origin, normally `http://localhost:3000`. Custom mutations require that exact Origin; do not casually alternate hostnames. Playwright starts a separate fresh server on `127.0.0.1:3100`.
 
-Supported root scripts are defined in `package.json`: `dev`, `worker`, `build`, `format`, `format:check`, `lint`, `typecheck`, `test:unit`, `test:integration`, `test:e2e`, `db:setup`, `db:up`, `db:down`, `db:migrate`, `db:generate`, `db:seed`, `db:vehicle-model-preflight`, `db:provision-worker`, `db:verify-worker`, `local:provision-worker-env`, `worker:smoke-local`, and `admin:bootstrap`.
+Supported root scripts are defined in `package.json`: `dev`, `worker`, `build`, `format`, `format:check`, `lint`, `typecheck`, `test:unit`, `test:integration`, `test:e2e`, `db:setup`, `db:up`, `db:down`, `db:migrate`, `db:generate`, `db:seed`, `db:vehicle-model-preflight`, `db:provision-worker`, `db:verify-worker`, `local:provision-worker-env`, `worker:smoke-local`, `admin:bootstrap`, and `storage:verify`.
 
 `test:integration` and `test:e2e` may reset only the guarded `mboard_test` database after validating test environment, endpoint, role, and connected-database identity. They must never target development or remove the persistent volume. Environment values, passwords, keys, BMW identifiers, and owner data must not be reproduced in documentation or command output.
 
@@ -150,7 +153,7 @@ Reference map:
 - `docs/WORKFLOWS.md`: user interaction flows.
 - `docs/ROADMAP.md`: milestone boundaries and sequencing.
 - `docs/SECURITY.md`: tenant, auth, privacy, provider, and deployment boundaries.
-- `docs/adr/ADR-010` through `ADR-015`: implemented architecture decisions (ADR-015: maintenance and history model, pending review).
+- `docs/adr/ADR-010` through `ADR-016`: implemented architecture decisions (ADR-015: maintenance and history model; ADR-016: file storage and attachments).
 
 ## J. Milestone 4 — Overview
 
@@ -173,13 +176,18 @@ The owner must resolve product presentation, refresh cadence, per-field threshol
 
 ## J2. Milestone 5a — Maintenance & History core
 
-M5a is implemented on `feat/m5a-maintenance-history` (branched from `710e2db`, not yet committed) per the owner-approved prompt and awaits owner review. It adds forward migration `0010_m5a_maintenance_history` (six owner-scoped, forced-RLS tables; web grants only, worker none), the pure due-status domain (`packages/domain/src/maintenance.ts`), `MaintenanceService` and `MaintenanceRepository`, vehicle-scoped `/api/v1` routes, the Maintenance and History pages, Overview sections, three enabled quick actions and the server-enforced VIN policy. Read ADR-015 for the model and `docs/PROGRESS.md` for the verification record, the development-schema check and the `mboard_dev` migration status. No attachments, uploads, import, CBS UI, reminders, tires, fuel or statistics work is included, and no maintenance data is seeded for any user.
+M5a was approved and merged through PR #7 (baseline `4e80c18`). It adds forward migration `0010_m5a_maintenance_history` (six owner-scoped, forced-RLS tables; web grants only, worker none), the pure due-status domain (`packages/domain/src/maintenance.ts`), `MaintenanceService` and `MaintenanceRepository`, vehicle-scoped `/api/v1` routes, the Maintenance and History pages, Overview sections, three enabled quick actions and the server-enforced VIN policy. Read ADR-015 for the model and `docs/PROGRESS.md` for the verification record, the development-schema check and the `mboard_dev` migration status. No attachments, uploads, import, CBS UI, reminders, tires, fuel or statistics work is included, and no maintenance data is seeded for any user.
+
+## J3. Milestone 5b — Private file storage and attachments
+
+M5b is implemented on `feat/m5b-attachments` (from `4e80c18`) per the owner-approved prompt and awaits owner review. It adds `sharp@0.35.5` (the only new dependency) and forward migration `0011_m5b_attachments`: `attachments` plus three link tables with owner+vehicle composite FKs, forced RLS, web SELECT/INSERT/DELETE grants and no worker grant. It also adds the `FileStorage` port with a local private-directory implementation (`MBOARD_STORAGE_DIR`), magic-byte PDF/JPEG/PNG/WebP uploads up to 20 MB, Sharp metadata stripping and WebP re-encoding, the transactional 250 MB per-owner quota, `/api/v1` upload/link/unlink/list/download routes with hardened headers, last-link and record-deletion file cleanup with confirmation, the History and Maintenance attachments sections, the "Add invoice" notice, `pnpm storage:verify` and the hydration-ready E2E sign-in. Read ADR-016 for the model and `docs/PROGRESS.md` for the verification record and the `mboard_dev` migration status. No import (M5c), Documents list, gallery or live BMW activity is included.
 
 ## K. Remaining roadmap
 
 - M4: real/mock Overview and freshness presentation (merged).
-- M5a: maintenance catalogue/custom types, schedules with baseline, computed-on-read due status, service events, work items, expenses, action items, History, Overview sections, quick actions and the VIN policy (implemented, pending review).
-- M5b: private file storage and attachments on events, expenses and action items, then the owner-authorized guided import. CBS UI is deferred until descriptor data is verified; reminder delivery is M11.
+- M5a: maintenance catalogue/custom types, schedules with baseline, computed-on-read due status, service events, work items, expenses, action items, History, Overview sections, quick actions and the VIN policy (merged).
+- M5b: private file storage and attachments on events, expenses and action items (implemented, pending review).
+- M5c: the owner-authorized guided import of the real service history (draft review, provenance, no guessed fields). CBS UI is deferred until descriptor data is verified; reminder delivery is M11.
 - M6: tire sets, usage periods, switching, and known/unknown mileage coverage.
 - M7: manual fuel records, candidate matching/deduplication, consumption, and a separately verified price-provider/logo strategy.
 - M8: coverage-aware statistics and expenses derived from canonical records.
@@ -212,7 +220,7 @@ The official VS Code extension version observed during this handoff was 2.1.332;
 
 Official references: [project instructions and imports](https://code.claude.com/docs/en/memory), [settings scope and precedence](https://code.claude.com/docs/en/settings), and [permission rule syntax](https://code.claude.com/docs/en/permissions).
 
-Project-local `.claude/settings.local.json` is intentionally ignored. The current template contains 58 deny rules covering built-in Read/Edit access to `private`, backups, uploads, credentials, real `.env*` files, logs, local database files, BMW raw snapshots, and common key/archive/raw-data/media formats, plus reads/writes outside the workspace. A same-file negation keeps tracked `.env.example` available. It disables bypass-permissions mode and adds no blanket shell allow rules.
+Project-local `.claude/settings.local.json` is intentionally ignored. The current template contains 60 deny rules covering built-in Read/Edit access to `private`, backups, uploads, the private attachment storage `.mboard-storage/`, credentials, real `.env*` files, logs, local database files, BMW raw snapshots, and common key/archive/raw-data/media formats, plus reads/writes outside the workspace. A same-file negation keeps tracked `.env.example` available. It disables bypass-permissions mode and adds no blanket shell allow rules.
 
 For a new checkout, copy the tracked, non-personal template and then verify it in Claude Code:
 

@@ -25,6 +25,7 @@ import {
   type ScheduleWorkItem,
   type ServiceEventRecord
 } from "./maintenance";
+import type { StoredFileRemover } from "./attachments";
 import type {
   ApplicationPrincipal,
   GarageRepositoryPort,
@@ -105,14 +106,25 @@ export type MaintenanceErrorCode =
   | "invalid_event"
   | "duplicate_active_schedule"
   | "idempotency_conflict"
-  | "linked_expenses_confirmation_required";
+  | "linked_expenses_confirmation_required"
+  | "attachment_deletion_confirmation_required";
 
 export type MaintenanceResult<T> =
   { ok: true; value: T } | { ok: false; error: MaintenanceErrorCode };
 
 export type CreatedResult<T> = { record: T; created: boolean };
 
-export type EventDeletion = { deletedExpenses: number; unlinkedActionItems: number };
+export type EventDeletion = {
+  deletedExpenses: number;
+  unlinkedActionItems: number;
+  /** Attached files deleted because the event (or its deleted expenses) held their last link. */
+  deletedAttachments: number;
+};
+
+export type RecordDeletion = { deletedAttachments: number };
+
+/** Repository deletion results also carry the storage keys to remove after the commit. */
+export type StoredDeletion<T> = T & { removedStorageKeys: string[] };
 
 export type CustomTypeRecord = { id: string; name: string };
 
@@ -153,12 +165,17 @@ export interface MaintenanceRepositoryPort {
     eventId: string,
     input: ServiceEventFields
   ): Promise<MaintenanceResult<ServiceEventRecord>>;
+  /**
+   * Deletes the event, its work items and (confirmed) linked expenses, removes their attachment
+   * links and deletes files left without a link only with `confirmAttachmentDeletion`.
+   */
   deleteEvent(
     ownerId: string,
     vehicleId: string,
     eventId: string,
-    confirmLinkedExpenseDeletion: boolean
-  ): Promise<MaintenanceResult<EventDeletion>>;
+    confirmLinkedExpenseDeletion: boolean,
+    confirmAttachmentDeletion: boolean
+  ): Promise<MaintenanceResult<StoredDeletion<EventDeletion>>>;
   listExpenses(ownerId: string, vehicleId: string): Promise<ExpenseRecord[]>;
   createExpense(
     ownerId: string,
@@ -171,7 +188,12 @@ export interface MaintenanceRepositoryPort {
     expenseId: string,
     input: ExpenseFields
   ): Promise<MaintenanceResult<ExpenseRecord>>;
-  deleteExpense(ownerId: string, vehicleId: string, expenseId: string): Promise<boolean>;
+  deleteExpense(
+    ownerId: string,
+    vehicleId: string,
+    expenseId: string,
+    confirmAttachmentDeletion: boolean
+  ): Promise<MaintenanceResult<StoredDeletion<RecordDeletion>>>;
   listActionItems(ownerId: string, vehicleId: string): Promise<ActionItemRecord[]>;
   createActionItem(
     ownerId: string,
@@ -184,7 +206,12 @@ export interface MaintenanceRepositoryPort {
     itemId: string,
     input: ActionItemFields
   ): Promise<MaintenanceResult<ActionItemRecord>>;
-  deleteActionItem(ownerId: string, vehicleId: string, itemId: string): Promise<boolean>;
+  deleteActionItem(
+    ownerId: string,
+    vehicleId: string,
+    itemId: string,
+    confirmAttachmentDeletion: boolean
+  ): Promise<MaintenanceResult<StoredDeletion<RecordDeletion>>>;
 }
 
 export type MaintenanceView = {
@@ -210,8 +237,19 @@ export class MaintenanceService {
     private readonly garage: GarageRepositoryPort,
     private readonly odometer: OdometerRepositoryPort,
     private readonly repository: MaintenanceRepositoryPort,
-    private readonly clock: () => Date = () => new Date()
+    private readonly clock: () => Date = () => new Date(),
+    /** Removes stored files after a delete committed (wired to the private file storage). */
+    private readonly removeStoredFiles: StoredFileRemover = async () => {}
   ) {}
+
+  private async afterCommit<T extends { removedStorageKeys: string[] }>(
+    result: MaintenanceResult<T>
+  ): Promise<MaintenanceResult<Omit<T, "removedStorageKeys">>> {
+    if (!result.ok) return result;
+    const { removedStorageKeys, ...value } = result.value;
+    if (removedStorageKeys.length > 0) await this.removeStoredFiles(removedStorageKeys);
+    return { ok: true, value };
+  }
 
   /** Today's local calendar date in Europe/Tallinn. */
   today(): string {
@@ -331,14 +369,18 @@ export class MaintenanceService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     eventId: string,
-    confirmLinkedExpenseDeletion: boolean
+    confirmLinkedExpenseDeletion: boolean,
+    confirmAttachmentDeletion = false
   ): Promise<MaintenanceResult<EventDeletion>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    return this.repository.deleteEvent(
-      principal.userId,
-      vehicleId,
-      eventId,
-      confirmLinkedExpenseDeletion
+    return this.afterCommit(
+      await this.repository.deleteEvent(
+        principal.userId,
+        vehicleId,
+        eventId,
+        confirmLinkedExpenseDeletion,
+        confirmAttachmentDeletion
+      )
     );
   }
 
@@ -371,10 +413,18 @@ export class MaintenanceService {
   async deleteExpense(
     principal: ApplicationPrincipal,
     vehicleId: string,
-    expenseId: string
-  ): Promise<boolean> {
-    if (!(await this.ownedVehicle(principal, vehicleId, true))) return false;
-    return this.repository.deleteExpense(principal.userId, vehicleId, expenseId);
+    expenseId: string,
+    confirmAttachmentDeletion = false
+  ): Promise<MaintenanceResult<RecordDeletion>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    return this.afterCommit(
+      await this.repository.deleteExpense(
+        principal.userId,
+        vehicleId,
+        expenseId,
+        confirmAttachmentDeletion
+      )
+    );
   }
 
   async actionItems(
@@ -407,10 +457,18 @@ export class MaintenanceService {
   async deleteActionItem(
     principal: ApplicationPrincipal,
     vehicleId: string,
-    itemId: string
-  ): Promise<boolean> {
-    if (!(await this.ownedVehicle(principal, vehicleId, true))) return false;
-    return this.repository.deleteActionItem(principal.userId, vehicleId, itemId);
+    itemId: string,
+    confirmAttachmentDeletion = false
+  ): Promise<MaintenanceResult<RecordDeletion>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    return this.afterCommit(
+      await this.repository.deleteActionItem(
+        principal.userId,
+        vehicleId,
+        itemId,
+        confirmAttachmentDeletion
+      )
+    );
   }
 
   async history(

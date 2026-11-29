@@ -40,17 +40,20 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
 
 /**
  * Deletes the event and its work items. Linked expenses are deleted with it only when
- * `?confirmLinkedExpenseDeletion=true` is supplied; resolved action items are unlinked.
+ * `?confirmLinkedExpenseDeletion=true` is supplied; resolved action items are unlinked. Files
+ * attached only to the event (or its deleted expenses) are deleted only with
+ * `confirmAttachmentDeletion=true`.
  */
 export async function DELETE(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const confirm = new URL(request.url).searchParams.get("confirmLinkedExpenseDeletion") === "true";
+  const params = new URL(request.url).searchParams;
   const result = await maintenanceService.deleteEvent(
     guard.principal,
     guard.ids.vehicleId,
     guard.ids.eventId,
-    confirm
+    params.get("confirmLinkedExpenseDeletion") === "true",
+    params.get("confirmAttachmentDeletion") === "true"
   );
   if (!result.ok) return maintenanceErrorResponse(result.error);
   return privateJson({ data: { deleted: true, ...result.value } });

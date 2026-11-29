@@ -3,10 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import { fieldClassName } from "@/components/auth-shell";
 import { ConfirmDialog } from "@/components/maintenance/form-dialog";
+import { deleteFailureMessage, deleteQuery } from "@/components/maintenance/history-actions";
 import { ActionItemLauncher } from "@/components/maintenance/launchers";
 import type { EventChoice } from "@/components/maintenance/record-forms";
+import type { AttachmentPanelData } from "@/lib/attachment-context";
+import { deletedFilesText } from "@/lib/attachment-presentation";
 import { sendJson, vehicleApiPath, type ActionItemDraft } from "@/lib/client/maintenance-forms";
 import { formatCalendarDate, formatEuroCents } from "@/lib/maintenance-presentation";
 
@@ -14,6 +18,9 @@ export type ActionItemRow = {
   id: string;
   draft: ActionItemDraft;
   resolvedByLabel: string | null;
+  attachments: AttachmentPanelData;
+  /** Files attached only to this item (deleted with it). */
+  deletedFileCount: number;
 };
 
 const STATUS_LABEL = { open: "Open", in_progress: "In progress", completed: "Completed" } as const;
@@ -125,19 +132,41 @@ export function ActionItemsPanel({
                   triggerLabel="Delete"
                   triggerVariant="ghost"
                   title="Delete this action item?"
-                  description={<p>The action item is removed. Linked service events are kept.</p>}
+                  description={
+                    <>
+                      <p>The action item is removed. Linked service events are kept.</p>
+                      {deletedFilesText(item.deletedFileCount) ? (
+                        <p className="font-medium text-foreground">
+                          {deletedFilesText(item.deletedFileCount)}
+                        </p>
+                      ) : null}
+                    </>
+                  }
                   confirmLabel="Delete action item"
                   onConfirm={async () => {
                     const result = await sendJson(
-                      vehicleApiPath(vehicleId, "action-items", item.id),
+                      `${vehicleApiPath(vehicleId, "action-items", item.id)}${deleteQuery({
+                        confirmAttachmentDeletion: item.deletedFileCount > 0
+                      })}`,
                       "DELETE"
                     );
-                    if (!result.ok) return { ok: false, message: result.message };
+                    if (!result.ok)
+                      return {
+                        ok: false,
+                        message: deleteFailureMessage(result.code, result.message)
+                      };
                     router.refresh();
                     return { ok: true };
                   }}
                 />
               </div>
+              <AttachmentsSection
+                vehicleId={vehicleId}
+                data={item.attachments}
+                recordLabel={`the action item "${item.draft.title}"`}
+                collapsible
+                id={`attachments-action-item-${item.id}`}
+              />
             </li>
           ))}
         </ul>

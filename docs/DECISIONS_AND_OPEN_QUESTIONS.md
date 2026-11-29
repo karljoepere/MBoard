@@ -2,7 +2,7 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
-Current phase: M0–M4 are approved and merged; the current `main` baseline is `710e2db7634fc630bf4737fc342531d9626305ae` (M4 through PR #5, the line-ending chore through PR #6). Milestone 5a — Maintenance & History core is implemented on `feat/m5a-maintenance-history` and awaits owner review.
+Current phase: M0–M5a are approved and merged; the current `main` baseline is `4e80c18e9bb8ec064a712fede7765006b9157713` (M4 through PR #5, the line-ending chore through PR #6, M5a through PR #7). Milestone 5b — private file storage and attachments is implemented on `feat/m5b-attachments` and awaits owner review.
 
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.
@@ -65,3 +65,13 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **History.** A timeline of service events and standalone expenses with type, category and date-range filters, recorded costs plus an unknown-amount count, and edit/delete; no documents tab, parts tab or export (M5b or later). Recorded costs are never called a total ownership cost.
 - **Overview sections.** A compact maintenance section (most urgent schedule as "next service" plus up to two more non-OK schedules, or one setup link when the vehicle has no schedules), open action items (top three) only when any exist, and the three most recent History entries only when any exist.
 - **VIN policy.** A VIN verified by any personal BMW link row (enabled or disabled) is locked (`409 vin_locked`; UI: "This VIN was verified by BMW. To track a different car, add it as a new vehicle."). Mock links do not lock. Setting a missing VIN needs no confirmation; changing or clearing an existing unverified VIN requires `confirmVinCorrection: true` and a UI confirmation that this is the same car. The existing link disabling on a VIN mismatch remains as defense in depth. See ADR-015.
+
+## Milestone 5b decisions (owner-approved M5b scope)
+
+- **Split.** M5 is now M5a (maintenance and history core, merged), M5b (private file storage and attachments on service events, expenses and action items, this scope) and M5c (the owner-authorized guided import of the real service history).
+- **Allowed types and limits.** PDF, JPEG, PNG and WebP, detected by magic bytes only. SVG, HEIC (with the message "HEIC isn't supported — please export the photo as JPEG"), executables, archives and everything else are rejected. At most 20 MB per file, enforced while streaming. A 250 MB stored-bytes quota per owner across all vehicles, reserved transactionally; a lower value is permitted only in tests. The separate 500 MB gallery quota stays with M10.
+- **Sharp processing and metadata stripping.** `sharp@0.35.5` (the newest version clearing the package-age policy; already in the lockfile through Next) is the one new dependency. Images are decoded under an 80-megapixel limit, EXIF-oriented, stripped of all metadata including GPS, XMP and ICC, and re-encoded as WebP with the long edge capped at 2560 px and no upscaling; only the processed output is stored. PDFs are structurally checked and stored unchanged.
+- **Local private storage behind an interface.** A `FileStorage` port with one local-directory implementation under random UUID keys. `MBOARD_STORAGE_DIR` is validated at startup, outside everything Next serves, defaults to the ignored `.mboard-storage/` in development and is required in production. An S3-compatible implementation is left for M12. The directory has no backup until M12.
+- **One file per many records, with last-link deletion.** A file can be attached to several records of the same vehicle by reference. Removing the last link, or deleting the last record a file is attached to, deletes the file only after an explicit confirmation that states it.
+- **No Documents list yet.** History shows attachments inside event and expense details only; a vehicle-wide Documents list, thumbnails, gallery/albums, malware scanning and upload rate limits are not part of M5b.
+- See ADR-016.

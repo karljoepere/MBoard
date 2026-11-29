@@ -13,14 +13,18 @@ import type {
   MaintenanceRepositoryPort,
   MaintenanceResult,
   MaintenanceScheduleRecord,
+  RecordDeletion,
   ScheduleCreateInput,
   ScheduleUpdateInput,
   ScheduleWorkItem,
   ServiceEventCreateInput,
   ServiceEventFields,
   ServiceEventRecord,
+  StoredDeletion,
   WorkItemInput
 } from "@mboard/domain";
+
+import { attachmentAuditSuffix, detachRecordsInTransaction } from "./attachment-repository";
 
 import type { MBoardDatabase } from "./client";
 import {
@@ -777,14 +781,17 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
 
   /**
    * Deletes an event and its work items. Linked expenses are deleted with it only after explicit
-   * confirmation; resolved action items are unlinked, never deleted.
+   * confirmation; resolved action items are unlinked, never deleted. Attachment links of the
+   * event and of the deleted expenses are removed; files left without any link are deleted only
+   * with `confirmAttachmentDeletion` (their storage keys are returned for post-commit removal).
    */
   async deleteEvent(
     ownerId: string,
     vehicleId: string,
     eventId: string,
-    confirmLinkedExpenseDeletion: boolean
-  ): Promise<MaintenanceResult<EventDeletion>> {
+    confirmLinkedExpenseDeletion: boolean,
+    confirmAttachmentDeletion = false
+  ): Promise<MaintenanceResult<StoredDeletion<EventDeletion>>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
         return { ok: false, error: "not_found" };
@@ -803,6 +810,17 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         .for("update");
       if (linkedExpenses.length > 0 && !confirmLinkedExpenseDeletion)
         return { ok: false, error: "linked_expenses_confirmation_required" };
+      const detached = await detachRecordsInTransaction(
+        tx,
+        ownerId,
+        vehicleId,
+        [
+          { kind: "service_event", id: eventId },
+          ...linkedExpenses.map((expense) => ({ kind: "expense" as const, id: expense.id }))
+        ],
+        confirmAttachmentDeletion
+      );
+      if (!detached.ok) return { ok: false, error: "attachment_deletion_confirmation_required" };
       if (linkedExpenses.length > 0)
         await tx
           .delete(expenses)
@@ -849,11 +867,16 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         action: "service_event.deleted",
         entityType: "service_event",
         entityId: eventId,
-        safeSummary: `Owner deleted a service event with ${plural(removedWork.length, "work item")} and ${plural(linkedExpenses.length, "linked expense")}; ${plural(unlinked.length, "resolved action item")} unlinked.`
+        safeSummary: `Owner deleted a service event with ${plural(removedWork.length, "work item")} and ${plural(linkedExpenses.length, "linked expense")}; ${plural(unlinked.length, "resolved action item")} unlinked.${attachmentAuditSuffix(detached)}`
       });
       return {
         ok: true,
-        value: { deletedExpenses: linkedExpenses.length, unlinkedActionItems: unlinked.length }
+        value: {
+          deletedExpenses: linkedExpenses.length,
+          unlinkedActionItems: unlinked.length,
+          deletedAttachments: detached.removedStorageKeys.length,
+          removedStorageKeys: detached.removedStorageKeys
+        }
       };
     });
   }
@@ -1002,10 +1025,37 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     });
   }
 
-  async deleteExpense(ownerId: string, vehicleId: string, expenseId: string): Promise<boolean> {
-    const result = await this.inTransaction<null>(ownerId, async (tx) => {
+  /** Deletes an expense; files attached only to it are deleted with `confirmAttachmentDeletion`. */
+  async deleteExpense(
+    ownerId: string,
+    vehicleId: string,
+    expenseId: string,
+    confirmAttachmentDeletion = false
+  ): Promise<MaintenanceResult<StoredDeletion<RecordDeletion>>> {
+    return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
         return { ok: false, error: "not_found" };
+      const [existing] = await tx
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.ownerId, ownerId),
+            eq(expenses.vehicleId, vehicleId),
+            eq(expenses.id, expenseId)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!existing) return { ok: false, error: "not_found" };
+      const detached = await detachRecordsInTransaction(
+        tx,
+        ownerId,
+        vehicleId,
+        [{ kind: "expense", id: expenseId }],
+        confirmAttachmentDeletion
+      );
+      if (!detached.ok) return { ok: false, error: "attachment_deletion_confirmation_required" };
       const deleted = await tx
         .delete(expenses)
         .where(
@@ -1023,11 +1073,16 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         action: "expense.deleted",
         entityType: "expense",
         entityId: expenseId,
-        safeSummary: `Owner deleted ${deleted[0].eventId ? "an event-linked" : "a standalone"} expense.`
+        safeSummary: `Owner deleted ${deleted[0].eventId ? "an event-linked" : "a standalone"} expense.${attachmentAuditSuffix(detached)}`
       });
-      return { ok: true, value: null };
+      return {
+        ok: true,
+        value: {
+          deletedAttachments: detached.removedStorageKeys.length,
+          removedStorageKeys: detached.removedStorageKeys
+        }
+      };
     });
-    return result.ok;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -1166,10 +1221,37 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     });
   }
 
-  async deleteActionItem(ownerId: string, vehicleId: string, itemId: string): Promise<boolean> {
-    const result = await this.inTransaction<null>(ownerId, async (tx) => {
+  /** Deletes an action item; files attached only to it are deleted with confirmation. */
+  async deleteActionItem(
+    ownerId: string,
+    vehicleId: string,
+    itemId: string,
+    confirmAttachmentDeletion = false
+  ): Promise<MaintenanceResult<StoredDeletion<RecordDeletion>>> {
+    return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
         return { ok: false, error: "not_found" };
+      const [existing] = await tx
+        .select({ id: actionItems.id })
+        .from(actionItems)
+        .where(
+          and(
+            eq(actionItems.ownerId, ownerId),
+            eq(actionItems.vehicleId, vehicleId),
+            eq(actionItems.id, itemId)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!existing) return { ok: false, error: "not_found" };
+      const detached = await detachRecordsInTransaction(
+        tx,
+        ownerId,
+        vehicleId,
+        [{ kind: "action_item", id: itemId }],
+        confirmAttachmentDeletion
+      );
+      if (!detached.ok) return { ok: false, error: "attachment_deletion_confirmation_required" };
       const deleted = await tx
         .delete(actionItems)
         .where(
@@ -1187,10 +1269,15 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         action: "action_item.deleted",
         entityType: "action_item",
         entityId: itemId,
-        safeSummary: "Owner deleted an action item."
+        safeSummary: `Owner deleted an action item.${attachmentAuditSuffix(detached)}`
       });
-      return { ok: true, value: null };
+      return {
+        ok: true,
+        value: {
+          deletedAttachments: detached.removedStorageKeys.length,
+          removedStorageKeys: detached.removedStorageKeys
+        }
+      };
     });
-    return result.ok;
   }
 }

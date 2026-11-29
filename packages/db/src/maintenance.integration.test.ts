@@ -448,7 +448,7 @@ describe("service events", () => {
     ).toHaveLength(1);
     expect(await service.deleteEvent(principal(ownerA), secondVehicleA, newestId, true)).toEqual({
       ok: true,
-      value: { deletedExpenses: 1, unlinkedActionItems: 1 }
+      value: { deletedExpenses: 1, unlinkedActionItems: 1, deletedAttachments: 0 }
     });
     expect(
       await administrative.db.select().from(expenses).where(eq(expenses.eventId, newestId))
@@ -521,8 +521,14 @@ describe("expenses and action items", () => {
       to: null
     });
     expect(history?.costs).toEqual({ recordedCents: 0, knownCount: 1, unknownCount: 0 });
-    expect(await service.deleteExpense(principal(ownerA), vehicleA, id)).toBe(true);
-    expect(await service.deleteExpense(principal(ownerA), vehicleA, id)).toBe(false);
+    expect(await service.deleteExpense(principal(ownerA), vehicleA, id)).toEqual({
+      ok: true,
+      value: { deletedAttachments: 0 }
+    });
+    expect(await service.deleteExpense(principal(ownerA), vehicleA, id)).toEqual({
+      ok: false,
+      error: "not_found"
+    });
     const actions = (
       await administrative.db.select().from(auditRecords).where(eq(auditRecords.entityId, id))
     ).map((row) => row.action);
@@ -575,7 +581,10 @@ describe("expenses and action items", () => {
       resolvedByEventId: null
     });
     expect(reopened).toMatchObject({ ok: true, value: { completedAt: null } });
-    expect(await service.deleteActionItem(principal(ownerA), vehicleA, id)).toBe(true);
+    expect(await service.deleteActionItem(principal(ownerA), vehicleA, id)).toEqual({
+      ok: true,
+      value: { deletedAttachments: 0 }
+    });
   });
 });
 
@@ -619,8 +628,14 @@ describe("tenant isolation for maintenance and history", () => {
       ok: false,
       error: "not_found"
     });
-    expect(await service.deleteExpense(attacker, vehicleB, expenseId)).toBe(false);
-    expect(await service.deleteActionItem(attacker, vehicleB, item.value.record.id)).toBe(false);
+    expect(await service.deleteExpense(attacker, vehicleB, expenseId)).toEqual({
+      ok: false,
+      error: "not_found"
+    });
+    expect(await service.deleteActionItem(attacker, vehicleB, item.value.record.id)).toEqual({
+      ok: false,
+      error: "not_found"
+    });
     expect(
       await service.updateSchedule(attacker, vehicleB, schedule.id, {
         intervalKm: 1,
@@ -646,7 +661,10 @@ describe("tenant isolation for maintenance and history", () => {
     // Repository level, bypassing the service: owner B's context still sees nothing of A.
     expect(await repository.findEvent(ownerB, vehicleA, eventId)).toBeNull();
     expect(await repository.listSchedules(ownerB, vehicleA)).toEqual([]);
-    expect(await repository.deleteExpense(ownerB, vehicleA, expenseId)).toBe(false);
+    expect(await repository.deleteExpense(ownerB, vehicleA, expenseId)).toEqual({
+      ok: false,
+      error: "not_found"
+    });
 
     // Forged composite references: the victim's schedule or event under the attacker's vehicle.
     expect(

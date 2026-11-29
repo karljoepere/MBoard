@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 5a
+# Internal HTTP API — through Milestone 5b
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -77,7 +77,9 @@ All responses are private/no-store. Personal endpoints fail with `403 personal_b
 - `401` missing or invalid authenticated session
 - `403` missing administrator permission, invalid mutation Origin, blocked public signup, or disabled personal BMW gate
 - `404` resource unavailable within the current tenant (does not disclose cross-tenant existence)
-- `409` invitation registration finalization conflict, duplicate active schedule, idempotency-key conflict, linked-expense deletion confirmation, VIN locked or VIN correction confirmation required
+- `409` invitation registration finalization conflict, duplicate active schedule, idempotency-key conflict, linked-expense deletion confirmation, VIN locked or VIN correction confirmation required, attachment quota exceeded, file deletion confirmation required
+- `413` upload larger than 20 MB or an image above the pixel limit
+- `415` unsupported or invalid file type (including HEIC)
 - `429` rate limited
 
 No endpoint accepts `ownerId`, application role, or vehicle membership from a client. Client-supplied `x-real-ip` is ignored. Forwarded IP interpretation is disabled unless an explicitly reviewed proxy CIDR configuration is enabled and the origin is network-restricted to that proxy.
@@ -93,12 +95,25 @@ All routes are owner-scoped through the session principal; path IDs must be UUID
 - `GET …/service-events` — events newest first with `workItems` and linked `expenses`; a foreign vehicle returns `[]`. `GET …/service-events/{eventId}` — one event or `404`.
 - `POST …/service-events` — `{ occurredOn, odometerKm, performer, notes, workItems: [{ description, scheduleId, performed }] (1–50), idempotencyKey, expense: { category, amountCents, description } | null }`. One transaction; the event odometer never enters odometer history. Returns `201` with `meta.duplicate=false`, or `200` with `meta.duplicate=true` for a retry with the same key; `409 idempotency_conflict` if the key belongs to another vehicle; `400 invalid_schedule` for a schedule that is not this vehicle's.
 - `PATCH …/service-events/{eventId}` — replaces the event fields and work items (expenses are edited separately).
-- `DELETE …/service-events/{eventId}[?confirmLinkedExpenseDeletion=true]` — deletes the event and its work items, unlinks resolved action items, and deletes linked expenses only with the confirmation parameter; otherwise `409 linked_expenses_confirmation_required`. Returns `{ deleted, deletedExpenses, unlinkedActionItems }`.
+- `DELETE …/service-events/{eventId}[?confirmLinkedExpenseDeletion=true][&confirmAttachmentDeletion=true]` — deletes the event and its work items, unlinks resolved action items, and deletes linked expenses only with the confirmation parameter; otherwise `409 linked_expenses_confirmation_required`. Since M5b it also removes the attachment links of the event and the deleted expenses; files left without any link are deleted only with `confirmAttachmentDeletion=true`, otherwise `409 attachment_deletion_confirmation_required` and nothing changes. Returns `{ deleted, deletedExpenses, unlinkedActionItems, deletedAttachments }`.
 - `GET/POST …/expenses`, `PATCH/DELETE …/expenses/{expenseId}` — `{ occurredOn, category, amountCents, description, eventId }` (+ `idempotencyKey` on create); one expense per payment; `400 invalid_event` for an event that is not this vehicle's.
 - `GET/POST …/action-items`, `PATCH/DELETE …/action-items/{itemId}` — `{ kind, title, status, priority, deadlineOn, estimatedCostCents, notes, resolvedByEventId }` (+ `idempotencyKey` on create); `resolvedByEventId` requires `status: "completed"`.
+- Expense and action-item `DELETE` accept `?confirmAttachmentDeletion=true` (M5b): files attached only to the record are deleted with it; without the flag such a delete returns `409 attachment_deletion_confirmation_required`. Both return `{ deleted: true, deletedAttachments }` or `404 not_found`.
 
 Every create, edit and delete writes an `audit_records` row with a safe summary (counts and change categories, never free text).
 
 ### Vehicle identity (VIN policy)
 
 `PATCH /api/v1/vehicles/{vehicleId}` additionally accepts `confirmVinCorrection: boolean`. A vehicle with any personal-mode BMW link row (enabled or disabled) rejects every VIN change with `409 vin_locked` ("This VIN was verified by BMW. To track a different car, add it as a new vehicle."); mock links never lock. Setting a VIN on a vehicle without one needs no confirmation. Changing or clearing an existing unverified VIN without `confirmVinCorrection: true` returns `409 vin_correction_confirmation_required`; nothing is written in either rejection.
+
+## Attachments (Milestone 5b)
+
+Owner-scoped through the session principal like the maintenance routes: UUID path IDs (`400` otherwise), the exact same Origin on mutations (`403 invalid_origin`), and private/no-store responses. A foreign, unknown or guessed vehicle, record or attachment ID behaves exactly like a nonexistent one (`404`). Targets are `service_event`, `expense` or `action_item` records **of the same vehicle**. Attachment views are `{ id, vehicleId, displayName, mediaType, kind, byteSize, createdAt, links: [{ kind, id }], contentUrl }`; storage keys, owners and checksums are never returned.
+
+- `GET /api/v1/vehicles/{vehicleId}/attachments[?target=<kind>&targetId=<uuid>]` — the vehicle's attachments with their links, or one record's attachments; `meta` is `{ usedBytes, quotaBytes }` for the owner.
+- `POST /api/v1/vehicles/{vehicleId}/attachments` — `multipart/form-data` with `target`, `targetId` and exactly one `file`. Uploads and links in one request. The type comes from magic bytes; PDFs are stored unchanged, while JPEG/PNG/WebP are re-encoded as metadata-free WebP (long edge ≤ 2560 px). Returns `201 { data, meta: usage }`. Errors: `413 file_too_large` (over 20 MB, enforced while streaming) or `413 image_dimensions_too_large` (over 80 MP); `415 heic_not_supported` ("HEIC isn't supported — please export the photo as JPEG"), `unsupported_file_type`, `invalid_pdf` or `invalid_image`; `400 empty_file`/`invalid_request`; `404 target_not_found`; `409 quota_exceeded` (250 MB of stored bytes per owner).
+- `POST …/attachments/{attachmentId}/links` — JSON `{ target, targetId }`; attaches an existing file of this vehicle to another record of the same vehicle (no copy). Returns `201`, or `200` with `meta.duplicate=true` when the pair already exists.
+- `DELETE …/attachments/{attachmentId}/links?target=<kind>&targetId=<uuid>[&confirmFileDeletion=true]` — removes one link. Removing the file's last link deletes the file and its row only with the flag, otherwise `409 file_deletion_confirmation_required`. Returns `{ unlinked: true, fileDeleted }`.
+- `GET …/attachments/{attachmentId}/content[?download=true]` — streams the file with `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, a sandboxing `Content-Security-Policy`, `Cross-Origin-Resource-Policy: same-origin` and `Referrer-Policy: no-referrer`. PDFs are `Content-Disposition: attachment`; images are `inline` unless `download=true`. The filename is an ASCII fallback plus an RFC 5987 `filename*`. A row whose file is missing returns `404` and is logged safely.
+
+Every upload, link, unlink and deletion writes an `audit_records` row with a safe summary (file kind and record type only; never names, keys or content).

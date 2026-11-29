@@ -7,6 +7,11 @@ export function accountEmail(
   kind:
     | "m5-actions"
     | "m5-attacker"
+    | "m5b-attachments"
+    | "m5b-attacker"
+    | "m5b-messages"
+    | "m5b-quota"
+    | "m5b-victim"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"
@@ -27,12 +32,27 @@ export function accountEmail(
   return `e2e-${kind}-${testInfo.project.name}@example.invalid`;
 }
 
+/** A cold `next dev` server may compile a route for this long on the first request. */
+const COLD_START_TIMEOUT = 60_000;
+
+/**
+ * Signs in once the application is actually ready: the login form enables its submit button only
+ * after hydration (its readiness signal), and the helper then waits for the expected navigation
+ * to the Overview and its page heading instead of sleeping for a fixed time.
+ */
 export async function signIn(page: Page, email: string): Promise<void> {
   await page.goto("/login");
+  const form = page.locator("form[data-ready]");
+  await expect(form).toHaveAttribute("data-ready", "true", { timeout: COLD_START_TIMEOUT });
+  const submit = page.getByRole("button", { name: "Sign in" });
+  await expect(submit).toBeEnabled({ timeout: COLD_START_TIMEOUT });
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(e2ePassword);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await submit.click();
+  await expect(page).toHaveURL(/\/$/, { timeout: COLD_START_TIMEOUT });
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({
+    timeout: COLD_START_TIMEOUT
+  });
 }
 
 /**

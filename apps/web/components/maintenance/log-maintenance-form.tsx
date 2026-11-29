@@ -46,7 +46,8 @@ export function LogMaintenanceForm({
 }: {
   context: LogMaintenanceContext;
   mode: Mode;
-  onSaved: (message: string) => void;
+  /** The created event's id is passed after a create, so callers can offer "Add invoice". */
+  onSaved: (message: string, createdEventId?: string) => void;
 }) {
   const editing = mode.kind === "edit";
   const [draft, setDraft] = useState<ServiceEventDraft>(() =>
@@ -100,7 +101,7 @@ export function LogMaintenanceForm({
         : await (async () => {
             const body = eventCreateBody(draft, cost, idempotencyKey);
             if (!body.ok) return { ok: false as const, message: body.message };
-            return sendJson(
+            return sendJson<{ id: string }>(
               vehicleApiPath(context.vehicleId, "service-events"),
               "POST",
               body.value
@@ -113,12 +114,17 @@ export function LogMaintenanceForm({
     }
     const duplicate = "duplicate" in result && result.duplicate;
     setState({ kind: "idle" });
+    const createdId =
+      !editing && result.data && typeof result.data === "object" && "id" in result.data
+        ? String(result.data.id)
+        : undefined;
     onSaved(
       editing
         ? "Service event updated."
         : duplicate
           ? "This visit was already recorded."
-          : "Maintenance recorded."
+          : "Maintenance recorded.",
+      createdId
     );
   }
 
