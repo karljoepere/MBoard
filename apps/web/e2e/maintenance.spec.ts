@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, expectSecondaryGrid, signIn } from "./helpers";
+import { accountEmail, expectPageActionRow, expectSecondaryGrid, signIn } from "./helpers";
 
 async function expectNoHorizontalOverflow(page: Page, label: string) {
   const dimensions = await page.evaluate(() => ({
@@ -68,6 +68,7 @@ test("creates a schedule with a baseline, logs maintenance and shows it in Histo
   await page.goto("/maintenance");
   await expect(page.getByTestId("maintenance-empty")).toContainText("No maintenance schedules yet");
   await expect(page.getByTestId("maintenance-odometer")).toContainText("64,000 km · Manual");
+  await expectPageActionRow(page, testInfo, ["Log maintenance", "Add schedule"]);
   await checkWidths(page, testInfo, "maintenance-empty", "Maintenance");
 
   await page.getByRole("button", { name: "Create the first schedule" }).click();
@@ -245,6 +246,7 @@ test("History filters collapse behind a keyboard-operable Filters toggle below t
   // Two active filters taken from the URL; the data shown does not matter here.
   await page.goto("/history?type=expenses&category=insurance");
   const form = page.getByRole("form", { name: "History filters" });
+  await expectPageActionRow(page, testInfo, ["Log maintenance", "Add expense"]);
   if (testInfo.project.name === "desktop") {
     // The desktop filter row is unchanged: no toggle, every field and Apply on one row.
     await expect(page.getByRole("button", { name: /^Filters/ })).toBeHidden();
@@ -261,6 +263,12 @@ test("History filters collapse behind a keyboard-operable Filters toggle below t
 
   const toggle = page.getByRole("button", { name: "Filters (2)", exact: true });
   await expect(toggle).toBeVisible();
+  // The toggle sits below the two action buttons and spans the full width of the action row.
+  const actionsBox = await page.getByTestId("page-actions").boundingBox();
+  const toggleBox = await toggle.boundingBox();
+  expect((toggleBox?.y ?? 0) >= (actionsBox?.y ?? 0) + (actionsBox?.height ?? 0)).toBe(true);
+  expect(Math.abs((toggleBox?.x ?? -10) - (actionsBox?.x ?? 0))).toBeLessThanOrEqual(1);
+  expect(Math.abs((toggleBox?.width ?? 0) - (actionsBox?.width ?? -10))).toBeLessThanOrEqual(1);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   // aria-controls names the collapsed form (role locators skip hidden elements, so use the id).
   const controls = await toggle.getAttribute("aria-controls");

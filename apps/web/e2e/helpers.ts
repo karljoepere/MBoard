@@ -37,7 +37,8 @@ export async function signIn(page: Page, email: string): Promise<void> {
 
 /**
  * The secondary grid holds exactly the given cards in order: two columns from the 1024 px desktop
- * breakpoint, one column below it, and every card keeps its own content height.
+ * breakpoint, one column below it. Cards sharing a desktop row have equal heights with their
+ * content aligned to the top; in one column every card is alone in its row (natural height).
  */
 export async function expectSecondaryGrid(page: Page, testInfo: TestInfo, cardIds: string[]) {
   const grid = page.getByTestId("overview-secondary");
@@ -46,29 +47,89 @@ export async function expectSecondaryGrid(page: Page, testInfo: TestInfo, cardId
   expect(
     await cards.evaluateAll((elements) => elements.map((element) => element.dataset.testid))
   ).toEqual(cardIds);
-  const layout = await grid.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return {
-      columns: style.gridTemplateColumns.split(" ").filter(Boolean).length,
-      alignItems: style.alignItems
-    };
-  });
-  expect(layout.columns).toBe(testInfo.project.name === "desktop" ? 2 : 1);
-  // Cards are not stretched to the row height (Chrome reports items-start as "flow-start").
-  expect(["normal", "stretch"]).not.toContain(layout.alignItems);
+  const columns = await grid.evaluate(
+    (element) => getComputedStyle(element).gridTemplateColumns.split(" ").filter(Boolean).length
+  );
+  const desktop = testInfo.project.name === "desktop";
+  expect(columns).toBe(desktop ? 2 : 1);
   const boxes = await cards.evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
-      return { x: Math.round(rect.x), y: Math.round(rect.y) };
+      const heading = element.querySelector("h2")?.getBoundingClientRect();
+      return {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        height: Math.round(rect.height),
+        headingOffset: Math.round((heading?.y ?? rect.y) - rect.y)
+      };
     })
   );
-  if (cardIds.length >= 2) {
-    if (testInfo.project.name === "desktop") {
-      expect(boxes[0]?.y).toBe(boxes[1]?.y);
-      expect((boxes[1]?.x ?? 0) > (boxes[0]?.x ?? 0)).toBe(true);
-    } else {
-      expect(boxes[0]?.x).toBe(boxes[1]?.x);
-      expect((boxes[1]?.y ?? 0) > (boxes[0]?.y ?? 0)).toBe(true);
+  const rows = new Map<number, typeof boxes>();
+  for (const box of boxes) rows.set(box.y, [...(rows.get(box.y) ?? []), box]);
+  if (desktop) {
+    expect(rows.size).toBe(Math.ceil(cardIds.length / 2));
+    for (const row of rows.values()) {
+      if (row.length < 2) continue;
+      const [left, right] = row;
+      expect((right?.x ?? 0) > (left?.x ?? 0)).toBe(true);
+      expect(Math.abs((left?.height ?? 0) - (right?.height ?? -10))).toBeLessThanOrEqual(1);
+      // Content stays at the top of a stretched card.
+      expect(left?.headingOffset).toBe(right?.headingOffset);
     }
+  } else {
+    expect(rows.size).toBe(cardIds.length);
+    expect(new Set(boxes.map(({ x }) => x)).size).toBe(1);
   }
+}
+
+/**
+ * Two page actions (History, Maintenance). Below 1024 px they form one row of two equal-width
+ * columns filling the action row (including at 320 px, without clipped labels); from 1024 px they
+ * keep their unchanged content-width row.
+ */
+export async function expectPageActionRow(page: Page, testInfo: TestInfo, names: [string, string]) {
+  const row = page.getByTestId("page-actions");
+  const measure = async () => {
+    const container = await row.boundingBox();
+    const buttons = [];
+    for (const name of names) {
+      const button = row.getByRole("button", { name, exact: true });
+      await expect(button).toBeVisible();
+      const box = await button.boundingBox();
+      const clipped = await button.evaluate((element) => element.scrollWidth > element.clientWidth);
+      buttons.push({ box, clipped });
+    }
+    return { container, buttons };
+  };
+  const expectEqualColumns = async (label: string) => {
+    const { container, buttons } = await measure();
+    const [first, second] = buttons;
+    const left = container?.x ?? 0;
+    const right = left + (container?.width ?? 0);
+    expect(Math.round(first?.box?.y ?? -1), label).toBe(Math.round(second?.box?.y ?? -2));
+    expect(
+      Math.abs((first?.box?.width ?? 0) - (second?.box?.width ?? -10)),
+      label
+    ).toBeLessThanOrEqual(1);
+    expect(Math.abs((first?.box?.x ?? -10) - left), label).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((second?.box?.x ?? 0) + (second?.box?.width ?? 0) - right),
+      label
+    ).toBeLessThanOrEqual(1);
+    for (const button of buttons) expect(button.clipped, label).toBe(false);
+  };
+  if (testInfo.project.name === "desktop") {
+    const { container, buttons } = await measure();
+    const [first, second] = buttons;
+    expect(Math.round(first?.box?.y ?? -1)).toBe(Math.round(second?.box?.y ?? -2));
+    // Unchanged desktop row: content-width buttons that do not fill the row.
+    for (const button of buttons)
+      expect(button.box?.width ?? 0).toBeLessThan((container?.width ?? 0) / 4);
+    return;
+  }
+  await expectEqualColumns(testInfo.project.name);
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expectEqualColumns("320px");
+  if (original) await page.setViewportSize(original);
 }

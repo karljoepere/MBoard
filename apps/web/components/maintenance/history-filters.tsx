@@ -63,12 +63,12 @@ export function HistoryFilters({
           toggled.current = true;
           setOpen((current) => !current);
         }}
-        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+        className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed lg:hidden"
       >
         <SlidersHorizontal className="size-4 text-accent" aria-hidden="true" />
         {historyFiltersLabel(activeCount)}
         <ChevronDown
-          className={cn("size-4 text-muted transition-transform", open && "rotate-180")}
+          className={cn("ml-auto size-4 text-muted transition-transform", open && "rotate-180")}
           aria-hidden="true"
         />
       </button>

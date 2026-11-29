@@ -29,6 +29,7 @@ function Launcher({
   label,
   variant = "default",
   size,
+  className,
   title,
   description,
   children
@@ -36,6 +37,8 @@ function Launcher({
   label: ReactNode;
   variant?: ButtonVariant;
   size?: "sm" | "default";
+  /** Extra classes for the trigger button, for example a full-width phone layout. */
+  className?: string;
   title: string;
   description: string;
   children: (onSaved: (message: string) => void) => ReactNode;
@@ -52,6 +55,7 @@ function Launcher({
         type="button"
         variant={variant}
         {...(size ? { size } : {})}
+        {...(className ? { className } : {})}
         onClick={() => {
           setMessage("");
           setSession((value) => value + 1);
@@ -88,16 +92,19 @@ function Launcher({
 export function LogMaintenanceLauncher({
   context,
   label = "Log maintenance",
-  variant
+  variant,
+  className
 }: {
   context: LogMaintenanceContext;
   label?: string;
   variant?: ButtonVariant;
+  className?: string;
 }) {
   return (
     <Launcher
       label={label}
       {...(variant ? { variant } : {})}
+      {...(className ? { className } : {})}
       title="Log maintenance"
       description="Record completed work as one service event. Only performed work linked to a schedule resets it."
     >
@@ -143,7 +150,8 @@ export function ExpenseLauncher({
   initial,
   label = "Add expense",
   variant,
-  size
+  size,
+  className
 }: {
   vehicleId: string;
   today: string;
@@ -152,12 +160,14 @@ export function ExpenseLauncher({
   label?: string;
   variant?: ButtonVariant;
   size?: "sm" | "default";
+  className?: string;
 }) {
   return (
     <Launcher
       label={label}
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
+      {...(className ? { className } : {})}
       title={initial?.id ? "Edit expense" : "Add expense"}
       description="One payment. Leave the amount empty if it is unknown; estimates are never expenses."
     >
@@ -216,7 +226,8 @@ export function ScheduleLauncher({
   existing,
   label,
   variant,
-  size
+  size,
+  className
 }: {
   vehicleId: string;
   today: string;
@@ -225,12 +236,14 @@ export function ScheduleLauncher({
   label: string;
   variant?: ButtonVariant;
   size?: "sm" | "default";
+  className?: string;
 }) {
   return (
     <Launcher
       label={label}
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
+      {...(className ? { className } : {})}
       title={existing ? `Edit ${existing.name}` : "Add maintenance schedule"}
       description="Your own interval. MBoard ships no default intervals; whichever threshold comes first applies."
     >

@@ -4,6 +4,7 @@ import type { ScheduleStatusView } from "@mboard/domain";
 
 import { ActionItemsPanel } from "@/components/maintenance/action-items-panel";
 import { LogMaintenanceLauncher, ScheduleLauncher } from "@/components/maintenance/launchers";
+import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { ScheduleActions } from "@/components/maintenance/schedule-actions";
 import { DueProgress, DueStatusBadge } from "@/components/maintenance/schedule-status";
 import { PageHeader } from "@/components/page-header";
@@ -123,14 +124,15 @@ export default async function MaintenancePage() {
         description="Your own service intervals with honest unknown states, plus issues and tasks."
         icon={Wrench}
       />
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <LogMaintenanceLauncher context={context} />
+      <div data-testid="page-actions" className={pageActionRowClassName}>
+        <LogMaintenanceLauncher context={context} className={pageActionButtonClassName} />
         <ScheduleLauncher
           vehicleId={vehicle.id}
           today={view.today}
           customTypes={customTypes}
           label="Add schedule"
           variant="outline"
+          className={pageActionButtonClassName}
         />
       </div>
       <p data-testid="maintenance-odometer" className="mb-4 text-sm text-muted">

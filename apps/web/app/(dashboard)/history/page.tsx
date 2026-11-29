@@ -31,6 +31,7 @@ import {
   formatKm,
   recordedCostsLine
 } from "@/lib/maintenance-presentation";
+import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { parseHistoryFilter } from "@/lib/server/maintenance-validation";
 import { requirePrincipal } from "@/lib/server/session";
 import { maintenanceService, vehicleService } from "@/lib/server/services";
@@ -249,13 +250,14 @@ export default async function HistoryPage({
         description="Service events and recorded expenses for this vehicle, newest first."
         icon={History}
       />
-      <div className="mb-4 flex flex-wrap gap-2">
-        <LogMaintenanceLauncher context={context} />
+      <div data-testid="page-actions" className={pageActionRowClassName}>
+        <LogMaintenanceLauncher context={context} className={pageActionButtonClassName} />
         <ExpenseLauncher
           vehicleId={vehicle.id}
           today={view.today}
           events={choices}
           variant="outline"
+          className={pageActionButtonClassName}
         />
       </div>
 

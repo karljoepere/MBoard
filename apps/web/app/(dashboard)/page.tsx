@@ -227,13 +227,11 @@ export default async function OverviewPage() {
       </div>
       {/*
        * One secondary grid: two columns from the desktop breakpoint (1024 px), one on phones and
-       * tablets. Cards render only with content and keep their own height (items-start); the grid
+       * tablets. Cards render only with content. Cards sharing a desktop row stretch to equal
+       * height (content stays top-aligned); in one column each keeps its natural height. The grid
        * itself is hidden when no card renders.
        */}
-      <div
-        data-testid="overview-secondary"
-        className="mt-3 grid items-start gap-3 empty:hidden lg:grid-cols-2"
-      >
+      <div data-testid="overview-secondary" className="mt-3 grid gap-3 empty:hidden lg:grid-cols-2">
         {maintenance ? <OverviewMaintenanceCard summary={maintenance} /> : null}
         {connected ? <BatteryCard model={model} now={now} /> : null}
         {maintenance ? <OverviewActionItemsCard summary={maintenance} /> : null}
