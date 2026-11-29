@@ -21,6 +21,12 @@ Last status update: 2026-11-28. Milestone 1 was approved and merged through PR #
 - [ ] 12 Hardening, deployment and owner pilot.
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
 
+## Chore — 2026-11-29 / Line-ending normalization (branch `chore/line-endings`)
+
+- Added a root `.gitattributes` (`* text=auto eol=lf`, plus `binary` for image/archive types) from clean `main` at `c2c4ee3`, with no Node process running. This resolves the Windows-only `prettier --check` failures recorded in the M3/M4 checkpoints: system `core.autocrlf=true` had checked out 145 tracked text files with CRLF (102 failed Prettier on `main`), but the index already stored LF.
+- `git add --renormalize .` staged no file changes beyond `.gitattributes`; the end-of-line-insensitive staged diff is identical. The clean working tree was refreshed by touching the 145 CRLF files and re-checking them out from the index (`git checkout-index --force --stdin`), then `git add -u` cleared stale stat entries without staging any blob change. All 236 tracked text files are now LF in index and working tree; the 11 PNG mockups are unchanged.
+- Verification: `pnpm format:check` (all files), zero-warning lint, strict typecheck, unit 20 files / 149 tests, and `git diff --check` passed. No code, dependency, lockfile, migration, environment, development-database, private-file or BMW activity.
+
 ## Session log — 2026-11-28 / Milestone 4 — Overview (in progress, branch `feat/m4-overview`)
 
 - Baseline checkpoint (2026-11-28): verified clean `main` at `333b8392b0a7a193ae78b43ecc0c9c601f26f87a`, no Node process, PostgreSQL container healthy; created `feat/m4-overview`. Read `CLAUDE.md`/`AGENTS.md`, `apps/web/AGENTS.md` (bundled Next 16.4.6 `useRouter`/`router.refresh()` and interactive-apps guides consulted), HANDOFF, PROGRESS, ROADMAP, UI §01, PROJECT_SPEC hierarchy, DESIGN_SYSTEM, WORKFLOWS, BMW_INTEGRATION, ADR-013 and the listed source files. No development-database read, provider request, worker start, environment change or private-file access.
