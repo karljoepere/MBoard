@@ -6,8 +6,10 @@ import { useState } from "react";
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import { odometerRequestBody } from "@/lib/client/odometer-submission";
+import { vehicleUpdateOutcome, VIN_LOCKED_UI_MESSAGE } from "@/lib/client/vehicle-update";
 
 type Vehicle = {
   id: string;
@@ -24,7 +26,11 @@ type Vehicle = {
   acquisitionKm: number | null;
   acquisitionPriceEurCents: number | null;
   archivedAt: string | null;
+  /** BMW-verified VIN (any personal link row); shown read-only. The server lock stays authoritative. */
+  vinLocked: boolean;
 };
+
+type VehicleFieldValues = Omit<Vehicle, "id" | "archivedAt" | "vinLocked">;
 
 type Reading = {
   id: string;
@@ -47,7 +53,7 @@ const emptyVehicle = {
   acquiredOn: null,
   acquisitionKm: null,
   acquisitionPriceEurCents: null
-} satisfies Omit<Vehicle, "id" | "archivedAt">;
+} satisfies VehicleFieldValues;
 
 function optionalText(form: FormData, name: string): string | null {
   const value = String(form.get(name) ?? "").trim();
@@ -78,10 +84,15 @@ function vehiclePayload(form: FormData) {
 }
 
 function VehicleFields({
-  vehicle = emptyVehicle
+  vehicle = emptyVehicle,
+  vinLocked = false,
+  idPrefix = "new-vehicle"
 }: {
-  vehicle?: Omit<Vehicle, "id" | "archivedAt">;
+  vehicle?: VehicleFieldValues;
+  vinLocked?: boolean;
+  idPrefix?: string;
 }) {
+  const vinNoteId = `${idPrefix}-vin-locked-note`;
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <label className="block text-sm font-medium">
@@ -103,17 +114,37 @@ function VehicleFields({
           maxLength={32}
         />
       </label>
-      <label className="block text-sm font-medium">
-        Private VIN
-        <input
-          className={fieldClassName}
-          name="vin"
-          defaultValue={vehicle.vin ?? ""}
-          minLength={17}
-          maxLength={17}
-          autoCapitalize="characters"
-        />
-      </label>
+      {vinLocked ? (
+        <div>
+          <label className="block text-sm font-medium">
+            Private VIN
+            {/* Read-only (not disabled), so the unchanged VIN is still submitted with the form. */}
+            <input
+              className={`${fieldClassName} cursor-default opacity-80`}
+              name="vin"
+              defaultValue={vehicle.vin ?? ""}
+              readOnly
+              aria-describedby={vinNoteId}
+              data-testid="vin-locked"
+            />
+          </label>
+          <p id={vinNoteId} className="mt-1 text-xs text-muted">
+            Verified by BMW — to track a different car, add it as a new vehicle.
+          </p>
+        </div>
+      ) : (
+        <label className="block text-sm font-medium">
+          Private VIN
+          <input
+            className={fieldClassName}
+            name="vin"
+            defaultValue={vehicle.vin ?? ""}
+            minLength={17}
+            maxLength={17}
+            autoCapitalize="characters"
+          />
+        </label>
+      )}
       <label className="block text-sm font-medium">
         Chassis / generation
         <input
@@ -227,6 +258,41 @@ export function GarageManager({
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [vinCorrection, setVinCorrection] = useState<{
+    vehicleId: string;
+    payload: ReturnType<typeof vehiclePayload>;
+  } | null>(null);
+
+  async function saveVehicle(
+    vehicleId: string,
+    payload: ReturnType<typeof vehiclePayload>,
+    confirmVinCorrection: boolean
+  ) {
+    setPending(true);
+    setError(undefined);
+    setMessage(undefined);
+    const response = await fetch(`/api/v1/vehicles/${vehicleId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(
+        confirmVinCorrection ? { ...payload, confirmVinCorrection: true } : payload
+      )
+    }).catch(() => null);
+    setPending(false);
+    const outcome = await vehicleUpdateOutcome(response);
+    if (outcome === "saved") {
+      setVinCorrection(null);
+      setMessage("Saved successfully.");
+      router.refresh();
+    } else if (outcome === "confirmation_required") setVinCorrection({ vehicleId, payload });
+    else if (outcome === "vin_locked") {
+      setVinCorrection(null);
+      setError(VIN_LOCKED_UI_MESSAGE);
+    } else {
+      setVinCorrection(null);
+      setError("The change could not be saved. Check the fields and try again.");
+    }
+  }
 
   async function mutate(url: string, method: string, body?: unknown) {
     setPending(true);
@@ -278,6 +344,50 @@ export function GarageManager({
           </form>
         </CardContent>
       </Card>
+      <Sheet
+        open={vinCorrection !== null}
+        onOpenChange={(open) => (open ? undefined : setVinCorrection(null))}
+      >
+        <SheetContent
+          role="alertdialog"
+          className="md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-[min(32rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:pb-5"
+        >
+          <SheetTitle>Correct the VIN of this car?</SheetTitle>
+          <SheetDescription asChild>
+            <div className="mt-1 space-y-2 text-sm text-muted">
+              <p>
+                Only correct the VIN when it was entered wrongly for this same car. Its maintenance,
+                expense and odometer history stay with it.
+              </p>
+              <p className="font-medium text-foreground">
+                To track a different car, add it as a new vehicle instead, so the histories of two
+                cars never mix.
+              </p>
+            </div>
+          </SheetDescription>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              disabled={pending}
+              aria-busy={pending}
+              onClick={() => {
+                if (vinCorrection)
+                  void saveVehicle(vinCorrection.vehicleId, vinCorrection.payload, true);
+              }}
+            >
+              {pending ? "Saving…" : "Correct VIN for the same car"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setVinCorrection(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
       <div aria-live="polite">
         {message ? <p className="text-sm text-accent">{message}</p> : null}
         {error ? (
@@ -352,14 +462,18 @@ export function GarageManager({
                     className="space-y-4 pt-3"
                     onSubmit={(event) => {
                       event.preventDefault();
-                      void mutate(
-                        `/api/v1/vehicles/${vehicle.id}`,
-                        "PATCH",
-                        vehiclePayload(new FormData(event.currentTarget))
+                      void saveVehicle(
+                        vehicle.id,
+                        vehiclePayload(new FormData(event.currentTarget)),
+                        false
                       );
                     }}
                   >
-                    <VehicleFields vehicle={vehicle} />
+                    <VehicleFields
+                      vehicle={vehicle}
+                      vinLocked={vehicle.vinLocked}
+                      idPrefix={`vehicle-${vehicle.id}`}
+                    />
                     <Button type="submit" disabled={pending}>
                       Save vehicle
                     </Button>

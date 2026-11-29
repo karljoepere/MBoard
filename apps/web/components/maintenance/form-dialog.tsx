@@ -1,0 +1,145 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
+
+/** Full-height sheet on phones; centred dialog from the `md` breakpoint (as Record odometer). */
+export const formDialogClassName =
+  "max-md:top-0 max-md:max-h-dvh max-md:rounded-none md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:max-h-[90dvh] md:w-[min(40rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:pb-5";
+
+export function FormDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  onCloseAutoFocus
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  children: ReactNode;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        className={formDialogClassName}
+        {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
+      >
+        <SheetTitle>{title}</SheetTitle>
+        <SheetDescription>{description}</SheetDescription>
+        {children}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+export type MutationState =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: "success"; message: string }
+  | { kind: "error"; message: string };
+
+export function MutationStatus({ id, state }: { id: string; state: MutationState }) {
+  return (
+    <div id={id} aria-live="polite" className="min-h-5 text-sm">
+      {state.kind === "success" ? <p className="text-accent">{state.message}</p> : null}
+      {state.kind === "error" ? (
+        <p role="alert" className="text-danger">
+          {state.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A confirmation step for edits and deletes. The action runs only after the explicit confirm
+ * button; pending and error states stay inside the dialog.
+ */
+export function ConfirmDialog({
+  triggerLabel,
+  triggerVariant = "outline",
+  triggerClassName,
+  title,
+  description,
+  confirmLabel,
+  destructive = true,
+  onConfirm
+}: {
+  triggerLabel: string;
+  triggerVariant?: "outline" | "ghost" | "subtle" | "default";
+  triggerClassName?: string;
+  title: string;
+  description: ReactNode;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => Promise<{ ok: true } | { ok: false; message: string }>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState<MutationState>({ kind: "idle" });
+  const pending = state.kind === "pending";
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant={triggerVariant}
+        className={triggerClassName}
+        onClick={() => {
+          setState({ kind: "idle" });
+          setOpen(true);
+        }}
+      >
+        {triggerLabel}
+      </Button>
+      <Sheet open={open} onOpenChange={(next) => (pending ? undefined : setOpen(next))}>
+        <SheetContent
+          role="alertdialog"
+          className={cn(formDialogClassName, "max-md:top-auto max-md:rounded-t-3xl")}
+        >
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription asChild>
+            <div className="mt-1 space-y-2 text-sm text-muted">{description}</div>
+          </SheetDescription>
+          <div className="mt-5 space-y-3">
+            <MutationStatus id="confirm-status" state={state} />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                disabled={pending}
+                aria-busy={pending}
+                className={destructive ? "bg-danger hover:bg-danger/85" : undefined}
+                onClick={async () => {
+                  setState({ kind: "pending" });
+                  const result = await onConfirm();
+                  if (!result.ok) {
+                    setState({ kind: "error", message: result.message });
+                    return;
+                  }
+                  setState({ kind: "idle" });
+                  setOpen(false);
+                }}
+              >
+                {pending ? "Working…" : confirmLabel}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setOpen(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}

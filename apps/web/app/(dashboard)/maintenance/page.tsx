@@ -1,19 +1,234 @@
 import { Wrench } from "lucide-react";
+import Link from "next/link";
+import type { ScheduleStatusView } from "@mboard/domain";
 
-import { PlaceholderPage } from "@/components/placeholder-page";
+import { ActionItemsPanel } from "@/components/maintenance/action-items-panel";
+import { LogMaintenanceLauncher, ScheduleLauncher } from "@/components/maintenance/launchers";
+import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
+import { ScheduleActions } from "@/components/maintenance/schedule-actions";
+import { DueProgress, DueStatusBadge } from "@/components/maintenance/schedule-status";
+import { PageHeader } from "@/components/page-header";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
+import {
+  actionItemDraft,
+  eventChoices,
+  logContextFromView,
+  scheduleDraft
+} from "@/lib/maintenance-context";
+import {
+  dueDetailLines,
+  eventChoiceLabel,
+  formatKm,
+  intervalText,
+  lastPerformedText
+} from "@/lib/maintenance-presentation";
+import { requirePrincipal } from "@/lib/server/session";
+import { maintenanceService, vehicleService } from "@/lib/server/services";
+import { formatAbsoluteTime } from "@/lib/time-format";
 
-export default function MaintenancePage() {
+function ScheduleCard({
+  view,
+  vehicleId,
+  today
+}: {
+  view: ScheduleStatusView;
+  vehicleId: string;
+  today: string;
+}) {
+  const { schedule, evaluation, name } = view;
   return (
-    <PlaceholderPage
-      title="Maintenance"
-      description="Custom service intervals, action items, confirmed work, and BMW CBS information."
-      icon={Wrench}
-      milestone="Milestone 5"
-      planned={[
-        "Distance and calendar intervals with honest unknown states",
-        "Multi-item maintenance records linked to one canonical event",
-        "Action Items and separately sourced BMW CBS information"
-      ]}
-    />
+    <li data-testid="schedule" className="min-w-0">
+      <Card className="h-full p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="break-words font-semibold">{name}</h3>
+            <p className="text-xs text-muted">{intervalText(schedule)}</p>
+          </div>
+          <DueStatusBadge status={evaluation.status} partial={evaluation.partial} />
+        </div>
+        <ul className="mt-3 space-y-1 text-sm">
+          {dueDetailLines(evaluation).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        <p className="mt-2 text-xs text-muted">
+          Last performed: {lastPerformedText(evaluation.lastPerformed)}
+        </p>
+        <DueProgress evaluation={evaluation} label={name} />
+        {schedule.notes ? (
+          <p className="mt-2 whitespace-pre-line break-words text-xs text-muted">
+            {schedule.notes}
+          </p>
+        ) : null}
+        <div className="mt-3">
+          <ScheduleActions
+            vehicleId={vehicleId}
+            today={today}
+            schedule={{
+              id: schedule.id,
+              name,
+              active: schedule.active,
+              draft: scheduleDraft(schedule)
+            }}
+          />
+        </div>
+      </Card>
+    </li>
+  );
+}
+
+export default async function MaintenancePage() {
+  const principal = await requirePrincipal();
+  const vehicle = await vehicleService.selected(principal);
+  if (!vehicle)
+    return (
+      <>
+        <PageHeader
+          title="Maintenance"
+          description="Custom service intervals and action items."
+          icon={Wrench}
+        />
+        <Card>
+          <CardContent className="p-5 text-sm text-muted">
+            Add or select a vehicle in{" "}
+            <Link className="text-accent underline" href="/settings">
+              Settings
+            </Link>{" "}
+            to track its maintenance.
+          </CardContent>
+        </Card>
+      </>
+    );
+
+  const [view, items, events, customTypes] = await Promise.all([
+    maintenanceService.view(principal, vehicle.id),
+    maintenanceService.actionItems(principal, vehicle.id),
+    maintenanceService.events(principal, vehicle.id),
+    maintenanceService.types(principal)
+  ]);
+  if (!view) return null;
+  const context = logContextFromView(view);
+  const choices = eventChoices(events);
+  const labels = new Map(events.map((event) => [event.id, eventChoiceLabel(event)]));
+  const rows = items.map((item) => ({
+    id: item.id,
+    draft: actionItemDraft(item),
+    resolvedByLabel: item.resolvedByEventId ? (labels.get(item.resolvedByEventId) ?? null) : null
+  }));
+
+  return (
+    <>
+      <PageHeader
+        title="Maintenance"
+        description="Your own service intervals with honest unknown states, plus issues and tasks."
+        icon={Wrench}
+      />
+      <div data-testid="page-actions" className={pageActionRowClassName}>
+        <LogMaintenanceLauncher context={context} className={pageActionButtonClassName} />
+        <ScheduleLauncher
+          vehicleId={vehicle.id}
+          today={view.today}
+          customTypes={customTypes}
+          label="Add schedule"
+          variant="outline"
+          className={pageActionButtonClassName}
+        />
+      </div>
+      <p data-testid="maintenance-odometer" className="mb-4 text-sm text-muted">
+        {view.odometer
+          ? `Distance status uses the latest odometer: ${formatKm(view.odometer.km)} · ${odometerProvenanceLabel(
+              view.odometer.provenance
+            )} · ${formatAbsoluteTime(view.odometer.measuredAt)}.`
+          : "No odometer reading is recorded, so distance status is unknown."}
+      </p>
+
+      <section aria-labelledby="schedules-heading">
+        <h2 id="schedules-heading" className="mb-3 text-lg font-semibold">
+          Schedules
+        </h2>
+        {view.active.length === 0 ? (
+          <Card data-testid="maintenance-empty">
+            <CardHeader>
+              <div>
+                <h3 className="font-semibold">No maintenance schedules yet</h3>
+                <p className="mt-1 text-sm text-muted">
+                  Create your first schedule with your own distance and/or time interval. MBoard
+                  ships no default intervals and never guesses when work was last done.
+                </p>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <ScheduleLauncher
+                vehicleId={vehicle.id}
+                today={view.today}
+                customTypes={customTypes}
+                label="Create the first schedule"
+              />
+            </CardContent>
+          </Card>
+        ) : (
+          <ul
+            className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3"
+            aria-label="Schedules by urgency"
+          >
+            {view.active.map((item) => (
+              <ScheduleCard
+                key={item.schedule.id}
+                view={item}
+                vehicleId={vehicle.id}
+                today={view.today}
+              />
+            ))}
+          </ul>
+        )}
+        {view.inactive.length > 0 ? (
+          <details className="mt-4">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-accent">
+              Inactive schedules ({view.inactive.length})
+            </summary>
+            <ul className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+              {view.inactive.map((item) => (
+                <ScheduleCard
+                  key={item.schedule.id}
+                  view={item}
+                  vehicleId={vehicle.id}
+                  today={view.today}
+                />
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </section>
+
+      <section id="action-items" aria-labelledby="action-items-heading" className="mt-8">
+        <h2 id="action-items-heading" className="mb-3 text-lg font-semibold">
+          Action items
+        </h2>
+        <Card className="p-4">
+          <ActionItemsPanel vehicleId={vehicle.id} items={rows} events={choices} />
+        </Card>
+      </section>
+
+      {events.length > 0 ? (
+        <section aria-labelledby="recent-service-heading" className="mt-8">
+          <h2 id="recent-service-heading" className="mb-3 text-lg font-semibold">
+            Recent service
+          </h2>
+          <ul className="divide-y divide-border rounded-xl border border-border">
+            {events.slice(0, 3).map((event) => (
+              <li key={event.id}>
+                <Link
+                  className="flex min-h-11 items-center px-3 text-sm text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  href={`/history?entry=event:${event.id}`}
+                >
+                  {eventChoiceLabel(event)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </>
   );
 }

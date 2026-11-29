@@ -69,3 +69,18 @@ Migration `0002_magical_bastion.sql` adds explicit application admission and exa
 ## Milestone 3 physical additions
 
 Migrations `0003`–`0009` add the BMW connection, authorization, provider-mode link, durable REST budget, independent sync claim/stream lease, telemetry history/latest/availability, and expiring external-operation claim structures. Migration `0003` is the Milestone 3 vehicle-identity migration: it removes nickname, requires a non-blank model, and preserves existing vehicle IDs, owner relationships, model values and odometer history. Migrations `0008`–`0009` add nullable source timestamps, bounded status/CBS storage, claim-bound authorization linking, and durable refresh/container operation claims. Development application advanced from migration journal id 8 to 10 with aggregate counts unchanged at two users, one vehicle and one odometer reading.
+
+## Milestone 5a physical additions
+
+Forward migration `0010_m5a_maintenance_history` adds six owner-scoped tables and four enums (`expense_category`, `action_item_kind`, `action_item_status`, `action_item_priority`) without altering existing tables or applied migrations. It seeds no rows.
+
+| Table | Key columns and constraints |
+|---|---|
+| `maintenance_custom_types` | `owner_id`, `name` (trimmed, 1–80); unique `(owner_id, lower(name))`; unique `(owner_id, id)` |
+| `maintenance_schedules` | `(owner_id, vehicle_id)` → vehicles; exactly one of `catalogue_key` (CHECK against the thirteen built-in keys) or `custom_type_id` (`(owner_id, custom_type_id)` → custom types); `interval_km` 1–1,000,000 and/or `interval_months` 1–600 (at least one); `active`; `notes` ≤ 2000; user-entered `baseline_on` (date) / `baseline_km` ≥ 0; partial unique indexes give one active schedule per vehicle and catalogue key or custom type; unique `(owner_id, vehicle_id, id)` |
+| `service_events` | completed events only; `(owner_id, vehicle_id)` → vehicles; `occurred_on` (local date ≥ 1900-01-01); `odometer_km` 0–9,999,999 nullable (event only, never odometer history); `performer` ≤ 120; `notes` ≤ 2000; unique `(owner_id, idempotency_key)`; unique `(owner_id, vehicle_id, id)` |
+| `service_event_work_items` | `(owner_id, vehicle_id, event_id)` → events ON DELETE CASCADE; `position` 0–49 unique per event; `description` 1–300; optional `(owner_id, vehicle_id, schedule_id)` → schedules (same vehicle only); `performed` |
+| `expenses` | `(owner_id, vehicle_id)` → vehicles; `occurred_on`; `category`; `amount_cents` 0–1,000,000,000 or null (unknown); `description` ≤ 200; optional `(owner_id, vehicle_id, event_id)` → events ON DELETE RESTRICT; unique `(owner_id, idempotency_key)` |
+| `action_items` | `(owner_id, vehicle_id)` → vehicles; `kind`, `title` 1–160, `status`, `priority`, `deadline_on`, `estimated_cost_cents` (planning only, never an expense), `notes` ≤ 2000; optional `(owner_id, vehicle_id, resolved_by_event_id)` → events ON DELETE RESTRICT and only when completed; `(status = completed) = (completed_at is not null)`; unique `(owner_id, idempotency_key)` |
+
+All six tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: custom types SELECT/INSERT; schedules SELECT/INSERT/UPDATE; events, expenses and action items SELECT/INSERT/UPDATE/DELETE; work items SELECT/INSERT/DELETE; USAGE on the four enums. Worker roles receive nothing (explicit REVOKE). Due status is computed on read; no schedule cycle, last-performed pointer or reminder state is stored. The logical `maintenance_types` default intervals, `maintenance_cycles`, expense allocations/status/estimates and event draft/quote status are intentionally not implemented in M5a.

@@ -117,7 +117,119 @@ try {
   process.stdout.write(
     "Verified guarded upgrade migration preflight, nickname removal, and relationship preservation.\n"
   );
+
+  await verifyMilestone5aUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
+}
+
+/**
+ * Milestone 5a upgrade: apply the applied history 0000–0009, seed synthetic vehicle, odometer
+ * and telemetry rows, then apply the current forward migrations and verify every row survives
+ * unchanged while the new maintenance tables arrive with forced RLS.
+ */
+async function verifyMilestone5aUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0009-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 9);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    const readingId = randomUUID();
+    const sampleId = randomUUID();
+    const descriptor = "vehicle.drivetrain.fuelSystem.remainingFuel";
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0009 Owner', 'upgrade-0009-owner@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query(
+      "insert into vehicles (id, owner_id, model, vin) values ($1, $2, 'Synthetic 0009 Model', 'WBAUPGRD000000009')",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into odometer_readings (id, owner_id, vehicle_id, km, measured_at, provenance, created_by_user_id) values ($1, $2, $3, 23456, '2026-02-01T10:00:00Z', 'manual', $2)",
+      [readingId, ownerId, vehicleId]
+    );
+    await pool.query(
+      "insert into telemetry_samples (id, owner_id, vehicle_id, provider_mode, descriptor, measured_at, received_at, normalized_value, canonical_unit, source, availability, dedup_key) values ($1, $2, $3, 'mock', $4, '2026-02-01T09:00:00Z', '2026-02-01T09:00:05Z', 21.5, 'litres', 'mock', 'available', 'synthetic-upgrade-0009')",
+      [sampleId, ownerId, vehicleId, descriptor]
+    );
+    await pool.query(
+      "insert into telemetry_latest (owner_id, vehicle_id, provider_mode, descriptor, sample_id, measured_at) values ($1, $2, 'mock', $3, $4, '2026-02-01T09:00:00Z')",
+      [ownerId, vehicleId, descriptor, sampleId]
+    );
+    const before = await pool.query<{ snapshot: string }>(
+      `select concat_ws('|',
+         (select row(v.id, v.owner_id, v.model, v.vin)::text from vehicles v where v.id = $1),
+         (select row(o.id, o.km, o.measured_at, o.provenance, o.review_status)::text from odometer_readings o where o.id = $2),
+         (select row(s.id, s.normalized_value, s.measured_at, s.availability)::text from telemetry_samples s where s.id = $3),
+         (select row(l.sample_id, l.measured_at)::text from telemetry_latest l where l.vehicle_id = $1)
+       ) as snapshot`,
+      [vehicleId, readingId, sampleId]
+    );
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const after = await pool.query<{ snapshot: string }>(
+      `select concat_ws('|',
+         (select row(v.id, v.owner_id, v.model, v.vin)::text from vehicles v where v.id = $1),
+         (select row(o.id, o.km, o.measured_at, o.provenance, o.review_status)::text from odometer_readings o where o.id = $2),
+         (select row(s.id, s.normalized_value, s.measured_at, s.availability)::text from telemetry_samples s where s.id = $3),
+         (select row(l.sample_id, l.measured_at)::text from telemetry_latest l where l.vehicle_id = $1)
+       ) as snapshot`,
+      [vehicleId, readingId, sampleId]
+    );
+    if (!before.rows[0]?.snapshot || before.rows[0].snapshot !== after.rows[0]?.snapshot)
+      throw new Error(
+        "Milestone 5a upgrade did not preserve vehicle, odometer and telemetry rows."
+      );
+    const forced = await pool.query<{ relname: string }>(
+      "select relname from pg_class where relname = any($1::text[]) and relrowsecurity and relforcerowsecurity",
+      [
+        [
+          "maintenance_custom_types",
+          "maintenance_schedules",
+          "service_events",
+          "service_event_work_items",
+          "expenses",
+          "action_items"
+        ]
+      ]
+    );
+    if (forced.rowCount !== 6)
+      throw new Error("Milestone 5a tables are missing or lack forced row-level security.");
+    const seeded = await pool.query<{ count: string }>(
+      "select (select count(*) from maintenance_schedules) + (select count(*) from service_events) + (select count(*) from expenses) + (select count(*) from action_items) + (select count(*) from maintenance_custom_types) as count"
+    );
+    if (seeded.rows[0]?.count !== "0")
+      throw new Error("Milestone 5a migration must not seed maintenance or history rows.");
+    process.stdout.write(
+      "Verified guarded 0009 → current upgrade: vehicle, odometer and telemetry rows preserved; maintenance tables empty with forced RLS.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
 }

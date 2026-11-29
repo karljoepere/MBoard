@@ -1,0 +1,1196 @@
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import type {
+  ActionItemCreateInput,
+  ActionItemFields,
+  ActionItemRecord,
+  CreatedResult,
+  CustomTypeRecord,
+  EventDeletion,
+  ExpenseCreateInput,
+  ExpenseFields,
+  ExpenseRecord,
+  MaintenanceCatalogueKey,
+  MaintenanceRepositoryPort,
+  MaintenanceResult,
+  MaintenanceScheduleRecord,
+  ScheduleCreateInput,
+  ScheduleUpdateInput,
+  ScheduleWorkItem,
+  ServiceEventCreateInput,
+  ServiceEventFields,
+  ServiceEventRecord,
+  WorkItemInput
+} from "@mboard/domain";
+
+import type { MBoardDatabase } from "./client";
+import {
+  actionItems,
+  auditRecords,
+  expenses,
+  maintenanceCustomTypes,
+  maintenanceSchedules,
+  serviceEventWorkItems,
+  serviceEvents,
+  vehicles
+} from "./schema";
+
+type Transaction = Parameters<Parameters<MBoardDatabase["transaction"]>[0]>[0];
+
+class ResultAbort<T> extends Error {
+  constructor(readonly result: MaintenanceResult<T>) {
+    super("Maintenance transaction aborted with a domain result.");
+  }
+}
+
+function databaseErrorDetails(error: unknown): { code?: string; constraint?: string } {
+  for (let current: unknown = error, depth = 0; current && depth < 4; depth += 1) {
+    if (typeof current === "object" && "code" in current && typeof current.code === "string")
+      return {
+        code: current.code,
+        ...("constraint" in current && typeof current.constraint === "string"
+          ? { constraint: current.constraint }
+          : {})
+      };
+    current = typeof current === "object" && "cause" in current ? current.cause : undefined;
+  }
+  return {};
+}
+
+const scheduleUniqueIndexes = new Set([
+  "maintenance_schedules_active_catalogue_unique",
+  "maintenance_schedules_active_custom_unique"
+]);
+
+async function ownerContext(tx: Transaction, ownerId: string): Promise<void> {
+  await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+}
+
+async function advisoryLock(tx: Transaction, key: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+}
+
+/** Share-locks the owner's active vehicle so a concurrent archive or identity change serializes. */
+async function lockActiveVehicle(
+  tx: Transaction,
+  ownerId: string,
+  vehicleId: string
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: vehicles.id })
+    .from(vehicles)
+    .where(
+      and(eq(vehicles.ownerId, ownerId), eq(vehicles.id, vehicleId), isNull(vehicles.archivedAt))
+    )
+    .for("share")
+    .limit(1);
+  return Boolean(row);
+}
+
+async function audit(
+  tx: Transaction,
+  input: {
+    ownerId: string;
+    vehicleId: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    safeSummary: string;
+  }
+): Promise<void> {
+  await tx.insert(auditRecords).values({ ...input, actorUserId: input.ownerId });
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+type ScheduleRow = typeof maintenanceSchedules.$inferSelect;
+
+function toScheduleRecord(row: ScheduleRow, customName: string | null): MaintenanceScheduleRecord {
+  return {
+    id: row.id,
+    ownerId: row.ownerId,
+    vehicleId: row.vehicleId,
+    type:
+      row.catalogueKey !== null
+        ? { kind: "catalogue", key: row.catalogueKey as MaintenanceCatalogueKey }
+        : { kind: "custom", customTypeId: row.customTypeId ?? "", name: customName ?? "Custom" },
+    intervalKm: row.intervalKm,
+    intervalMonths: row.intervalMonths,
+    baselineOn: row.baselineOn,
+    baselineKm: row.baselineKm,
+    active: row.active,
+    notes: row.notes,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  };
+}
+
+type ExpenseRow = typeof expenses.$inferSelect;
+
+function toExpenseRecord(row: ExpenseRow): ExpenseRecord {
+  return {
+    id: row.id,
+    ownerId: row.ownerId,
+    vehicleId: row.vehicleId,
+    occurredOn: row.occurredOn,
+    category: row.category,
+    amountCents: row.amountCents,
+    description: row.description,
+    eventId: row.eventId,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  };
+}
+
+type ActionItemRow = typeof actionItems.$inferSelect;
+
+function toActionItemRecord(row: ActionItemRow): ActionItemRecord {
+  return {
+    id: row.id,
+    ownerId: row.ownerId,
+    vehicleId: row.vehicleId,
+    kind: row.kind,
+    title: row.title,
+    status: row.status,
+    priority: row.priority,
+    deadlineOn: row.deadlineOn,
+    estimatedCostCents: row.estimatedCostCents,
+    notes: row.notes,
+    resolvedByEventId: row.resolvedByEventId,
+    completedAt: row.completedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  };
+}
+
+/**
+ * Owner-scoped maintenance and history persistence. Each method runs in one transaction with the
+ * transaction-local RLS owner context, explicit owner/vehicle predicates and composite keys, so a
+ * guessed or foreign identifier behaves exactly like a nonexistent one.
+ */
+export class MaintenanceRepository implements MaintenanceRepositoryPort {
+  constructor(private readonly db: MBoardDatabase) {}
+
+  private async inTransaction<T>(
+    ownerId: string,
+    work: (tx: Transaction) => Promise<MaintenanceResult<T>>
+  ): Promise<MaintenanceResult<T>> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        await ownerContext(tx, ownerId);
+        const result = await work(tx);
+        // Abort (roll back) on a domain failure so no partial write survives.
+        if (!result.ok) throw new ResultAbort(result);
+        return result;
+      });
+    } catch (error) {
+      if (error instanceof ResultAbort) return error.result as MaintenanceResult<T>;
+      const details = databaseErrorDetails(error);
+      if (
+        details.code === "23505" &&
+        details.constraint &&
+        scheduleUniqueIndexes.has(details.constraint)
+      )
+        return { ok: false, error: "duplicate_active_schedule" };
+      if (
+        details.code === "23505" &&
+        (details.constraint === "service_events_owner_idempotency_unique" ||
+          details.constraint === "expenses_owner_idempotency_unique" ||
+          details.constraint === "action_items_owner_idempotency_unique")
+      )
+        return { ok: false, error: "idempotency_conflict" };
+      throw error;
+    }
+  }
+
+  async listCustomTypes(ownerId: string): Promise<CustomTypeRecord[]> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      return tx
+        .select({ id: maintenanceCustomTypes.id, name: maintenanceCustomTypes.name })
+        .from(maintenanceCustomTypes)
+        .where(eq(maintenanceCustomTypes.ownerId, ownerId))
+        .orderBy(asc(maintenanceCustomTypes.name));
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Schedules
+
+  private async scheduleIn(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    scheduleId: string,
+    lock = false
+  ): Promise<MaintenanceScheduleRecord | null> {
+    const query = tx
+      .select({ schedule: maintenanceSchedules, customName: maintenanceCustomTypes.name })
+      .from(maintenanceSchedules)
+      .leftJoin(
+        maintenanceCustomTypes,
+        and(
+          eq(maintenanceCustomTypes.ownerId, maintenanceSchedules.ownerId),
+          eq(maintenanceCustomTypes.id, maintenanceSchedules.customTypeId)
+        )
+      )
+      .where(
+        and(
+          eq(maintenanceSchedules.ownerId, ownerId),
+          eq(maintenanceSchedules.vehicleId, vehicleId),
+          eq(maintenanceSchedules.id, scheduleId)
+        )
+      )
+      .limit(1);
+    const [row] = lock ? await query.for("update", { of: maintenanceSchedules }) : await query;
+    return row ? toScheduleRecord(row.schedule, row.customName) : null;
+  }
+
+  async listSchedules(ownerId: string, vehicleId: string): Promise<MaintenanceScheduleRecord[]> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      const rows = await tx
+        .select({ schedule: maintenanceSchedules, customName: maintenanceCustomTypes.name })
+        .from(maintenanceSchedules)
+        .leftJoin(
+          maintenanceCustomTypes,
+          and(
+            eq(maintenanceCustomTypes.ownerId, maintenanceSchedules.ownerId),
+            eq(maintenanceCustomTypes.id, maintenanceSchedules.customTypeId)
+          )
+        )
+        .where(
+          and(
+            eq(maintenanceSchedules.ownerId, ownerId),
+            eq(maintenanceSchedules.vehicleId, vehicleId)
+          )
+        )
+        .orderBy(asc(maintenanceSchedules.createdAt), asc(maintenanceSchedules.id));
+      return rows.map((row) => toScheduleRecord(row.schedule, row.customName));
+    });
+  }
+
+  async listScheduleWorkItems(ownerId: string, vehicleId: string): Promise<ScheduleWorkItem[]> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      return tx
+        .select({
+          scheduleId: serviceEventWorkItems.scheduleId,
+          performed: serviceEventWorkItems.performed,
+          eventId: serviceEvents.id,
+          occurredOn: serviceEvents.occurredOn,
+          odometerKm: serviceEvents.odometerKm
+        })
+        .from(serviceEventWorkItems)
+        .innerJoin(
+          serviceEvents,
+          and(
+            eq(serviceEvents.ownerId, serviceEventWorkItems.ownerId),
+            eq(serviceEvents.vehicleId, serviceEventWorkItems.vehicleId),
+            eq(serviceEvents.id, serviceEventWorkItems.eventId)
+          )
+        )
+        .where(
+          and(
+            eq(serviceEventWorkItems.ownerId, ownerId),
+            eq(serviceEventWorkItems.vehicleId, vehicleId),
+            isNotNull(serviceEventWorkItems.scheduleId)
+          )
+        );
+    });
+  }
+
+  private async activeDuplicate(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    type: { catalogueKey: string | null; customTypeId: string | null },
+    excludeId: string | null
+  ): Promise<boolean> {
+    const [row] = await tx
+      .select({ id: maintenanceSchedules.id })
+      .from(maintenanceSchedules)
+      .where(
+        and(
+          eq(maintenanceSchedules.ownerId, ownerId),
+          eq(maintenanceSchedules.vehicleId, vehicleId),
+          eq(maintenanceSchedules.active, true),
+          type.catalogueKey !== null
+            ? eq(maintenanceSchedules.catalogueKey, type.catalogueKey)
+            : eq(maintenanceSchedules.customTypeId, type.customTypeId ?? ""),
+          excludeId ? ne(maintenanceSchedules.id, excludeId) : undefined
+        )
+      )
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async createSchedule(
+    ownerId: string,
+    vehicleId: string,
+    input: ScheduleCreateInput
+  ): Promise<MaintenanceResult<MaintenanceScheduleRecord>> {
+    return this.inTransaction(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      await advisoryLock(tx, `${ownerId}:${vehicleId}:maintenance-schedules`);
+      let catalogueKey: string | null = null;
+      let customTypeId: string | null = null;
+      if (input.type.kind === "catalogue") catalogueKey = input.type.key;
+      else if (input.type.kind === "custom") {
+        const [owned] = await tx
+          .select({ id: maintenanceCustomTypes.id })
+          .from(maintenanceCustomTypes)
+          .where(
+            and(
+              eq(maintenanceCustomTypes.ownerId, ownerId),
+              eq(maintenanceCustomTypes.id, input.type.customTypeId)
+            )
+          )
+          .limit(1);
+        if (!owned) return { ok: false, error: "invalid_custom_type" };
+        customTypeId = owned.id;
+      } else {
+        const name = input.type.name.trim();
+        await advisoryLock(tx, `${ownerId}:maintenance-custom-types`);
+        const [existing] = await tx
+          .select({ id: maintenanceCustomTypes.id })
+          .from(maintenanceCustomTypes)
+          .where(
+            and(
+              eq(maintenanceCustomTypes.ownerId, ownerId),
+              sql`lower(${maintenanceCustomTypes.name}) = lower(${name})`
+            )
+          )
+          .limit(1);
+        if (existing) customTypeId = existing.id;
+        else {
+          const [created] = await tx
+            .insert(maintenanceCustomTypes)
+            .values({ ownerId, name })
+            .returning({ id: maintenanceCustomTypes.id });
+          if (!created) throw new Error("Custom type insert did not return a row.");
+          customTypeId = created.id;
+          await audit(tx, {
+            ownerId,
+            vehicleId,
+            action: "maintenance_custom_type.created",
+            entityType: "maintenance_custom_type",
+            entityId: created.id,
+            safeSummary: "Owner created a custom maintenance type."
+          });
+        }
+      }
+      if (await this.activeDuplicate(tx, ownerId, vehicleId, { catalogueKey, customTypeId }, null))
+        return { ok: false, error: "duplicate_active_schedule" };
+      const [row] = await tx
+        .insert(maintenanceSchedules)
+        .values({
+          ownerId,
+          vehicleId,
+          catalogueKey,
+          customTypeId,
+          intervalKm: input.intervalKm,
+          intervalMonths: input.intervalMonths,
+          notes: input.notes,
+          baselineOn: input.baselineOn,
+          baselineKm: input.baselineKm
+        })
+        .returning({ id: maintenanceSchedules.id });
+      if (!row) throw new Error("Schedule insert did not return a row.");
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "maintenance_schedule.created",
+        entityType: "maintenance_schedule",
+        entityId: row.id,
+        safeSummary:
+          input.baselineOn !== null || input.baselineKm !== null
+            ? "Owner created a maintenance schedule with a manual baseline."
+            : "Owner created a maintenance schedule."
+      });
+      const record = await this.scheduleIn(tx, ownerId, vehicleId, row.id);
+      if (!record) throw new Error("Created schedule could not be read back.");
+      return { ok: true, value: record };
+    });
+  }
+
+  async updateSchedule(
+    ownerId: string,
+    vehicleId: string,
+    scheduleId: string,
+    input: ScheduleUpdateInput
+  ): Promise<MaintenanceResult<MaintenanceScheduleRecord>> {
+    return this.inTransaction(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      await advisoryLock(tx, `${ownerId}:${vehicleId}:maintenance-schedules`);
+      const existing = await this.scheduleIn(tx, ownerId, vehicleId, scheduleId, true);
+      if (!existing) return { ok: false, error: "not_found" };
+      const type =
+        existing.type.kind === "catalogue"
+          ? { catalogueKey: existing.type.key, customTypeId: null }
+          : { catalogueKey: null, customTypeId: existing.type.customTypeId };
+      if (
+        input.active &&
+        !existing.active &&
+        (await this.activeDuplicate(tx, ownerId, vehicleId, type, scheduleId))
+      )
+        return { ok: false, error: "duplicate_active_schedule" };
+      await tx
+        .update(maintenanceSchedules)
+        .set({
+          intervalKm: input.intervalKm,
+          intervalMonths: input.intervalMonths,
+          notes: input.notes,
+          active: input.active,
+          baselineOn: input.baselineOn,
+          baselineKm: input.baselineKm,
+          updatedAt: new Date()
+        })
+        .where(
+          and(
+            eq(maintenanceSchedules.ownerId, ownerId),
+            eq(maintenanceSchedules.vehicleId, vehicleId),
+            eq(maintenanceSchedules.id, scheduleId)
+          )
+        );
+      const changes = [
+        existing.intervalKm !== input.intervalKm || existing.intervalMonths !== input.intervalMonths
+          ? "intervals"
+          : null,
+        existing.baselineOn !== input.baselineOn || existing.baselineKm !== input.baselineKm
+          ? input.baselineOn === null && input.baselineKm === null
+            ? "baseline cleared"
+            : "baseline set"
+          : null,
+        existing.active !== input.active ? (input.active ? "reactivated" : "deactivated") : null,
+        existing.notes !== input.notes ? "notes" : null
+      ].filter((change): change is string => change !== null);
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "maintenance_schedule.updated",
+        entityType: "maintenance_schedule",
+        entityId: scheduleId,
+        safeSummary: `Owner updated a maintenance schedule (${changes.length ? changes.join(", ") : "no changes"}).`
+      });
+      const record = await this.scheduleIn(tx, ownerId, vehicleId, scheduleId);
+      if (!record) throw new Error("Updated schedule could not be read back.");
+      return { ok: true, value: record };
+    });
+  }
+
+  private async schedulesBelong(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    workItems: readonly WorkItemInput[]
+  ): Promise<boolean> {
+    const ids = [
+      ...new Set(workItems.flatMap((item) => (item.scheduleId ? [item.scheduleId] : [])))
+    ];
+    if (ids.length === 0) return true;
+    const rows = await tx
+      .select({ id: maintenanceSchedules.id })
+      .from(maintenanceSchedules)
+      .where(
+        and(
+          eq(maintenanceSchedules.ownerId, ownerId),
+          eq(maintenanceSchedules.vehicleId, vehicleId),
+          inArray(maintenanceSchedules.id, ids)
+        )
+      );
+    return rows.length === ids.length;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Service events
+
+  private async eventsIn(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    eventId: string | null
+  ): Promise<ServiceEventRecord[]> {
+    const eventRows = await tx
+      .select()
+      .from(serviceEvents)
+      .where(
+        and(
+          eq(serviceEvents.ownerId, ownerId),
+          eq(serviceEvents.vehicleId, vehicleId),
+          eventId ? eq(serviceEvents.id, eventId) : undefined
+        )
+      )
+      .orderBy(
+        desc(serviceEvents.occurredOn),
+        desc(serviceEvents.createdAt),
+        desc(serviceEvents.id)
+      );
+    if (eventRows.length === 0) return [];
+    const ids = eventRows.map((row) => row.id);
+    const [workRows, expenseRows] = await Promise.all([
+      tx
+        .select()
+        .from(serviceEventWorkItems)
+        .where(
+          and(
+            eq(serviceEventWorkItems.ownerId, ownerId),
+            eq(serviceEventWorkItems.vehicleId, vehicleId),
+            inArray(serviceEventWorkItems.eventId, ids)
+          )
+        )
+        .orderBy(asc(serviceEventWorkItems.position)),
+      tx
+        .select()
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.ownerId, ownerId),
+            eq(expenses.vehicleId, vehicleId),
+            inArray(expenses.eventId, ids)
+          )
+        )
+        .orderBy(asc(expenses.occurredOn), asc(expenses.createdAt))
+    ]);
+    return eventRows.map((row) => ({
+      id: row.id,
+      ownerId: row.ownerId,
+      vehicleId: row.vehicleId,
+      occurredOn: row.occurredOn,
+      odometerKm: row.odometerKm,
+      performer: row.performer,
+      notes: row.notes,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      workItems: workRows
+        .filter((item) => item.eventId === row.id)
+        .map((item) => ({
+          id: item.id,
+          position: item.position,
+          description: item.description,
+          scheduleId: item.scheduleId,
+          performed: item.performed
+        })),
+      expenses: expenseRows.filter((expense) => expense.eventId === row.id).map(toExpenseRecord)
+    }));
+  }
+
+  async listEvents(ownerId: string, vehicleId: string): Promise<ServiceEventRecord[]> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      return this.eventsIn(tx, ownerId, vehicleId, null);
+    });
+  }
+
+  async findEvent(
+    ownerId: string,
+    vehicleId: string,
+    eventId: string
+  ): Promise<ServiceEventRecord | null> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      const [event] = await this.eventsIn(tx, ownerId, vehicleId, eventId);
+      return event ?? null;
+    });
+  }
+
+  private async insertWorkItems(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    eventId: string,
+    workItems: readonly WorkItemInput[]
+  ): Promise<void> {
+    if (workItems.length === 0) return;
+    await tx.insert(serviceEventWorkItems).values(
+      workItems.map((item, position) => ({
+        ownerId,
+        vehicleId,
+        eventId,
+        position,
+        description: item.description,
+        scheduleId: item.scheduleId,
+        performed: item.performed
+      }))
+    );
+  }
+
+  private async lockEvent(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    eventId: string
+  ): Promise<boolean> {
+    const [row] = await tx
+      .select({ id: serviceEvents.id })
+      .from(serviceEvents)
+      .where(
+        and(
+          eq(serviceEvents.ownerId, ownerId),
+          eq(serviceEvents.vehicleId, vehicleId),
+          eq(serviceEvents.id, eventId)
+        )
+      )
+      .for("update")
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async createEvent(
+    ownerId: string,
+    vehicleId: string,
+    input: ServiceEventCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ServiceEventRecord>>> {
+    return this.inTransaction<CreatedResult<ServiceEventRecord>>(ownerId, async (tx) => {
+      await advisoryLock(tx, `${ownerId}:idempotency:${input.idempotencyKey}`);
+      const [replay] = await tx
+        .select({ id: serviceEvents.id, vehicleId: serviceEvents.vehicleId })
+        .from(serviceEvents)
+        .where(
+          and(
+            eq(serviceEvents.ownerId, ownerId),
+            eq(serviceEvents.idempotencyKey, input.idempotencyKey)
+          )
+        )
+        .limit(1);
+      if (replay) {
+        if (replay.vehicleId !== vehicleId) return { ok: false, error: "idempotency_conflict" };
+        const [event] = await this.eventsIn(tx, ownerId, vehicleId, replay.id);
+        if (!event) throw new Error("Replayed event could not be read back.");
+        return { ok: true, value: { record: event, created: false } };
+      }
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      if (!(await this.schedulesBelong(tx, ownerId, vehicleId, input.workItems)))
+        return { ok: false, error: "invalid_schedule" };
+      const [event] = await tx
+        .insert(serviceEvents)
+        .values({
+          ownerId,
+          vehicleId,
+          occurredOn: input.occurredOn,
+          odometerKm: input.odometerKm,
+          performer: input.performer,
+          notes: input.notes,
+          idempotencyKey: input.idempotencyKey
+        })
+        .returning({ id: serviceEvents.id });
+      if (!event) throw new Error("Service event insert did not return a row.");
+      await this.insertWorkItems(tx, ownerId, vehicleId, event.id, input.workItems);
+      if (input.expense) {
+        const [expense] = await tx
+          .insert(expenses)
+          .values({
+            ownerId,
+            vehicleId,
+            occurredOn: input.occurredOn,
+            category: input.expense.category,
+            amountCents: input.expense.amountCents,
+            description: input.expense.description,
+            eventId: event.id,
+            idempotencyKey: input.idempotencyKey
+          })
+          .returning({ id: expenses.id });
+        if (!expense) throw new Error("Expense insert did not return a row.");
+        await audit(tx, {
+          ownerId,
+          vehicleId,
+          action: "expense.created",
+          entityType: "expense",
+          entityId: expense.id,
+          safeSummary:
+            input.expense.amountCents === null
+              ? "Owner recorded an expense with an unknown amount for a service event."
+              : "Owner recorded an expense for a service event."
+        });
+      }
+      const linked = input.workItems.filter((item) => item.performed && item.scheduleId).length;
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "service_event.created",
+        entityType: "service_event",
+        entityId: event.id,
+        safeSummary: `Owner recorded a service event with ${plural(input.workItems.length, "work item")} (${linked} performed against schedules).`
+      });
+      const [record] = await this.eventsIn(tx, ownerId, vehicleId, event.id);
+      if (!record) throw new Error("Created event could not be read back.");
+      return { ok: true, value: { record, created: true } };
+    });
+  }
+
+  async updateEvent(
+    ownerId: string,
+    vehicleId: string,
+    eventId: string,
+    input: ServiceEventFields
+  ): Promise<MaintenanceResult<ServiceEventRecord>> {
+    return this.inTransaction(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      if (!(await this.lockEvent(tx, ownerId, vehicleId, eventId)))
+        return { ok: false, error: "not_found" };
+      if (!(await this.schedulesBelong(tx, ownerId, vehicleId, input.workItems)))
+        return { ok: false, error: "invalid_schedule" };
+      await tx
+        .update(serviceEvents)
+        .set({
+          occurredOn: input.occurredOn,
+          odometerKm: input.odometerKm,
+          performer: input.performer,
+          notes: input.notes,
+          updatedAt: new Date()
+        })
+        .where(
+          and(
+            eq(serviceEvents.ownerId, ownerId),
+            eq(serviceEvents.vehicleId, vehicleId),
+            eq(serviceEvents.id, eventId)
+          )
+        );
+      await tx
+        .delete(serviceEventWorkItems)
+        .where(
+          and(
+            eq(serviceEventWorkItems.ownerId, ownerId),
+            eq(serviceEventWorkItems.vehicleId, vehicleId),
+            eq(serviceEventWorkItems.eventId, eventId)
+          )
+        );
+      await this.insertWorkItems(tx, ownerId, vehicleId, eventId, input.workItems);
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "service_event.updated",
+        entityType: "service_event",
+        entityId: eventId,
+        safeSummary: `Owner edited a service event (${plural(input.workItems.length, "work item")}).`
+      });
+      const [record] = await this.eventsIn(tx, ownerId, vehicleId, eventId);
+      if (!record) throw new Error("Updated event could not be read back.");
+      return { ok: true, value: record };
+    });
+  }
+
+  /**
+   * Deletes an event and its work items. Linked expenses are deleted with it only after explicit
+   * confirmation; resolved action items are unlinked, never deleted.
+   */
+  async deleteEvent(
+    ownerId: string,
+    vehicleId: string,
+    eventId: string,
+    confirmLinkedExpenseDeletion: boolean
+  ): Promise<MaintenanceResult<EventDeletion>> {
+    return this.inTransaction(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      if (!(await this.lockEvent(tx, ownerId, vehicleId, eventId)))
+        return { ok: false, error: "not_found" };
+      const linkedExpenses = await tx
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.ownerId, ownerId),
+            eq(expenses.vehicleId, vehicleId),
+            eq(expenses.eventId, eventId)
+          )
+        )
+        .for("update");
+      if (linkedExpenses.length > 0 && !confirmLinkedExpenseDeletion)
+        return { ok: false, error: "linked_expenses_confirmation_required" };
+      if (linkedExpenses.length > 0)
+        await tx
+          .delete(expenses)
+          .where(
+            and(
+              eq(expenses.ownerId, ownerId),
+              eq(expenses.vehicleId, vehicleId),
+              eq(expenses.eventId, eventId)
+            )
+          );
+      const unlinked = await tx
+        .update(actionItems)
+        .set({ resolvedByEventId: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(actionItems.ownerId, ownerId),
+            eq(actionItems.vehicleId, vehicleId),
+            eq(actionItems.resolvedByEventId, eventId)
+          )
+        )
+        .returning({ id: actionItems.id });
+      const removedWork = await tx
+        .delete(serviceEventWorkItems)
+        .where(
+          and(
+            eq(serviceEventWorkItems.ownerId, ownerId),
+            eq(serviceEventWorkItems.vehicleId, vehicleId),
+            eq(serviceEventWorkItems.eventId, eventId)
+          )
+        )
+        .returning({ id: serviceEventWorkItems.id });
+      await tx
+        .delete(serviceEvents)
+        .where(
+          and(
+            eq(serviceEvents.ownerId, ownerId),
+            eq(serviceEvents.vehicleId, vehicleId),
+            eq(serviceEvents.id, eventId)
+          )
+        );
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "service_event.deleted",
+        entityType: "service_event",
+        entityId: eventId,
+        safeSummary: `Owner deleted a service event with ${plural(removedWork.length, "work item")} and ${plural(linkedExpenses.length, "linked expense")}; ${plural(unlinked.length, "resolved action item")} unlinked.`
+      });
+      return {
+        ok: true,
+        value: { deletedExpenses: linkedExpenses.length, unlinkedActionItems: unlinked.length }
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Expenses
+
+  private async eventBelongs(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    eventId: string | null
+  ): Promise<boolean> {
+    if (eventId === null) return true;
+    const [row] = await tx
+      .select({ id: serviceEvents.id })
+      .from(serviceEvents)
+      .where(
+        and(
+          eq(serviceEvents.ownerId, ownerId),
+          eq(serviceEvents.vehicleId, vehicleId),
+          eq(serviceEvents.id, eventId)
+        )
+      )
+      .for("share")
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async listExpenses(ownerId: string, vehicleId: string): Promise<ExpenseRecord[]> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      const rows = await tx
+        .select()
+        .from(expenses)
+        .where(and(eq(expenses.ownerId, ownerId), eq(expenses.vehicleId, vehicleId)))
+        .orderBy(desc(expenses.occurredOn), desc(expenses.createdAt));
+      return rows.map(toExpenseRecord);
+    });
+  }
+
+  async createExpense(
+    ownerId: string,
+    vehicleId: string,
+    input: ExpenseCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ExpenseRecord>>> {
+    return this.inTransaction<CreatedResult<ExpenseRecord>>(ownerId, async (tx) => {
+      await advisoryLock(tx, `${ownerId}:idempotency:${input.idempotencyKey}`);
+      const [replay] = await tx
+        .select()
+        .from(expenses)
+        .where(
+          and(eq(expenses.ownerId, ownerId), eq(expenses.idempotencyKey, input.idempotencyKey))
+        )
+        .limit(1);
+      if (replay) {
+        if (replay.vehicleId !== vehicleId) return { ok: false, error: "idempotency_conflict" };
+        return { ok: true, value: { record: toExpenseRecord(replay), created: false } };
+      }
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      if (!(await this.eventBelongs(tx, ownerId, vehicleId, input.eventId)))
+        return { ok: false, error: "invalid_event" };
+      const [row] = await tx
+        .insert(expenses)
+        .values({
+          ownerId,
+          vehicleId,
+          occurredOn: input.occurredOn,
+          category: input.category,
+          amountCents: input.amountCents,
+          description: input.description,
+          eventId: input.eventId,
+          idempotencyKey: input.idempotencyKey
+        })
+        .returning();
+      if (!row) throw new Error("Expense insert did not return a row.");
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "expense.created",
+        entityType: "expense",
+        entityId: row.id,
+        safeSummary: `Owner recorded ${input.eventId ? "an event-linked" : "a standalone"} expense${input.amountCents === null ? " with an unknown amount" : ""}.`
+      });
+      return { ok: true, value: { record: toExpenseRecord(row), created: true } };
+    });
+  }
+
+  async updateExpense(
+    ownerId: string,
+    vehicleId: string,
+    expenseId: string,
+    input: ExpenseFields
+  ): Promise<MaintenanceResult<ExpenseRecord>> {
+    return this.inTransaction(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      const [existing] = await tx
+        .select()
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.ownerId, ownerId),
+            eq(expenses.vehicleId, vehicleId),
+            eq(expenses.id, expenseId)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!existing) return { ok: false, error: "not_found" };
+      if (!(await this.eventBelongs(tx, ownerId, vehicleId, input.eventId)))
+        return { ok: false, error: "invalid_event" };
+      const [row] = await tx
+        .update(expenses)
+        .set({ ...input, updatedAt: new Date() })
+        .where(
+          and(
+            eq(expenses.ownerId, ownerId),
+            eq(expenses.vehicleId, vehicleId),
+            eq(expenses.id, expenseId)
+          )
+        )
+        .returning();
+      if (!row) throw new Error("Expense update did not return a row.");
+      const changes = [
+        existing.amountCents !== input.amountCents ? "amount" : null,
+        existing.category !== input.category ? "category" : null,
+        existing.occurredOn !== input.occurredOn ? "date" : null,
+        existing.eventId !== input.eventId
+          ? input.eventId
+            ? "linked to an event"
+            : "unlinked"
+          : null,
+        existing.description !== input.description ? "description" : null
+      ].filter((change): change is string => change !== null);
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "expense.updated",
+        entityType: "expense",
+        entityId: expenseId,
+        safeSummary: `Owner edited an expense (${changes.length ? changes.join(", ") : "no changes"}).`
+      });
+      return { ok: true, value: toExpenseRecord(row) };
+    });
+  }
+
+  async deleteExpense(ownerId: string, vehicleId: string, expenseId: string): Promise<boolean> {
+    const result = await this.inTransaction<null>(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      const deleted = await tx
+        .delete(expenses)
+        .where(
+          and(
+            eq(expenses.ownerId, ownerId),
+            eq(expenses.vehicleId, vehicleId),
+            eq(expenses.id, expenseId)
+          )
+        )
+        .returning({ id: expenses.id, eventId: expenses.eventId });
+      if (!deleted[0]) return { ok: false, error: "not_found" };
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "expense.deleted",
+        entityType: "expense",
+        entityId: expenseId,
+        safeSummary: `Owner deleted ${deleted[0].eventId ? "an event-linked" : "a standalone"} expense.`
+      });
+      return { ok: true, value: null };
+    });
+    return result.ok;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Action items
+
+  async listActionItems(ownerId: string, vehicleId: string): Promise<ActionItemRecord[]> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      const rows = await tx
+        .select()
+        .from(actionItems)
+        .where(and(eq(actionItems.ownerId, ownerId), eq(actionItems.vehicleId, vehicleId)))
+        .orderBy(desc(actionItems.createdAt), desc(actionItems.id));
+      return rows.map(toActionItemRecord);
+    });
+  }
+
+  async createActionItem(
+    ownerId: string,
+    vehicleId: string,
+    input: ActionItemCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ActionItemRecord>>> {
+    return this.inTransaction<CreatedResult<ActionItemRecord>>(ownerId, async (tx) => {
+      await advisoryLock(tx, `${ownerId}:idempotency:${input.idempotencyKey}`);
+      const [replay] = await tx
+        .select()
+        .from(actionItems)
+        .where(
+          and(
+            eq(actionItems.ownerId, ownerId),
+            eq(actionItems.idempotencyKey, input.idempotencyKey)
+          )
+        )
+        .limit(1);
+      if (replay) {
+        if (replay.vehicleId !== vehicleId) return { ok: false, error: "idempotency_conflict" };
+        return { ok: true, value: { record: toActionItemRecord(replay), created: false } };
+      }
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      if (input.resolvedByEventId !== null && input.status !== "completed")
+        return { ok: false, error: "invalid_event" };
+      if (!(await this.eventBelongs(tx, ownerId, vehicleId, input.resolvedByEventId)))
+        return { ok: false, error: "invalid_event" };
+      const now = new Date();
+      const [row] = await tx
+        .insert(actionItems)
+        .values({
+          ownerId,
+          vehicleId,
+          kind: input.kind,
+          title: input.title,
+          status: input.status,
+          priority: input.priority,
+          deadlineOn: input.deadlineOn,
+          estimatedCostCents: input.estimatedCostCents,
+          notes: input.notes,
+          resolvedByEventId: input.resolvedByEventId,
+          idempotencyKey: input.idempotencyKey,
+          completedAt: input.status === "completed" ? now : null
+        })
+        .returning();
+      if (!row) throw new Error("Action item insert did not return a row.");
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "action_item.created",
+        entityType: "action_item",
+        entityId: row.id,
+        safeSummary: `Owner created ${input.kind === "issue" ? "an issue" : "a task"} action item.`
+      });
+      return { ok: true, value: { record: toActionItemRecord(row), created: true } };
+    });
+  }
+
+  async updateActionItem(
+    ownerId: string,
+    vehicleId: string,
+    itemId: string,
+    input: ActionItemFields
+  ): Promise<MaintenanceResult<ActionItemRecord>> {
+    return this.inTransaction(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      const [existing] = await tx
+        .select()
+        .from(actionItems)
+        .where(
+          and(
+            eq(actionItems.ownerId, ownerId),
+            eq(actionItems.vehicleId, vehicleId),
+            eq(actionItems.id, itemId)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!existing) return { ok: false, error: "not_found" };
+      if (input.resolvedByEventId !== null && input.status !== "completed")
+        return { ok: false, error: "invalid_event" };
+      if (!(await this.eventBelongs(tx, ownerId, vehicleId, input.resolvedByEventId)))
+        return { ok: false, error: "invalid_event" };
+      const now = new Date();
+      const [row] = await tx
+        .update(actionItems)
+        .set({
+          ...input,
+          completedAt: input.status === "completed" ? (existing.completedAt ?? now) : null,
+          updatedAt: now
+        })
+        .where(
+          and(
+            eq(actionItems.ownerId, ownerId),
+            eq(actionItems.vehicleId, vehicleId),
+            eq(actionItems.id, itemId)
+          )
+        )
+        .returning();
+      if (!row) throw new Error("Action item update did not return a row.");
+      const summary =
+        input.status === "completed" && existing.status !== "completed"
+          ? input.resolvedByEventId
+            ? "Owner completed an action item and linked a resolving event."
+            : "Owner completed an action item."
+          : existing.status === "completed" && input.status !== "completed"
+            ? "Owner reopened an action item."
+            : "Owner edited an action item.";
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "action_item.updated",
+        entityType: "action_item",
+        entityId: itemId,
+        safeSummary: summary
+      });
+      return { ok: true, value: toActionItemRecord(row) };
+    });
+  }
+
+  async deleteActionItem(ownerId: string, vehicleId: string, itemId: string): Promise<boolean> {
+    const result = await this.inTransaction<null>(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
+        return { ok: false, error: "not_found" };
+      const deleted = await tx
+        .delete(actionItems)
+        .where(
+          and(
+            eq(actionItems.ownerId, ownerId),
+            eq(actionItems.vehicleId, vehicleId),
+            eq(actionItems.id, itemId)
+          )
+        )
+        .returning({ id: actionItems.id });
+      if (!deleted[0]) return { ok: false, error: "not_found" };
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "action_item.deleted",
+        entityType: "action_item",
+        entityId: itemId,
+        safeSummary: "Owner deleted an action item."
+      });
+      return { ok: true, value: null };
+    });
+    return result.ok;
+  }
+}

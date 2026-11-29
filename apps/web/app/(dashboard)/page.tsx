@@ -1,7 +1,12 @@
-import { BatteryMedium, Fuel, Gauge, MapPin, Zap } from "lucide-react";
+import { BatteryMedium, Fuel, Gauge, MapPin, Settings2, Zap } from "lucide-react";
 import Link from "next/link";
 import type { OverviewVehicleModel } from "@mboard/domain";
 
+import {
+  OverviewActionItemsCard,
+  OverviewHistoryCard,
+  OverviewMaintenanceCard
+} from "@/components/maintenance/overview-sections";
 import { MetricCard } from "@/components/metric-card";
 import { OverviewAutoRefresh } from "@/components/overview-auto-refresh";
 import { OverviewHero } from "@/components/overview-hero";
@@ -19,7 +24,7 @@ import {
   shouldAutoRefresh
 } from "@/lib/overview-presentation";
 import { requirePrincipal } from "@/lib/server/session";
-import { overviewService } from "@/lib/server/services";
+import { maintenanceService, overviewService } from "@/lib/server/services";
 import { formatAbsoluteTime, formatAge } from "@/lib/time-format";
 
 function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
@@ -42,77 +47,60 @@ function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }
   );
 }
 
-function BatterySection({ model, now }: { model: OverviewVehicleModel; now: Date }) {
+type BatteryValue = {
+  label: string;
+  value: string;
+  detail: string;
+  accessibleDetail: string;
+  note?: string;
+};
+
+/** The battery values that exist, in display order; unavailable or unreported values are omitted. */
+function batteryValues(model: OverviewVehicleModel, now: Date): BatteryValue[] {
   const { batteryVoltage, batteryStateOfCharge, batteryCondition } = model.telemetry;
-  const anyValue = [batteryVoltage, batteryStateOfCharge, batteryCondition].some(
-    (field) => field.state === "available"
-  );
-  const voltage = presentField(batteryVoltage, (value) => formatQuantity(value, "V", 2), now);
+  const values: BatteryValue[] = [];
+  if (batteryVoltage.state === "available")
+    values.push({
+      label: "Voltage",
+      ...presentField(batteryVoltage, (value) => formatQuantity(value, "V", 2), now)
+    });
+  if (batteryStateOfCharge.state === "available")
+    values.push({
+      label: "State of charge",
+      ...presentField(batteryStateOfCharge, (value) => formatQuantity(value, "%", 1), now)
+    });
+  if (batteryCondition.state === "available")
+    values.push({
+      label: "Condition",
+      note: "No verified status mapping",
+      ...presentField(batteryCondition, (code) => `Unmapped code ${code}`, now)
+    });
+  return values;
+}
+
+/** Compact secondary card; it is not rendered at all when no battery value exists. */
+function BatteryCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
+  const values = batteryValues(model, now);
+  if (values.length === 0) return null;
   return (
-    <Card
-      data-testid="battery-section"
-      aria-label="12 V battery"
-      className="mt-2 min-w-0 p-3.5 sm:p-4"
-    >
-      <div className="flex items-center gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-          <BatteryMedium className="size-[18px]" aria-hidden="true" />
-        </span>
-        <h2 className="text-sm font-semibold">12 V battery</h2>
-      </div>
-      {!anyValue ? (
-        <p className="mt-2 text-xs text-muted">No battery measurement is available.</p>
-      ) : (
-        <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-3">
-          <div>
-            <dt className="text-muted">Voltage</dt>
-            <dd className="font-semibold">{voltage.value}</dd>
-            <dd className="text-[11px] text-muted">
-              <span aria-hidden="true">{voltage.detail}</span>
-              <span className="sr-only">{voltage.accessibleDetail}</span>
+    <Card data-testid="battery-section" aria-label="12 V battery" className="min-w-0 p-4">
+      <h2 className="flex items-center gap-2 text-sm font-semibold">
+        <BatteryMedium className="size-4 text-accent" aria-hidden="true" />
+        12 V battery
+      </h2>
+      <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        {values.map((entry) => (
+          <div key={entry.label} className="min-w-0">
+            <dt className="text-xs text-muted">{entry.label}</dt>
+            <dd className="font-semibold">{entry.value}</dd>
+            <dd className="break-words text-[11px] text-muted">
+              {entry.note ? `${entry.note} · ` : null}
+              <span aria-hidden="true">{entry.detail}</span>
+              <span className="sr-only">{entry.accessibleDetail}</span>
             </dd>
           </div>
-          {batteryStateOfCharge.state === "available"
-            ? (() => {
-                const soc = presentField(
-                  batteryStateOfCharge,
-                  (value) => formatQuantity(value, "%", 1),
-                  now
-                );
-                return (
-                  <div>
-                    <dt className="text-muted">State of charge</dt>
-                    <dd className="font-semibold">{soc.value}</dd>
-                    <dd className="text-[11px] text-muted">
-                      <span aria-hidden="true">{soc.detail}</span>
-                      <span className="sr-only">{soc.accessibleDetail}</span>
-                    </dd>
-                  </div>
-                );
-              })()
-            : null}
-          {batteryCondition.state === "available"
-            ? (() => {
-                const condition = presentField(
-                  batteryCondition,
-                  (code) => `Unmapped code ${code}`,
-                  now
-                );
-                return (
-                  <div>
-                    <dt className="text-muted">Condition</dt>
-                    <dd className="font-semibold">{condition.value}</dd>
-                    <dd className="text-[11px] text-muted">
-                      No verified status mapping ·{" "}
-                      <span aria-hidden="true">{condition.detail}</span>
-                      <span className="sr-only">{condition.accessibleDetail}</span>
-                    </dd>
-                  </div>
-                );
-              })()
-            : null}
-        </dl>
-      )}
+        ))}
+      </dl>
     </Card>
   );
 }
@@ -168,6 +156,7 @@ export default async function OverviewPage() {
 
   const now = new Date();
   const connected = model.health !== "none";
+  const maintenance = await maintenanceService.overview(principal, model.vehicle.id);
   const fuel = presentField(
     model.telemetry.fuelLitres,
     (value) => formatQuantity(value, "L", 1),
@@ -181,7 +170,29 @@ export default async function OverviewPage() {
 
   return (
     <>
-      <PageHeader title="Overview" description={overviewSubtitle(model)} />
+      <PageHeader
+        title="Overview"
+        description={overviewSubtitle(model)}
+        actions={
+          <>
+            <Link
+              className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              href="/settings"
+            >
+              <Settings2 className="size-4" aria-hidden="true" />
+              Manage vehicle
+            </Link>
+            {/* Desktop entry; phones use the "+" in the bottom navigation. */}
+            <QuickActionsMenu
+              vehicleId={model.vehicle.id}
+              triggerClassName="hidden min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
+            >
+              <Zap className="size-4" aria-hidden="true" />
+              Quick actions
+            </QuickActionsMenu>
+          </>
+        }
+      />
       <OverviewAutoRefresh enabled={shouldAutoRefresh(model.health)} />
       <OverviewHero vehicle={model.vehicle} modeLabel={modeBadgeLabel(model.mode)} />
       <ConnectionStatus model={model} />
@@ -200,7 +211,7 @@ export default async function OverviewPage() {
               icon={Fuel}
               label="Fuel"
               value={fuel.value}
-              subline={fuelPercentageLine(model.telemetry.fuelPercentage)}
+              subline={fuelPercentageLine(model.telemetry.fuelPercentage, now)}
               detail={fuel.detail}
               accessibleDetail={fuel.accessibleDetail}
             />
@@ -214,32 +225,18 @@ export default async function OverviewPage() {
           </>
         ) : null}
       </div>
-      {connected ? <BatterySection model={model} now={now} /> : null}
-      <Card className="mt-4">
-        <CardContent className="flex flex-col gap-3 p-5 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h2 className="font-semibold">Vehicle actions</h2>
-            <p className="mt-1 text-sm text-muted">
-              Vehicle identity and odometer history are managed in My Garage.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <QuickActionsMenu
-              vehicleId={model.vehicle.id}
-              triggerClassName="hidden min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
-            >
-              <Zap className="size-4" aria-hidden="true" />
-              Quick actions
-            </QuickActionsMenu>
-            <Link
-              className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm font-semibold text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href="/settings"
-            >
-              Manage vehicle and odometer
-            </Link>
-          </div>
-        </CardContent>
-      </Card>
+      {/*
+       * One secondary grid: two columns from the desktop breakpoint (1024 px), one on phones and
+       * tablets. Cards render only with content. Cards sharing a desktop row stretch to equal
+       * height (content stays top-aligned); in one column each keeps its natural height. The grid
+       * itself is hidden when no card renders.
+       */}
+      <div data-testid="overview-secondary" className="mt-3 grid gap-3 empty:hidden lg:grid-cols-2">
+        {maintenance ? <OverviewMaintenanceCard summary={maintenance} /> : null}
+        {connected ? <BatteryCard model={model} now={now} /> : null}
+        {maintenance ? <OverviewActionItemsCard summary={maintenance} /> : null}
+        {maintenance ? <OverviewHistoryCard summary={maintenance} /> : null}
+      </div>
     </>
   );
 }

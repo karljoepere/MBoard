@@ -47,10 +47,10 @@ export default defineConfig({
       }
     },
     {
-      // The tablet width exercises only the Milestone 4 Overview suite; the shell, security and
-      // workflow suites keep their established desktop/mobile accounts and coverage.
+      // The tablet width exercises only the Overview (M4) and maintenance/history (M5a) suites;
+      // the shell, security and workflow suites keep their established desktop/mobile accounts.
       name: "tablet",
-      testMatch: /overview\.spec\.ts$/,
+      testMatch: /(overview|maintenance)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         browserName: "chromium",

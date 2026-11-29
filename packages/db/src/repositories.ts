@@ -1,7 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { and, asc, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
-import type { ApplicationPrincipal, VehicleWrite } from "@mboard/domain";
+import {
+  VinPolicyError,
+  decideVinChange,
+  type ApplicationPrincipal,
+  type VehicleUpdateOptions,
+  type VehicleWrite
+} from "@mboard/domain";
 
 import type { MBoardDatabase } from "./client";
 import {
@@ -254,8 +260,32 @@ export class InvitationRepository {
   }
 }
 
+/**
+ * The VIN-lock rule, shared by the authoritative update check and the read-side lock status: a
+ * vehicle's VIN is verified and locked when it has any personal-mode BMW link row, enabled or
+ * disabled. Mock links never lock.
+ */
+function vinLockingLinks(ownerId: string) {
+  return and(eq(bmwVehicleLinks.ownerId, ownerId), eq(bmwVehicleLinks.providerMode, "personal"));
+}
+
 export class GarageRepository {
   constructor(private readonly db: MBoardDatabase) {}
+
+  /**
+   * IDs of the owner's vehicles whose VIN is locked, for presentation only (My Garage shows the VIN
+   * read-only). `update` re-checks the same rule inside its identity lock and stays authoritative.
+   */
+  async vinLockedVehicleIds(ownerId: string): Promise<string[]> {
+    const rows = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+      return tx
+        .selectDistinct({ vehicleId: bmwVehicleLinks.vehicleId })
+        .from(bmwVehicleLinks)
+        .where(vinLockingLinks(ownerId));
+    });
+    return rows.map((row) => row.vehicleId);
+  }
 
   async list(ownerId: string, includeArchived = false) {
     return this.db.transaction(async (tx) => {
@@ -311,15 +341,53 @@ export class GarageRepository {
     });
   }
 
-  async update(ownerId: string, vehicleId: string, input: VehicleWrite) {
+  /**
+   * Updates vehicle identity under the VIN policy: a VIN verified by any personal BMW link row
+   * (enabled or disabled) is locked, and changing an existing unverified VIN requires
+   * `confirmVinCorrection`. A rejected change throws `VinPolicyError` and writes nothing.
+   */
+  async update(
+    ownerId: string,
+    vehicleId: string,
+    input: VehicleWrite,
+    options: VehicleUpdateOptions = {}
+  ) {
     const [vehicle] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`${ownerId}:${vehicleId}:identity`}, 0))`
       );
+      const [current] = await tx
+        .select({ vin: vehicles.vin })
+        .from(vehicles)
+        .where(
+          and(
+            eq(vehicles.ownerId, ownerId),
+            eq(vehicles.id, vehicleId),
+            isNull(vehicles.archivedAt)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!current) return [];
+      const [personalLink] = await tx
+        .select({ id: bmwVehicleLinks.id })
+        .from(bmwVehicleLinks)
+        .where(and(vinLockingLinks(ownerId), eq(bmwVehicleLinks.vehicleId, vehicleId)))
+        .limit(1);
+      const decision = decideVinChange({
+        currentVin: current.vin,
+        requestedVin: input.vin,
+        hasPersonalBmwLink: Boolean(personalLink),
+        confirmVinCorrection: options.confirmVinCorrection === true
+      });
+      if (decision === "locked" || decision === "confirmation_required")
+        throw new VinPolicyError(decision);
+      // An unchanged decision keeps the stored VIN byte-for-byte (no case or whitespace drift).
+      const vin = decision === "unchanged" ? current.vin : input.vin;
       const updated = await tx
         .update(vehicles)
-        .set({ ...input, updatedAt: new Date() })
+        .set({ ...input, vin, updatedAt: new Date() })
         .where(
           and(
             eq(vehicles.ownerId, ownerId),
@@ -349,6 +417,16 @@ export class GarageRepository {
           entityId: vehicleId,
           safeSummary: "Owner updated vehicle identity fields."
         });
+        if (decision === "corrected")
+          await tx.insert(auditRecords).values({
+            ownerId,
+            actorUserId: ownerId,
+            vehicleId,
+            action: "vehicle.vin_corrected",
+            entityType: "vehicle",
+            entityId: vehicleId,
+            safeSummary: "Owner confirmed a VIN correction for the same, unverified vehicle."
+          });
       }
       return updated;
     });

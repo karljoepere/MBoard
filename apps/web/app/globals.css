@@ -12,6 +12,8 @@
   --color-sidebar: var(--sidebar);
   --color-surface: var(--surface);
   --color-surface-raised: var(--surface-raised);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --shadow-card: 0 18px 50px rgba(0, 0, 0, 0.18);
 }
 
@@ -27,6 +29,8 @@
   --sidebar: #090c10;
   --surface: #171a21;
   --surface-raised: #1c2028;
+  --success: #54b98a;
+  --warning: #d5a351;
 }
 
 * {

@@ -726,6 +726,327 @@ export const bmwRestBudgets = pgTable(
   ]
 );
 
+// Milestone 5a — maintenance and history. Every row is owner-scoped; vehicle children use
+// (owner_id, vehicle_id, ...) composite keys so a child can never point at another vehicle's row.
+
+/** Built-in, name-only catalogue keys. Labels live in `@mboard/domain`; no default intervals. */
+export const MAINTENANCE_CATALOGUE_KEYS = [
+  "engine_oil_filter",
+  "spark_plugs",
+  "brake_fluid",
+  "transmission_fluid",
+  "differential_oil",
+  "air_filter",
+  "cabin_filter",
+  "engine_coolant",
+  "auxiliary_coolant",
+  "belts_tensioners",
+  "brake_pads",
+  "brake_discs",
+  "other"
+] as const;
+
+export const expenseCategory = pgEnum("expense_category", [
+  "fuel",
+  "maintenance",
+  "repairs",
+  "wheels_tires",
+  "modifications",
+  "insurance",
+  "taxes_fees",
+  "detailing",
+  "track_days",
+  "other"
+]);
+export const actionItemKind = pgEnum("action_item_kind", ["issue", "task"]);
+export const actionItemStatus = pgEnum("action_item_status", ["open", "in_progress", "completed"]);
+export const actionItemPriority = pgEnum("action_item_priority", ["low", "medium", "high"]);
+
+export const maintenanceCustomTypes = pgTable(
+  "maintenance_custom_types",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    unique("maintenance_custom_types_owner_id_id_unique").on(table.ownerId, table.id),
+    uniqueIndex("maintenance_custom_types_owner_name_unique").on(
+      table.ownerId,
+      sql`lower(${table.name})`
+    ),
+    check(
+      "maintenance_custom_types_name_valid",
+      sql`length(btrim(${table.name})) between 1 and 80 and ${table.name} = btrim(${table.name})`
+    )
+  ]
+);
+
+export const maintenanceSchedules = pgTable(
+  "maintenance_schedules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    catalogueKey: text("catalogue_key"),
+    customTypeId: uuid("custom_type_id"),
+    intervalKm: integer("interval_km"),
+    intervalMonths: integer("interval_months"),
+    active: boolean("active").default(true).notNull(),
+    notes: text("notes"),
+    /** User-entered "last done" baseline; not a service event. */
+    baselineOn: date("baseline_on", { mode: "string" }),
+    baselineKm: integer("baseline_km"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "maintenance_schedules_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.customTypeId],
+      foreignColumns: [maintenanceCustomTypes.ownerId, maintenanceCustomTypes.id],
+      name: "maintenance_schedules_owner_custom_type_fk"
+    }).onDelete("restrict"),
+    unique("maintenance_schedules_owner_vehicle_id_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.id
+    ),
+    uniqueIndex("maintenance_schedules_active_catalogue_unique")
+      .on(table.ownerId, table.vehicleId, table.catalogueKey)
+      .where(sql`${table.active} and ${table.catalogueKey} is not null`),
+    uniqueIndex("maintenance_schedules_active_custom_unique")
+      .on(table.ownerId, table.vehicleId, table.customTypeId)
+      .where(sql`${table.active} and ${table.customTypeId} is not null`),
+    check(
+      "maintenance_schedules_one_type",
+      sql`(${table.catalogueKey} is null) <> (${table.customTypeId} is null)`
+    ),
+    check(
+      "maintenance_schedules_catalogue_key_valid",
+      sql`${table.catalogueKey} is null or ${table.catalogueKey} in (${sql.raw(
+        MAINTENANCE_CATALOGUE_KEYS.map((key) => `'${key}'`).join(", ")
+      )})`
+    ),
+    check(
+      "maintenance_schedules_interval_required",
+      sql`${table.intervalKm} is not null or ${table.intervalMonths} is not null`
+    ),
+    check(
+      "maintenance_schedules_interval_km_valid",
+      sql`${table.intervalKm} is null or ${table.intervalKm} between 1 and 1000000`
+    ),
+    check(
+      "maintenance_schedules_interval_months_valid",
+      sql`${table.intervalMonths} is null or ${table.intervalMonths} between 1 and 600`
+    ),
+    check(
+      "maintenance_schedules_baseline_km_valid",
+      sql`${table.baselineKm} is null or ${table.baselineKm} between 0 and 9999999`
+    ),
+    check(
+      "maintenance_schedules_notes_bounded",
+      sql`${table.notes} is null or length(${table.notes}) between 1 and 2000`
+    )
+  ]
+);
+
+/** Completed service events only; the odometer value is stored here, never in odometer history. */
+export const serviceEvents = pgTable(
+  "service_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    occurredOn: date("occurred_on", { mode: "string" }).notNull(),
+    odometerKm: integer("odometer_km"),
+    performer: text("performer"),
+    notes: text("notes"),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "service_events_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("service_events_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    unique("service_events_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    index("service_events_owner_vehicle_date_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.occurredOn
+    ),
+    check(
+      "service_events_odometer_valid",
+      sql`${table.odometerKm} is null or ${table.odometerKm} between 0 and 9999999`
+    ),
+    check(
+      "service_events_performer_bounded",
+      sql`${table.performer} is null or length(btrim(${table.performer})) between 1 and 120`
+    ),
+    check(
+      "service_events_notes_bounded",
+      sql`${table.notes} is null or length(${table.notes}) between 1 and 2000`
+    ),
+    check("service_events_date_plausible", sql`${table.occurredOn} >= date '1900-01-01'`)
+  ]
+);
+
+export const serviceEventWorkItems = pgTable(
+  "service_event_work_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    position: integer("position").notNull(),
+    description: text("description").notNull(),
+    scheduleId: uuid("schedule_id"),
+    performed: boolean("performed").default(true).notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.eventId],
+      foreignColumns: [serviceEvents.ownerId, serviceEvents.vehicleId, serviceEvents.id],
+      name: "service_event_work_items_owner_event_fk"
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.scheduleId],
+      foreignColumns: [
+        maintenanceSchedules.ownerId,
+        maintenanceSchedules.vehicleId,
+        maintenanceSchedules.id
+      ],
+      name: "service_event_work_items_owner_schedule_fk"
+    }).onDelete("restrict"),
+    unique("service_event_work_items_event_position_unique").on(
+      table.ownerId,
+      table.eventId,
+      table.position
+    ),
+    index("service_event_work_items_schedule_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.scheduleId
+    ),
+    check(
+      "service_event_work_items_description_valid",
+      sql`length(btrim(${table.description})) between 1 and 300`
+    ),
+    check("service_event_work_items_position_valid", sql`${table.position} between 0 and 49`)
+  ]
+);
+
+/** One row per payment. `amount_cents` null means unknown, never zero. Estimates are not stored. */
+export const expenses = pgTable(
+  "expenses",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    occurredOn: date("occurred_on", { mode: "string" }).notNull(),
+    category: expenseCategory("category").notNull(),
+    amountCents: integer("amount_cents"),
+    description: text("description"),
+    eventId: uuid("event_id"),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "expenses_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    // Deliberately RESTRICT: deleting an event must delete its expenses explicitly after
+    // confirmation; money rows are never removed by an implicit cascade.
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.eventId],
+      foreignColumns: [serviceEvents.ownerId, serviceEvents.vehicleId, serviceEvents.id],
+      name: "expenses_owner_event_fk"
+    }).onDelete("restrict"),
+    unique("expenses_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    index("expenses_owner_vehicle_date_idx").on(table.ownerId, table.vehicleId, table.occurredOn),
+    index("expenses_owner_event_idx").on(table.ownerId, table.vehicleId, table.eventId),
+    check(
+      "expenses_amount_valid",
+      sql`${table.amountCents} is null or ${table.amountCents} between 0 and 1000000000`
+    ),
+    check(
+      "expenses_description_bounded",
+      sql`${table.description} is null or length(btrim(${table.description})) between 1 and 200`
+    ),
+    check("expenses_date_plausible", sql`${table.occurredOn} >= date '1900-01-01'`)
+  ]
+);
+
+export const actionItems = pgTable(
+  "action_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    kind: actionItemKind("kind").notNull(),
+    title: text("title").notNull(),
+    status: actionItemStatus("status").default("open").notNull(),
+    priority: actionItemPriority("priority").default("medium").notNull(),
+    deadlineOn: date("deadline_on", { mode: "string" }),
+    /** An estimate for planning only; never an expense and never counted in costs. */
+    estimatedCostCents: integer("estimated_cost_cents"),
+    notes: text("notes"),
+    resolvedByEventId: uuid("resolved_by_event_id"),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    completedAt: utcTimestamp("completed_at"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "action_items_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    // RESTRICT: event deletion unlinks resolved items explicitly in the same transaction.
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.resolvedByEventId],
+      foreignColumns: [serviceEvents.ownerId, serviceEvents.vehicleId, serviceEvents.id],
+      name: "action_items_owner_resolving_event_fk"
+    }).onDelete("restrict"),
+    unique("action_items_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    index("action_items_owner_vehicle_status_idx").on(table.ownerId, table.vehicleId, table.status),
+    check("action_items_title_valid", sql`length(btrim(${table.title})) between 1 and 160`),
+    check(
+      "action_items_notes_bounded",
+      sql`${table.notes} is null or length(${table.notes}) between 1 and 2000`
+    ),
+    check(
+      "action_items_estimate_valid",
+      sql`${table.estimatedCostCents} is null or ${table.estimatedCostCents} between 0 and 1000000000`
+    ),
+    check(
+      "action_items_completion_consistent",
+      sql`(${table.status} = 'completed') = (${table.completedAt} is not null)`
+    ),
+    check(
+      "action_items_resolution_requires_completion",
+      sql`${table.resolvedByEventId} is null or ${table.status} = 'completed'`
+    )
+  ]
+);
+
 export const authSchema = {
   user: users,
   session: sessions,

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, expectSecondaryGrid, signIn } from "./helpers";
 
 function localInputValue(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -41,6 +41,22 @@ async function checkWidths(page: Page, testInfo: TestInfo, fixture: string) {
   if (original) await page.setViewportSize(original);
 }
 
+/** Header: a small "Manage vehicle" link everywhere; the Quick actions button only from md. */
+async function expectHeaderActions(page: Page, testInfo: TestInfo) {
+  const main = page.getByRole("main");
+  const header = page.getByTestId("page-header-actions");
+  const manage = header.getByRole("link", { name: "Manage vehicle", exact: true });
+  await expect(manage).toBeVisible();
+  await expect(manage).toHaveAttribute("href", "/settings");
+  await expect(main.getByRole("heading", { name: "Vehicle actions" })).toHaveCount(0);
+  await expect(main.getByRole("link", { name: "Manage vehicle and odometer" })).toHaveCount(0);
+  const desktopTrigger = header.getByRole("button", { name: "Quick actions", exact: true });
+  if (testInfo.project.name === "mobile") {
+    await expect(desktopTrigger).toBeHidden();
+    await expect(page.getByRole("button", { name: "Open quick actions" })).toBeVisible();
+  } else await expect(desktopTrigger).toBeVisible();
+}
+
 function quickActionsTrigger(page: Page, testInfo: TestInfo) {
   return testInfo.project.name === "mobile"
     ? page.getByRole("button", { name: "Open quick actions" })
@@ -63,9 +79,14 @@ async function expectQuickActionMenu(page: Page, testInfo: TestInfo) {
   );
   await expect(menu).not.toContainText(/approved milestones/);
   await expect(menu.getByRole("button", { name: /Record odometer/ })).toBeEnabled();
+  // M5a enables three record actions; the three later-milestone actions stay disabled.
+  for (const name of [/Log maintenance/, /Add expense/, /Add action item/])
+    await expect(menu.getByRole("button", { name })).toBeEnabled();
   const unavailable = menu.getByRole("button").filter({ hasText: /Available in Milestone \d+/ });
-  await expect(unavailable).toHaveCount(6);
+  await expect(unavailable).toHaveCount(3);
   for (const button of await unavailable.all()) await expect(button).toBeDisabled();
+  for (const name of [/Add refuel/, /Switch tire set/, /Add photo/])
+    await expect(unavailable.filter({ hasText: name })).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
@@ -82,6 +103,11 @@ test("empty garage keeps onboarding and disables Record odometer with a reason",
     const record = menu.getByRole("button", { name: /Record odometer/ });
     await expect(record).toBeDisabled();
     await expect(record).toContainText("Add or select a vehicle first");
+    for (const name of [/Log maintenance/, /Add expense/, /Add action item/]) {
+      const action = menu.getByRole("button", { name });
+      await expect(action).toBeDisabled();
+      await expect(action).toContainText("Add or select a vehicle first");
+    }
     await page.keyboard.press("Escape");
   }
   await checkWidths(page, testInfo, "empty");
@@ -103,7 +129,12 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(main).not.toContainText(
     /CarData|Synthetic mock|Next custom service|Active tire set/
   );
-  await expect(main.getByRole("link", { name: "Manage vehicle and odometer" })).toBeVisible();
+  await expectHeaderActions(page, testInfo);
+  // A manual vehicle without schedules: only the compact setup card, no battery card.
+  await expectSecondaryGrid(page, testInfo, ["overview-maintenance"]);
+  await expect(page.getByTestId("overview-maintenance")).toContainText(
+    "Set up maintenance schedules"
+  );
 
   await expectQuickActionMenu(page, testInfo);
 
@@ -158,11 +189,18 @@ test("mock connection shows synthetic labelling, three metrics and a secondary b
 
   const battery = page.getByTestId("battery-section");
   await expect(battery).toContainText("12.4 V");
+  // Compact: only the values that exist (the mock reports voltage only).
+  await expect(battery.locator("dt")).toHaveText(["Voltage"]);
   await expect(battery).not.toContainText("State of charge");
   await expect(battery).not.toContainText("Condition");
+  await expect(battery).not.toContainText("No battery measurement");
   const metricsBox = await page.getByTestId("primary-metrics").boundingBox();
   const batteryBox = await battery.boundingBox();
   expect((batteryBox?.y ?? 0) > (metricsBox?.y ?? 0) + (metricsBox?.height ?? 0) - 1).toBe(true);
+  await expectHeaderActions(page, testInfo);
+  await expectSecondaryGrid(page, testInfo, ["overview-maintenance", "battery-section"]);
+  // Each card is only as tall as its content: the one-value battery card stays compact.
+  expect(batteryBox?.height ?? 0).toBeLessThan(160);
 
   const boxes = await cards.evaluateAll((elements) =>
     elements.map((element) => {
