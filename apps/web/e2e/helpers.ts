@@ -43,6 +43,8 @@ const COLD_START_TIMEOUT = 60_000;
 export async function signIn(page: Page, email: string): Promise<void> {
   await page.goto("/login");
   const form = page.locator("form[data-ready]");
+  // Credentials must never be submittable into a URL, even by a native form submit.
+  await expect(form).toHaveAttribute("method", "post");
   await expect(form).toHaveAttribute("data-ready", "true", { timeout: COLD_START_TIMEOUT });
   const submit = page.getByRole("button", { name: "Sign in" });
   await expect(submit).toBeEnabled({ timeout: COLD_START_TIMEOUT });

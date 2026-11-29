@@ -27,6 +27,9 @@ export function LoginForm() {
 
   return (
     <form
+      // Defence in depth with the hydration guard below: even a native submit before React is
+      // interactive sends credentials in a request body, never in the URL.
+      method="post"
       className="space-y-4"
       data-ready={hydrated ? "true" : "false"}
       onSubmit={async (event) => {
