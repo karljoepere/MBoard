@@ -1,0 +1,349 @@
+/**
+ * Request shaping for the maintenance, history, expense and action-item forms. The server stays
+ * authoritative for validation, ownership, idempotency and constraints; these helpers only turn
+ * form text into the documented API bodies and interpret responses.
+ */
+import type {
+  ActionItemKind,
+  ActionItemPriority,
+  ActionItemStatus,
+  ExpenseCategory,
+  MaintenanceCatalogueKey
+} from "@mboard/domain";
+
+export type Parsed<T> = { ok: true; value: T } | { ok: false; message: string };
+
+/** Optional text: trimmed, empty means unknown (`null`). */
+export function optionalText(text: string): string | null {
+  const trimmed = text.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/** EUR text such as "149", "149.5" or "149,50" to cents; empty means unknown (`null`). */
+export function parseEuroInput(text: string): Parsed<number | null> {
+  const trimmed = text.trim().replace(",", ".");
+  if (trimmed === "") return { ok: true, value: null };
+  if (!/^\d{1,8}(\.\d{1,2})?$/.test(trimmed))
+    return { ok: false, message: "Enter an amount in euros, for example 149.90." };
+  return { ok: true, value: Math.round(Number(trimmed) * 100) };
+}
+
+/** Whole non-negative number or empty (`null`). */
+export function parseOptionalWhole(
+  text: string,
+  label: string,
+  minimum = 0
+): Parsed<number | null> {
+  const trimmed = text.trim();
+  if (trimmed === "") return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed) || Number(trimmed) < minimum || Number(trimmed) > 9_999_999)
+    return {
+      ok: false,
+      message: `${label} must be a whole number${minimum > 0 ? ` of at least ${minimum}` : ""}.`
+    };
+  return { ok: true, value: Number(trimmed) };
+}
+
+export type WorkItemDraft = {
+  key: string;
+  description: string;
+  /** `""` = free text (no schedule link). */
+  scheduleId: string;
+  performed: boolean;
+};
+
+export type ScheduleOption = { id: string; name: string };
+
+/** Names of the schedules this visit will reset: only performed work items linked to one. */
+export function schedulesToReset(
+  workItems: readonly WorkItemDraft[],
+  schedules: readonly ScheduleOption[]
+): string[] {
+  const names = new Map(schedules.map((schedule) => [schedule.id, schedule.name]));
+  const reset = new Set<string>();
+  for (const item of workItems)
+    if (item.performed && item.scheduleId && names.has(item.scheduleId))
+      reset.add(names.get(item.scheduleId) as string);
+  return [...reset];
+}
+
+export type ServiceEventDraft = {
+  occurredOn: string;
+  odometerKm: string;
+  performer: string;
+  notes: string;
+  workItems: WorkItemDraft[];
+};
+
+export type ServiceEventBody = {
+  occurredOn: string;
+  odometerKm: number | null;
+  performer: string | null;
+  notes: string | null;
+  workItems: Array<{ description: string; scheduleId: string | null; performed: boolean }>;
+};
+
+export function serviceEventBody(draft: ServiceEventDraft): Parsed<ServiceEventBody> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.occurredOn))
+    return { ok: false, message: "Enter the date of the work." };
+  const odometer = parseOptionalWhole(draft.odometerKm, "Odometer");
+  if (!odometer.ok) return odometer;
+  const workItems = draft.workItems
+    .map((item) => ({
+      description: item.description.trim(),
+      scheduleId: item.scheduleId === "" ? null : item.scheduleId,
+      performed: item.performed
+    }))
+    .filter((item) => item.description !== "");
+  if (workItems.length === 0)
+    return { ok: false, message: "Add at least one work item with a description." };
+  return {
+    ok: true,
+    value: {
+      occurredOn: draft.occurredOn,
+      odometerKm: odometer.value,
+      performer: optionalText(draft.performer),
+      notes: optionalText(draft.notes),
+      workItems
+    }
+  };
+}
+
+export type EventCostDraft = {
+  record: boolean;
+  category: ExpenseCategory;
+  amount: string;
+  description: string;
+};
+
+export function eventCreateBody(
+  draft: ServiceEventDraft,
+  cost: EventCostDraft,
+  idempotencyKey: string
+): Parsed<
+  ServiceEventBody & {
+    idempotencyKey: string;
+    expense: {
+      category: ExpenseCategory;
+      amountCents: number | null;
+      description: string | null;
+    } | null;
+  }
+> {
+  const event = serviceEventBody(draft);
+  if (!event.ok) return event;
+  if (!cost.record) return { ok: true, value: { ...event.value, idempotencyKey, expense: null } };
+  const amount = parseEuroInput(cost.amount);
+  if (!amount.ok) return amount;
+  return {
+    ok: true,
+    value: {
+      ...event.value,
+      idempotencyKey,
+      expense: {
+        category: cost.category,
+        amountCents: amount.value,
+        description: optionalText(cost.description)
+      }
+    }
+  };
+}
+
+export type ExpenseDraft = {
+  occurredOn: string;
+  category: ExpenseCategory;
+  amount: string;
+  description: string;
+  /** `""` = standalone. */
+  eventId: string;
+};
+
+export function expenseBody(draft: ExpenseDraft): Parsed<{
+  occurredOn: string;
+  category: ExpenseCategory;
+  amountCents: number | null;
+  description: string | null;
+  eventId: string | null;
+}> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.occurredOn))
+    return { ok: false, message: "Enter the payment date." };
+  const amount = parseEuroInput(draft.amount);
+  if (!amount.ok) return amount;
+  return {
+    ok: true,
+    value: {
+      occurredOn: draft.occurredOn,
+      category: draft.category,
+      amountCents: amount.value,
+      description: optionalText(draft.description),
+      eventId: draft.eventId === "" ? null : draft.eventId
+    }
+  };
+}
+
+export type ScheduleDraft = {
+  intervalKm: string;
+  intervalMonths: string;
+  notes: string;
+  baselineOn: string;
+  baselineKm: string;
+};
+
+export type ScheduleTypeDraft =
+  | { kind: "catalogue"; key: MaintenanceCatalogueKey }
+  | { kind: "custom"; customTypeId: string }
+  | { kind: "new_custom"; name: string };
+
+export function scheduleFieldsBody(draft: ScheduleDraft): Parsed<{
+  intervalKm: number | null;
+  intervalMonths: number | null;
+  notes: string | null;
+  baselineOn: string | null;
+  baselineKm: number | null;
+}> {
+  const intervalKm = parseOptionalWhole(draft.intervalKm, "Distance interval", 1);
+  if (!intervalKm.ok) return intervalKm;
+  const intervalMonths = parseOptionalWhole(draft.intervalMonths, "Time interval", 1);
+  if (!intervalMonths.ok) return intervalMonths;
+  if (intervalKm.value === null && intervalMonths.value === null)
+    return { ok: false, message: "Set a distance interval, a time interval, or both." };
+  if (intervalMonths.value !== null && intervalMonths.value > 600)
+    return { ok: false, message: "Time interval must be 600 months or less." };
+  const baselineKm = parseOptionalWhole(draft.baselineKm, "Baseline odometer");
+  if (!baselineKm.ok) return baselineKm;
+  const baselineOn = draft.baselineOn.trim();
+  return {
+    ok: true,
+    value: {
+      intervalKm: intervalKm.value,
+      intervalMonths: intervalMonths.value,
+      notes: optionalText(draft.notes),
+      baselineOn: baselineOn === "" ? null : baselineOn,
+      baselineKm: baselineKm.value
+    }
+  };
+}
+
+export function scheduleCreateBody(type: ScheduleTypeDraft, draft: ScheduleDraft) {
+  if (type.kind === "new_custom" && type.name.trim() === "")
+    return { ok: false, message: "Name the custom maintenance type." } as const;
+  const fields = scheduleFieldsBody(draft);
+  if (!fields.ok) return fields;
+  return {
+    ok: true,
+    value: {
+      type: type.kind === "new_custom" ? { kind: "new_custom", name: type.name.trim() } : type,
+      ...fields.value
+    }
+  } as const;
+}
+
+export type ActionItemDraft = {
+  kind: ActionItemKind;
+  title: string;
+  status: ActionItemStatus;
+  priority: ActionItemPriority;
+  deadlineOn: string;
+  estimatedCost: string;
+  notes: string;
+  /** `""` = no resolving event. */
+  resolvedByEventId: string;
+};
+
+export function actionItemBody(draft: ActionItemDraft): Parsed<{
+  kind: ActionItemKind;
+  title: string;
+  status: ActionItemStatus;
+  priority: ActionItemPriority;
+  deadlineOn: string | null;
+  estimatedCostCents: number | null;
+  notes: string | null;
+  resolvedByEventId: string | null;
+}> {
+  const title = draft.title.trim();
+  if (title === "") return { ok: false, message: "Give the action item a title." };
+  const estimate = parseEuroInput(draft.estimatedCost);
+  if (!estimate.ok) return estimate;
+  const resolvedByEventId = draft.resolvedByEventId === "" ? null : draft.resolvedByEventId;
+  if (resolvedByEventId !== null && draft.status !== "completed")
+    return { ok: false, message: "Only a completed item can be linked to a resolving event." };
+  return {
+    ok: true,
+    value: {
+      kind: draft.kind,
+      title,
+      status: draft.status,
+      priority: draft.priority,
+      deadlineOn: draft.deadlineOn.trim() === "" ? null : draft.deadlineOn.trim(),
+      estimatedCostCents: estimate.value,
+      notes: optionalText(draft.notes),
+      resolvedByEventId
+    }
+  };
+}
+
+export type SendResult<T> =
+  | { ok: true; status: number; data: T; duplicate: boolean }
+  | { ok: false; status: number; code: string; message: string };
+
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+/** Sends a same-origin JSON request and normalizes the documented `{ data } | { error }` shape. */
+export async function sendJson<T>(
+  url: string,
+  method: "POST" | "PATCH" | "DELETE",
+  body?: unknown,
+  fetchImplementation: FetchLike = fetch
+): Promise<SendResult<T>> {
+  let response: Response;
+  try {
+    response = await fetchImplementation(url, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    });
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      code: "network",
+      message: "The request could not be sent. Check your connection and try again."
+    };
+  }
+  const payload = (await response.json().catch(() => null)) as {
+    data?: T;
+    meta?: { duplicate?: boolean };
+    error?: { code?: string; message?: string };
+  } | null;
+  if (!response.ok) {
+    const code = payload?.error?.code ?? "error";
+    const message =
+      response.status === 401
+        ? "Sign in again to continue."
+        : response.status === 404
+          ? "This record or vehicle is no longer available."
+          : code === "invalid_request"
+            ? "Check the highlighted fields and try again."
+            : (payload?.error?.message ?? "The change could not be saved. Try again.");
+    return { ok: false, status: response.status, code, message };
+  }
+  return {
+    ok: true,
+    status: response.status,
+    data: payload?.data as T,
+    duplicate: payload?.meta?.duplicate === true
+  };
+}
+
+export function vehicleApiPath(vehicleId: string, ...segments: string[]): string {
+  return [
+    "/api/v1/vehicles",
+    encodeURIComponent(vehicleId),
+    ...segments.map(encodeURIComponent)
+  ].join("/");
+}
+
+export function newIdempotencyKey(): string {
+  return crypto.randomUUID();
+}

@@ -5,6 +5,7 @@ import {
   connectionHealthLabel,
   connectionStatusLine,
   fuelPercentageLine,
+  hasAnyTelemetryValue,
   modeBadgeLabel,
   overviewSubtitle,
   presentField,
@@ -245,5 +246,67 @@ describe("field and fuel percentage presentation", () => {
       "≈ 25 % · estimated from tank capacity"
     );
     expect(fuelPercentageLine({ kind: "none" })).toBeNull();
+  });
+
+  it("shows a reported percentage's own age and Tallinn time when given the current time", () => {
+    const percentAt = new Date("2026-11-28T09:09:31Z");
+    expect(
+      fuelPercentageLine(
+        { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "bmw" },
+        now
+      )
+    ).toBe("42 % · BMW-reported · 5 h ago · 28 Nov 2026, 11:09");
+    expect(
+      fuelPercentageLine(
+        { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "mock" },
+        now
+      )
+    ).toBe("42 % · reported by synthetic mock · 5 h ago · 28 Nov 2026, 11:09");
+    // An estimate has no measurement of its own, so it never gains a time.
+    expect(fuelPercentageLine({ kind: "estimated", percent: 25 }, now)).toBe(
+      "≈ 25 % · estimated from tank capacity"
+    );
+  });
+});
+
+describe("retained telemetry values", () => {
+  const empty = {
+    fuelLitres: { state: "no_data" },
+    fuelPercentage: { kind: "none" },
+    rangeKm: { state: "no_data" },
+    batteryVoltage: { state: "no_data" },
+    batteryStateOfCharge: { state: "no_data" },
+    batteryCondition: { state: "no_data" }
+  } as const;
+
+  it("counts an available reported fuel percentage as a retained value", () => {
+    expect(hasAnyTelemetryValue(vehicleModel({ telemetry: empty }))).toBe(false);
+    const withPercent = vehicleModel({
+      telemetry: {
+        ...empty,
+        fuelPercentage: { kind: "reported", percent: 30, measuredAt, provenance: "bmw" }
+      }
+    });
+    expect(hasAnyTelemetryValue(withPercent)).toBe(true);
+    expect(
+      connectionStatusLine(
+        vehicleModel({
+          health: "disconnected",
+          connection: {
+            historicalSince: disconnectedAt,
+            inactiveReason: "connection_disconnected"
+          },
+          telemetry: withPercent.telemetry
+        })
+      )
+    ).toMatch(/showing last received values$/);
+    // An estimate is derived from litres, not received, so on its own it does not count.
+    expect(
+      hasAnyTelemetryValue(
+        vehicleModel({
+          telemetry: { ...empty, fuelPercentage: { kind: "estimated", percent: 20 } }
+        })
+      )
+    ).toBe(false);
   });
 });

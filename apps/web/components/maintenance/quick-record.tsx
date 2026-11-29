@@ -1,0 +1,172 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+import { FormDialog } from "@/components/maintenance/form-dialog";
+import {
+  LogMaintenanceForm,
+  type LogMaintenanceContext
+} from "@/components/maintenance/log-maintenance-form";
+import {
+  ActionItemForm,
+  ExpenseForm,
+  type EventChoice
+} from "@/components/maintenance/record-forms";
+import { vehicleApiPath } from "@/lib/client/maintenance-forms";
+import {
+  eventChoices,
+  logContextFromView,
+  type MaintenanceViewLike
+} from "@/lib/maintenance-context";
+
+export type QuickRecordKind = "maintenance" | "expense" | "action";
+
+type LoadState =
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "ready"; context: LogMaintenanceContext; events: EventChoice[] };
+
+/** Loads the selected vehicle's active schedules, latest odometer and events for a quick form. */
+function useRecordContext(vehicleId: string): LoadState {
+  const [state, setState] = useState<LoadState>({ kind: "loading" });
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [viewResponse, eventsResponse] = await Promise.all([
+          fetch(vehicleApiPath(vehicleId, "maintenance-schedules")),
+          fetch(vehicleApiPath(vehicleId, "service-events"))
+        ]);
+        if (!viewResponse.ok || !eventsResponse.ok) throw new Error("load failed");
+        const view = ((await viewResponse.json()) as { data: MaintenanceViewLike }).data;
+        const events = (
+          (await eventsResponse.json()) as {
+            data: Array<{
+              id: string;
+              occurredOn: string;
+              workItems: Array<{ description: string }>;
+            }>;
+          }
+        ).data;
+        if (!cancelled)
+          setState({
+            kind: "ready",
+            context: logContextFromView(view),
+            events: eventChoices(events)
+          });
+      } catch {
+        if (!cancelled)
+          setState({
+            kind: "error",
+            message: "The vehicle's schedules could not be loaded. Close and try again."
+          });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vehicleId]);
+  return state;
+}
+
+const TITLES: Record<QuickRecordKind, { title: string; description: string }> = {
+  maintenance: {
+    title: "Log maintenance",
+    description:
+      "Record completed work as one service event. Only performed work linked to a schedule resets it."
+  },
+  expense: {
+    title: "Add expense",
+    description:
+      "One payment. Leave the amount empty if it is unknown; estimates are never expenses."
+  },
+  action: {
+    title: "Add action item",
+    description:
+      "An issue or task for this vehicle. Its estimated cost is never counted as an expense."
+  }
+};
+
+function QuickRecordBody({
+  kind,
+  vehicleId,
+  onSaved
+}: {
+  kind: QuickRecordKind;
+  vehicleId: string;
+  onSaved: (message: string) => void;
+}) {
+  const state = useRecordContext(vehicleId);
+  if (state.kind === "loading")
+    return (
+      <p className="mt-5 text-sm text-muted" role="status">
+        Loading the vehicle&apos;s schedules…
+      </p>
+    );
+  if (state.kind === "error")
+    return (
+      <p className="mt-5 text-sm text-danger" role="alert">
+        {state.message}
+      </p>
+    );
+  if (kind === "maintenance")
+    return (
+      <LogMaintenanceForm context={state.context} mode={{ kind: "create" }} onSaved={onSaved} />
+    );
+  if (kind === "expense")
+    return (
+      <ExpenseForm
+        vehicleId={vehicleId}
+        today={state.context.today}
+        events={state.events}
+        onSaved={onSaved}
+      />
+    );
+  return <ActionItemForm vehicleId={vehicleId} events={state.events} onSaved={onSaved} />;
+}
+
+export function QuickRecordDialog({
+  kind,
+  vehicleId,
+  session,
+  onOpenChange,
+  onCloseAutoFocus
+}: {
+  kind: QuickRecordKind | null;
+  vehicleId: string;
+  session: number;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const router = useRouter();
+  const [announcement, setAnnouncement] = useState("");
+  const copy = TITLES[kind ?? "maintenance"];
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {announcement}
+      </span>
+      <FormDialog
+        open={kind !== null}
+        onOpenChange={onOpenChange}
+        title={copy.title}
+        description={copy.description}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        {kind ? (
+          <QuickRecordBody
+            key={`${kind}-${session}`}
+            kind={kind}
+            vehicleId={vehicleId}
+            onSaved={(message) => {
+              setAnnouncement(message);
+              onOpenChange(false);
+              router.refresh();
+            }}
+          />
+        ) : null}
+      </FormDialog>
+    </>
+  );
+}

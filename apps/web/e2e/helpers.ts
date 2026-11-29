@@ -5,6 +5,12 @@ export const e2ePassword = "E2E-synthetic-password-123";
 
 export function accountEmail(
   kind:
+    | "m5-actions"
+    | "m5-attacker"
+    | "m5-history"
+    | "m5-maintenance"
+    | "m5-victim"
+    | "m5-vin"
     | "isolation-attacker"
     | "isolation-owner"
     | "odometer"

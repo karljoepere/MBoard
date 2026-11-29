@@ -58,11 +58,15 @@ function inactiveLabel(model: OverviewVehicleModel): string {
   return since ? `Disconnected ${since}` : "Disconnected";
 }
 
-function hasAnyTelemetryValue(model: OverviewVehicleModel): boolean {
+/** Any retained value, including an available BMW-reported fuel percentage. */
+export function hasAnyTelemetryValue(model: OverviewVehicleModel): boolean {
   const { fuelLitres, rangeKm, batteryVoltage, batteryStateOfCharge, batteryCondition } =
     model.telemetry;
-  return [fuelLitres, rangeKm, batteryVoltage, batteryStateOfCharge, batteryCondition].some(
-    (field) => field.state === "available"
+  return (
+    model.telemetry.fuelPercentage.kind === "reported" ||
+    [fuelLitres, rangeKm, batteryVoltage, batteryStateOfCharge, batteryCondition].some(
+      (field) => field.state === "available"
+    )
   );
 }
 
@@ -160,13 +164,21 @@ export function presentField<T>(
   }
 }
 
-/** Sub-line for the fuel card; never shows both a reported and an estimated percentage. */
-export function fuelPercentageLine(percentage: FuelPercentage): string | null {
+/**
+ * Sub-line for the fuel card; never shows both a reported and an estimated percentage. With
+ * `now`, a reported percentage also shows its own age and measurement time, which can differ
+ * from the litres measurement shown on the card.
+ */
+export function fuelPercentageLine(percentage: FuelPercentage, now?: Date): string | null {
   switch (percentage.kind) {
-    case "reported":
-      return `${numberFormatters[1].format(percentage.percent)} % · ${
+    case "reported": {
+      const reported = `${numberFormatters[1].format(percentage.percent)} % · ${
         percentage.provenance === "mock" ? "reported by synthetic mock" : "BMW-reported"
       }`;
+      return now
+        ? `${reported} · ${formatAge(percentage.measuredAt, now)} · ${formatAbsoluteTime(percentage.measuredAt)}`
+        : reported;
+    }
     case "estimated":
       return `≈ ${percentage.percent} % · estimated from tank capacity`;
     case "none":

@@ -17,11 +17,12 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M2 — identity, database, tenant isolation | Approved, CI/manual verification passed, merged through [PR #2](https://github.com/karljoepere/MBoard/pull/2) | `047d225` |
 | M3 — BMW CarData | Approved after reviews, owner-only live acceptance, final corrections and CI; merged through [PR #3](https://github.com/karljoepere/MBoard/pull/3) | Feature `0e769692aca698c8be1c7e9caebd8f99ee5d83b5`; merged `main` `d66018e64f3efce23c2351f80f38da7a3c6d8294` |
 | Handoff/safeguards | Claude Code continuation docs and local safeguards merged through [PR #4](https://github.com/karljoepere/MBoard/pull/4) | Current `main` `333b8392b0a7a193ae78b43ecc0c9c601f26f87a` |
-| M4 — Overview | Implemented on `feat/m4-overview` from `333b839` (`cc9da06` plus the M4 review-correction commit), pushed; PR and merge pending owner approval | See `docs/PROGRESS.md` and ADR-014 |
+| M4 — Overview | Approved and merged through [PR #5](https://github.com/karljoepere/MBoard/pull/5); line-ending normalization chore merged through [PR #6](https://github.com/karljoepere/MBoard/pull/6) | Current `main` `710e2db7634fc630bf4737fc342531d9626305ae` |
+| M5a — Maintenance & History core | Implemented on `feat/m5a-maintenance-history` from `710e2db`; not committed; awaiting owner review | See `docs/PROGRESS.md` and ADR-015 |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
-All eleven routes exist, but most post-M3 feature pages remain honest placeholders or partial foundations. Overview is not yet the final M4 product. Maintenance, history, tires, fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
+All eleven routes exist. Overview (M4) is complete; Maintenance and History have their M5a core (pending review). Attachments/import (M5b), tires, fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
 
 The successful M3 GitHub Actions run is [46151222176](https://github.com/karljoepere/MBoard/actions/runs/46151222176).
 
@@ -43,7 +44,7 @@ Direct versions are pinned in tracked manifests and the lockfile. The establishe
 
 Server services derive `ownerId` from the authenticated principal. Repositories combine explicit owner predicates, composite tenant keys, transaction-local RLS context, and scoped worker privileges. The migration owner is never an application runtime. Database claims, generation leases, token-version compare-and-swap, and connection-first locking coordinate work without Redis.
 
-Migrations `0000` through `0009` in `packages/db/migrations` are applied history. Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
+Migrations `0000` through `0009` in `packages/db/migrations` are applied history; M5a adds forward migration `0010_m5a_maintenance_history` (see `docs/PROGRESS.md` for its development application status). Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
 
 ## D. Local development environment
 
@@ -149,11 +150,11 @@ Reference map:
 - `docs/WORKFLOWS.md`: user interaction flows.
 - `docs/ROADMAP.md`: milestone boundaries and sequencing.
 - `docs/SECURITY.md`: tenant, auth, privacy, provider, and deployment boundaries.
-- `docs/adr/ADR-010` through `ADR-014`: implemented architecture decisions.
+- `docs/adr/ADR-010` through `ADR-015`: implemented architecture decisions (ADR-015: maintenance and history model, pending review).
 
 ## J. Milestone 4 — Overview
 
-M4 is implemented on `feat/m4-overview` per the owner-approved prompt and awaits owner review (see `docs/PROGRESS.md`, UI_SPECIFICATION §01 and ADR-014). It adds a typed domain `OverviewService`/`OverviewReadPort`, a db `OverviewReadRepository`, per-field telemetry states, connection health with PostgreSQL-time lease evaluation, disconnected history, three primary metrics with reported/estimated fuel percentage, a secondary battery section, odometer-only manual vehicles, a working "Record odometer" quick action, visibility-gated refresh, and a shared Europe/Tallinn formatter. No migration or dependency was added. Personal-mode health and history are synthetic-tested only; no live BMW request was made.
+M4 was approved and merged through PR #5 (see `docs/PROGRESS.md`, UI_SPECIFICATION §01 and ADR-014). It adds a typed domain `OverviewService`/`OverviewReadPort`, a db `OverviewReadRepository`, per-field telemetry states, connection health with PostgreSQL-time lease evaluation, disconnected history, three primary metrics with reported/estimated fuel percentage, a secondary battery section, odometer-only manual vehicles, a working "Record odometer" quick action, visibility-gated refresh, and a shared Europe/Tallinn formatter. No migration or dependency was added. Personal-mode health and history are synthetic-tested only; no live BMW request was made.
 
 The original live-test observations that shaped M4 are retained for reference:
 
@@ -170,10 +171,15 @@ The original live-test observations that shaped M4 are retained for reference:
 
 The owner must resolve product presentation, refresh cadence, per-field thresholds, tank-capacity source/override, disconnected-history behavior, and which partial sections belong in M4. Do not implement later milestone storage merely to fill Overview cards, and do not fabricate statistics.
 
+## J2. Milestone 5a — Maintenance & History core
+
+M5a is implemented on `feat/m5a-maintenance-history` (branched from `710e2db`, not yet committed) per the owner-approved prompt and awaits owner review. It adds forward migration `0010_m5a_maintenance_history` (six owner-scoped, forced-RLS tables; web grants only, worker none), the pure due-status domain (`packages/domain/src/maintenance.ts`), `MaintenanceService` and `MaintenanceRepository`, vehicle-scoped `/api/v1` routes, the Maintenance and History pages, Overview sections, three enabled quick actions and the server-enforced VIN policy. Read ADR-015 for the model and `docs/PROGRESS.md` for the verification record, the development-schema check and the `mboard_dev` migration status. No attachments, uploads, import, CBS UI, reminders, tires, fuel or statistics work is included, and no maintenance data is seeded for any user.
+
 ## K. Remaining roadmap
 
-- M4: real/mock Overview and freshness presentation.
-- M5: canonical Maintenance + History, expenses, work/action items, attachments, schedules/CBS, and import-draft review.
+- M4: real/mock Overview and freshness presentation (merged).
+- M5a: maintenance catalogue/custom types, schedules with baseline, computed-on-read due status, service events, work items, expenses, action items, History, Overview sections, quick actions and the VIN policy (implemented, pending review).
+- M5b: private file storage and attachments on events, expenses and action items, then the owner-authorized guided import. CBS UI is deferred until descriptor data is verified; reminder delivery is M11.
 - M6: tire sets, usage periods, switching, and known/unknown mileage coverage.
 - M7: manual fuel records, candidate matching/deduplication, consumption, and a separately verified price-provider/logo strategy.
 - M8: coverage-aware statistics and expenses derived from canonical records.

@@ -1,9 +1,10 @@
 import "server-only";
 
-import { BmwService, OverviewService, VehicleService } from "@mboard/domain";
+import { BmwService, MaintenanceService, OverviewService, VehicleService } from "@mboard/domain";
 import {
   BmwConnectionRepository,
   GarageRepository,
+  MaintenanceRepository,
   OdometerRepository,
   OverviewReadRepository,
   TelemetryRepository
@@ -20,6 +21,12 @@ export const overviewService = new OverviewService(
   garageRepository,
   odometerRepository,
   new OverviewReadRepository(database.db)
+);
+
+export const maintenanceService = new MaintenanceService(
+  garageRepository,
+  odometerRepository,
+  new MaintenanceRepository(database.db)
 );
 
 export const bmwConnectionRepository = new BmwConnectionRepository(database.db);

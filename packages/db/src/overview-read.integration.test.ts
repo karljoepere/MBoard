@@ -602,22 +602,41 @@ describe("Overview read model against real PostgreSQL", () => {
     expect(snapshot.link?.leaseActive).toBe(false);
   });
 
-  it("reports a link disabled by a VIN change as inactive, not as an owner disconnect", async () => {
-    const updated = await runtimeGarage.update(owners.lease, vehiclesByOwner.lease, {
-      registrationNumber: null,
-      vin: "WBAMVERV000000009",
-      model: "Synthetic lease",
-      chassis: null,
-      modelYear: null,
-      engine: null,
-      fuelType: null,
-      preferredFuelGrade: null,
-      fuelTankLiters: null,
-      acquiredOn: null,
-      acquisitionKm: null,
-      acquisitionPriceEurCents: null
-    });
-    expect(updated).not.toBeNull();
+  it("reports a link disabled while its connection is not disconnected as inactive", async () => {
+    // M5a: a BMW-verified VIN is locked, so the production garage update now rejects the VIN
+    // change that previously disabled this link and leaves the link enabled.
+    await expect(
+      runtimeGarage.update(
+        owners.lease,
+        vehiclesByOwner.lease,
+        {
+          registrationNumber: null,
+          vin: "WBAMVERV000000009",
+          model: "Synthetic lease",
+          chassis: null,
+          modelYear: null,
+          engine: null,
+          fuelType: null,
+          preferredFuelGrade: null,
+          fuelTankLiters: null,
+          acquiredOn: null,
+          acquisitionKm: null,
+          acquisitionPriceEurCents: null
+        },
+        { confirmVinCorrection: true }
+      )
+    ).rejects.toMatchObject({ name: "VinPolicyError", decision: "locked" });
+    const [stillEnabled] = await administrative.db
+      .select({ enabled: bmwVehicleLinks.enabled })
+      .from(bmwVehicleLinks)
+      .where(eq(bmwVehicleLinks.vehicleId, vehiclesByOwner.lease));
+    expect(stillEnabled?.enabled).toBe(true);
+    // The retained defense-in-depth path (a link disabled without an owner disconnect) still
+    // yields the inactive read-model state.
+    await administrative.db
+      .update(bmwVehicleLinks)
+      .set({ enabled: false, updatedAt: new Date() })
+      .where(eq(bmwVehicleLinks.vehicleId, vehiclesByOwner.lease));
     const model = await overviewService.forVehicle(principal(owners.lease), vehiclesByOwner.lease);
     expect(model).toMatchObject({
       mode: "personal",

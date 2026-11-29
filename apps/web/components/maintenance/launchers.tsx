@@ -1,0 +1,248 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useRef, useState, type ReactNode } from "react";
+
+import { FormDialog } from "@/components/maintenance/form-dialog";
+import {
+  LogMaintenanceForm,
+  type LogMaintenanceContext
+} from "@/components/maintenance/log-maintenance-form";
+import {
+  ActionItemForm,
+  ExpenseForm,
+  ScheduleForm,
+  type EventChoice
+} from "@/components/maintenance/record-forms";
+import { Button } from "@/components/ui/button";
+import type {
+  ActionItemDraft,
+  ExpenseDraft,
+  ScheduleDraft,
+  ServiceEventDraft
+} from "@/lib/client/maintenance-forms";
+
+type ButtonVariant = "default" | "outline" | "subtle" | "ghost";
+
+/** A button that opens a form dialog, refreshes the page on success and announces the result. */
+function Launcher({
+  label,
+  variant = "default",
+  size,
+  title,
+  description,
+  children
+}: {
+  label: ReactNode;
+  variant?: ButtonVariant;
+  size?: "sm" | "default";
+  title: string;
+  description: string;
+  children: (onSaved: (message: string) => void) => ReactNode;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [session, setSession] = useState(0);
+  const [message, setMessage] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <Button
+        ref={trigger}
+        type="button"
+        variant={variant}
+        {...(size ? { size } : {})}
+        onClick={() => {
+          setMessage("");
+          setSession((value) => value + 1);
+          setOpen(true);
+        }}
+      >
+        {label}
+      </Button>
+      <span role="status" className="sr-only">
+        {message}
+      </span>
+      <FormDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={title}
+        description={description}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          trigger.current?.focus();
+        }}
+      >
+        <div key={session}>
+          {children((saved) => {
+            setMessage(saved);
+            setOpen(false);
+            router.refresh();
+          })}
+        </div>
+      </FormDialog>
+    </>
+  );
+}
+
+export function LogMaintenanceLauncher({
+  context,
+  label = "Log maintenance",
+  variant
+}: {
+  context: LogMaintenanceContext;
+  label?: string;
+  variant?: ButtonVariant;
+}) {
+  return (
+    <Launcher
+      label={label}
+      {...(variant ? { variant } : {})}
+      title="Log maintenance"
+      description="Record completed work as one service event. Only performed work linked to a schedule resets it."
+    >
+      {(onSaved) => (
+        <LogMaintenanceForm context={context} mode={{ kind: "create" }} onSaved={onSaved} />
+      )}
+    </Launcher>
+  );
+}
+
+export function EditEventLauncher({
+  context,
+  eventId,
+  initial
+}: {
+  context: LogMaintenanceContext;
+  eventId: string;
+  initial: ServiceEventDraft;
+}) {
+  return (
+    <Launcher
+      label="Edit event"
+      variant="outline"
+      size="sm"
+      title="Edit service event"
+      description="Correct the event. Schedules recalculate automatically from the corrected record."
+    >
+      {(onSaved) => (
+        <LogMaintenanceForm
+          context={context}
+          mode={{ kind: "edit", eventId, initial }}
+          onSaved={onSaved}
+        />
+      )}
+    </Launcher>
+  );
+}
+
+export function ExpenseLauncher({
+  vehicleId,
+  today,
+  events,
+  initial,
+  label = "Add expense",
+  variant,
+  size
+}: {
+  vehicleId: string;
+  today: string;
+  events: EventChoice[];
+  initial?: { id?: string; draft: ExpenseDraft };
+  label?: string;
+  variant?: ButtonVariant;
+  size?: "sm" | "default";
+}) {
+  return (
+    <Launcher
+      label={label}
+      {...(variant ? { variant } : {})}
+      {...(size ? { size } : {})}
+      title={initial?.id ? "Edit expense" : "Add expense"}
+      description="One payment. Leave the amount empty if it is unknown; estimates are never expenses."
+    >
+      {(onSaved) => (
+        <ExpenseForm
+          vehicleId={vehicleId}
+          today={today}
+          events={events}
+          {...(initial ? { initial } : {})}
+          onSaved={onSaved}
+        />
+      )}
+    </Launcher>
+  );
+}
+
+export function ActionItemLauncher({
+  vehicleId,
+  events,
+  initial,
+  label = "Add action item",
+  variant,
+  size
+}: {
+  vehicleId: string;
+  events: EventChoice[];
+  initial?: { id: string; draft: ActionItemDraft };
+  label?: string;
+  variant?: ButtonVariant;
+  size?: "sm" | "default";
+}) {
+  return (
+    <Launcher
+      label={label}
+      {...(variant ? { variant } : {})}
+      {...(size ? { size } : {})}
+      title={initial ? "Edit action item" : "Add action item"}
+      description="An issue or task for this vehicle. Its estimated cost is never counted as an expense."
+    >
+      {(onSaved) => (
+        <ActionItemForm
+          vehicleId={vehicleId}
+          events={events}
+          {...(initial ? { initial } : {})}
+          onSaved={onSaved}
+        />
+      )}
+    </Launcher>
+  );
+}
+
+export function ScheduleLauncher({
+  vehicleId,
+  today,
+  customTypes,
+  existing,
+  label,
+  variant,
+  size
+}: {
+  vehicleId: string;
+  today: string;
+  customTypes: Array<{ id: string; name: string }>;
+  existing?: { id: string; name: string; active: boolean; draft: ScheduleDraft };
+  label: string;
+  variant?: ButtonVariant;
+  size?: "sm" | "default";
+}) {
+  return (
+    <Launcher
+      label={label}
+      {...(variant ? { variant } : {})}
+      {...(size ? { size } : {})}
+      title={existing ? `Edit ${existing.name}` : "Add maintenance schedule"}
+      description="Your own interval. MBoard ships no default intervals; whichever threshold comes first applies."
+    >
+      {(onSaved) => (
+        <ScheduleForm
+          vehicleId={vehicleId}
+          today={today}
+          customTypes={customTypes}
+          {...(existing ? { existing } : {})}
+          onSaved={onSaved}
+        />
+      )}
+    </Launcher>
+  );
+}

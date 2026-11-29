@@ -1,0 +1,450 @@
+import {
+  DEFAULT_HISTORY_FILTER,
+  buildHistory,
+  compareCalendarDates,
+  compareDueUrgency,
+  evaluateDueStatus,
+  localCalendarDate,
+  maintenanceTypeName,
+  performedWorkForSchedule,
+  selectOpenActionItems,
+  selectOverviewMaintenance,
+  type ActionItemKind,
+  type ActionItemPriority,
+  type ActionItemRecord,
+  type ActionItemStatus,
+  type ExpenseCategory,
+  type ExpenseRecord,
+  type HistoryEntry,
+  type HistoryFilter,
+  type HistoryView,
+  type MaintenanceCatalogueKey,
+  type MaintenanceScheduleRecord,
+  type OverviewMaintenanceSection,
+  type ScheduleStatusView,
+  type ScheduleWorkItem,
+  type ServiceEventRecord
+} from "./maintenance";
+import type {
+  ApplicationPrincipal,
+  GarageRepositoryPort,
+  OdometerRepositoryPort,
+  VehicleRecord
+} from "./vehicle-service";
+
+export type ScheduleTypeInput =
+  | { kind: "catalogue"; key: MaintenanceCatalogueKey }
+  | { kind: "custom"; customTypeId: string }
+  | { kind: "new_custom"; name: string };
+
+export type ScheduleFields = {
+  intervalKm: number | null;
+  intervalMonths: number | null;
+  notes: string | null;
+  baselineOn: string | null;
+  baselineKm: number | null;
+};
+
+export type ScheduleCreateInput = ScheduleFields & { type: ScheduleTypeInput };
+export type ScheduleUpdateInput = ScheduleFields & { active: boolean };
+
+export type WorkItemInput = {
+  description: string;
+  scheduleId: string | null;
+  performed: boolean;
+};
+
+export type ServiceEventFields = {
+  occurredOn: string;
+  odometerKm: number | null;
+  performer: string | null;
+  notes: string | null;
+  workItems: WorkItemInput[];
+};
+
+export type EventExpenseInput = {
+  category: ExpenseCategory;
+  amountCents: number | null;
+  description: string | null;
+};
+
+export type ServiceEventCreateInput = ServiceEventFields & {
+  idempotencyKey: string;
+  /** At most one payment recorded with the event; `null` records no expense. */
+  expense: EventExpenseInput | null;
+};
+
+export type ExpenseFields = {
+  occurredOn: string;
+  category: ExpenseCategory;
+  amountCents: number | null;
+  description: string | null;
+  eventId: string | null;
+};
+
+export type ExpenseCreateInput = ExpenseFields & { idempotencyKey: string };
+
+export type ActionItemFields = {
+  kind: ActionItemKind;
+  title: string;
+  status: ActionItemStatus;
+  priority: ActionItemPriority;
+  deadlineOn: string | null;
+  estimatedCostCents: number | null;
+  notes: string | null;
+  resolvedByEventId: string | null;
+};
+
+export type ActionItemCreateInput = ActionItemFields & { idempotencyKey: string };
+
+export type MaintenanceErrorCode =
+  | "not_found"
+  | "future_date"
+  | "invalid_schedule"
+  | "invalid_custom_type"
+  | "invalid_event"
+  | "duplicate_active_schedule"
+  | "idempotency_conflict"
+  | "linked_expenses_confirmation_required";
+
+export type MaintenanceResult<T> =
+  { ok: true; value: T } | { ok: false; error: MaintenanceErrorCode };
+
+export type CreatedResult<T> = { record: T; created: boolean };
+
+export type EventDeletion = { deletedExpenses: number; unlinkedActionItems: number };
+
+export type CustomTypeRecord = { id: string; name: string };
+
+/**
+ * Owner-scoped persistence for maintenance and history. Every method sets the transaction-local
+ * RLS owner context, filters by owner and vehicle explicitly, and treats foreign or unknown IDs
+ * exactly like nonexistent ones.
+ */
+export interface MaintenanceRepositoryPort {
+  listCustomTypes(ownerId: string): Promise<CustomTypeRecord[]>;
+  listSchedules(ownerId: string, vehicleId: string): Promise<MaintenanceScheduleRecord[]>;
+  listScheduleWorkItems(ownerId: string, vehicleId: string): Promise<ScheduleWorkItem[]>;
+  createSchedule(
+    ownerId: string,
+    vehicleId: string,
+    input: ScheduleCreateInput
+  ): Promise<MaintenanceResult<MaintenanceScheduleRecord>>;
+  updateSchedule(
+    ownerId: string,
+    vehicleId: string,
+    scheduleId: string,
+    input: ScheduleUpdateInput
+  ): Promise<MaintenanceResult<MaintenanceScheduleRecord>>;
+  listEvents(ownerId: string, vehicleId: string): Promise<ServiceEventRecord[]>;
+  findEvent(
+    ownerId: string,
+    vehicleId: string,
+    eventId: string
+  ): Promise<ServiceEventRecord | null>;
+  createEvent(
+    ownerId: string,
+    vehicleId: string,
+    input: ServiceEventCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ServiceEventRecord>>>;
+  updateEvent(
+    ownerId: string,
+    vehicleId: string,
+    eventId: string,
+    input: ServiceEventFields
+  ): Promise<MaintenanceResult<ServiceEventRecord>>;
+  deleteEvent(
+    ownerId: string,
+    vehicleId: string,
+    eventId: string,
+    confirmLinkedExpenseDeletion: boolean
+  ): Promise<MaintenanceResult<EventDeletion>>;
+  listExpenses(ownerId: string, vehicleId: string): Promise<ExpenseRecord[]>;
+  createExpense(
+    ownerId: string,
+    vehicleId: string,
+    input: ExpenseCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ExpenseRecord>>>;
+  updateExpense(
+    ownerId: string,
+    vehicleId: string,
+    expenseId: string,
+    input: ExpenseFields
+  ): Promise<MaintenanceResult<ExpenseRecord>>;
+  deleteExpense(ownerId: string, vehicleId: string, expenseId: string): Promise<boolean>;
+  listActionItems(ownerId: string, vehicleId: string): Promise<ActionItemRecord[]>;
+  createActionItem(
+    ownerId: string,
+    vehicleId: string,
+    input: ActionItemCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ActionItemRecord>>>;
+  updateActionItem(
+    ownerId: string,
+    vehicleId: string,
+    itemId: string,
+    input: ActionItemFields
+  ): Promise<MaintenanceResult<ActionItemRecord>>;
+  deleteActionItem(ownerId: string, vehicleId: string, itemId: string): Promise<boolean>;
+}
+
+export type MaintenanceView = {
+  vehicle: Pick<VehicleRecord, "id" | "model">;
+  /** Canonical latest applicable odometer (manual or BMW) used for distance status. */
+  odometer: { km: number; measuredAt: Date; provenance: "manual" | "bmw" } | null;
+  today: string;
+  active: ScheduleStatusView[];
+  inactive: ScheduleStatusView[];
+};
+
+export type OverviewMaintenanceSummary = {
+  maintenance: OverviewMaintenanceSection;
+  openActionItems: ActionItemRecord[];
+  recentHistory: HistoryEntry[];
+};
+
+const notFound = { ok: false, error: "not_found" } as const;
+const futureDate = { ok: false, error: "future_date" } as const;
+
+export class MaintenanceService {
+  constructor(
+    private readonly garage: GarageRepositoryPort,
+    private readonly odometer: OdometerRepositoryPort,
+    private readonly repository: MaintenanceRepositoryPort,
+    private readonly clock: () => Date = () => new Date()
+  ) {}
+
+  /** Today's local calendar date in Europe/Tallinn. */
+  today(): string {
+    return localCalendarDate(this.clock());
+  }
+
+  private notInFuture(...dates: Array<string | null>): boolean {
+    const today = this.today();
+    return dates.every((date) => date === null || compareCalendarDates(date, today) <= 0);
+  }
+
+  /** Owned vehicle; mutations additionally require it to be active (not archived). */
+  private async ownedVehicle(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    forMutation: boolean
+  ): Promise<VehicleRecord | null> {
+    const vehicle = await this.garage.find(principal.userId, vehicleId);
+    if (!vehicle || vehicle.ownerId !== principal.userId) return null;
+    if (forMutation && vehicle.archivedAt !== null) return null;
+    return vehicle;
+  }
+
+  async types(principal: ApplicationPrincipal): Promise<CustomTypeRecord[]> {
+    return this.repository.listCustomTypes(principal.userId);
+  }
+
+  async view(principal: ApplicationPrincipal, vehicleId: string): Promise<MaintenanceView | null> {
+    const vehicle = await this.ownedVehicle(principal, vehicleId, false);
+    if (!vehicle) return null;
+    const [schedules, workItems, reading] = await Promise.all([
+      this.repository.listSchedules(principal.userId, vehicle.id),
+      this.repository.listScheduleWorkItems(principal.userId, vehicle.id),
+      this.odometer.latestApplicable(principal.userId, vehicle.id)
+    ]);
+    const today = this.today();
+    const currentKm = reading?.km ?? null;
+    const views = schedules.map((schedule) => ({
+      schedule,
+      name: maintenanceTypeName(schedule.type),
+      evaluation: evaluateDueStatus({
+        schedule,
+        performed: performedWorkForSchedule(schedule.id, workItems),
+        currentKm,
+        today
+      })
+    }));
+    views.sort(compareDueUrgency);
+    return {
+      vehicle: { id: vehicle.id, model: vehicle.model },
+      odometer: reading
+        ? { km: reading.km, measuredAt: reading.measuredAt, provenance: reading.provenance }
+        : null,
+      today,
+      active: views.filter((view) => view.schedule.active),
+      inactive: views.filter((view) => !view.schedule.active)
+    };
+  }
+
+  async createSchedule(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    input: ScheduleCreateInput
+  ): Promise<MaintenanceResult<MaintenanceScheduleRecord>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    if (!this.notInFuture(input.baselineOn)) return futureDate;
+    return this.repository.createSchedule(principal.userId, vehicleId, input);
+  }
+
+  async updateSchedule(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    scheduleId: string,
+    input: ScheduleUpdateInput
+  ): Promise<MaintenanceResult<MaintenanceScheduleRecord>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    if (!this.notInFuture(input.baselineOn)) return futureDate;
+    return this.repository.updateSchedule(principal.userId, vehicleId, scheduleId, input);
+  }
+
+  async events(principal: ApplicationPrincipal, vehicleId: string): Promise<ServiceEventRecord[]> {
+    if (!(await this.ownedVehicle(principal, vehicleId, false))) return [];
+    return this.repository.listEvents(principal.userId, vehicleId);
+  }
+
+  async event(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    eventId: string
+  ): Promise<ServiceEventRecord | null> {
+    if (!(await this.ownedVehicle(principal, vehicleId, false))) return null;
+    return this.repository.findEvent(principal.userId, vehicleId, eventId);
+  }
+
+  async createEvent(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    input: ServiceEventCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ServiceEventRecord>>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    return this.repository.createEvent(principal.userId, vehicleId, input);
+  }
+
+  async updateEvent(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    eventId: string,
+    input: ServiceEventFields
+  ): Promise<MaintenanceResult<ServiceEventRecord>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    return this.repository.updateEvent(principal.userId, vehicleId, eventId, input);
+  }
+
+  async deleteEvent(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    eventId: string,
+    confirmLinkedExpenseDeletion: boolean
+  ): Promise<MaintenanceResult<EventDeletion>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    return this.repository.deleteEvent(
+      principal.userId,
+      vehicleId,
+      eventId,
+      confirmLinkedExpenseDeletion
+    );
+  }
+
+  async expenses(principal: ApplicationPrincipal, vehicleId: string): Promise<ExpenseRecord[]> {
+    if (!(await this.ownedVehicle(principal, vehicleId, false))) return [];
+    return this.repository.listExpenses(principal.userId, vehicleId);
+  }
+
+  async createExpense(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    input: ExpenseCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ExpenseRecord>>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    return this.repository.createExpense(principal.userId, vehicleId, input);
+  }
+
+  async updateExpense(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    expenseId: string,
+    input: ExpenseFields
+  ): Promise<MaintenanceResult<ExpenseRecord>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    return this.repository.updateExpense(principal.userId, vehicleId, expenseId, input);
+  }
+
+  async deleteExpense(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    expenseId: string
+  ): Promise<boolean> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return false;
+    return this.repository.deleteExpense(principal.userId, vehicleId, expenseId);
+  }
+
+  async actionItems(
+    principal: ApplicationPrincipal,
+    vehicleId: string
+  ): Promise<ActionItemRecord[]> {
+    if (!(await this.ownedVehicle(principal, vehicleId, false))) return [];
+    return this.repository.listActionItems(principal.userId, vehicleId);
+  }
+
+  async createActionItem(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    input: ActionItemCreateInput
+  ): Promise<MaintenanceResult<CreatedResult<ActionItemRecord>>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    return this.repository.createActionItem(principal.userId, vehicleId, input);
+  }
+
+  async updateActionItem(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    itemId: string,
+    input: ActionItemFields
+  ): Promise<MaintenanceResult<ActionItemRecord>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    return this.repository.updateActionItem(principal.userId, vehicleId, itemId, input);
+  }
+
+  async deleteActionItem(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    itemId: string
+  ): Promise<boolean> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return false;
+    return this.repository.deleteActionItem(principal.userId, vehicleId, itemId);
+  }
+
+  async history(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    filter: HistoryFilter = DEFAULT_HISTORY_FILTER
+  ): Promise<HistoryView | null> {
+    if (!(await this.ownedVehicle(principal, vehicleId, false))) return null;
+    const [events, expenses] = await Promise.all([
+      this.repository.listEvents(principal.userId, vehicleId),
+      this.repository.listExpenses(principal.userId, vehicleId)
+    ]);
+    return buildHistory({
+      events,
+      standaloneExpenses: expenses.filter((expense) => expense.eventId === null),
+      filter
+    });
+  }
+
+  /** Overview sections, each shown only when canonical data supports it. */
+  async overview(
+    principal: ApplicationPrincipal,
+    vehicleId: string
+  ): Promise<OverviewMaintenanceSummary | null> {
+    const [view, items, history] = await Promise.all([
+      this.view(principal, vehicleId),
+      this.actionItems(principal, vehicleId),
+      this.history(principal, vehicleId)
+    ]);
+    if (!view || !history) return null;
+    return {
+      maintenance: selectOverviewMaintenance(view.active),
+      openActionItems: selectOpenActionItems(items),
+      recentHistory: history.entries.slice(0, 3)
+    };
+  }
+}

@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
+import { QuickRecordDialog, type QuickRecordKind } from "@/components/maintenance/quick-record";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -28,12 +29,20 @@ import {
   submitOdometerReading
 } from "@/lib/client/odometer-submission";
 
+const recordActions = [
+  {
+    icon: ClipboardPlus,
+    kind: "maintenance",
+    label: "Log maintenance",
+    detail: "Completed work, schedules and cost"
+  },
+  { icon: CircleDollarSign, kind: "expense", label: "Add expense", detail: "One payment" },
+  { icon: ListTodo, kind: "action", label: "Add action item", detail: "An issue or task" }
+] as const satisfies ReadonlyArray<{ kind: QuickRecordKind; [key: string]: unknown }>;
+
 const unavailableActions = [
-  { icon: ClipboardPlus, label: "Log maintenance", milestone: "Milestone 5" },
   { icon: Fuel, label: "Add refuel", milestone: "Milestone 7" },
   { icon: Repeat2, label: "Switch tire set", milestone: "Milestone 6" },
-  { icon: CircleDollarSign, label: "Add expense", milestone: "Milestone 5" },
-  { icon: ListTodo, label: "Add action item", milestone: "Milestone 5" },
   { icon: Camera, label: "Add photo", milestone: "Milestone 10" }
 ] as const;
 
@@ -133,7 +142,10 @@ export function QuickActionsMenu({
   const [menuOpen, setMenuOpen] = useState(false);
   const [odometerOpen, setOdometerOpen] = useState(false);
   const [odometerSession, setOdometerSession] = useState(0);
+  const [recordKind, setRecordKind] = useState<QuickRecordKind | null>(null);
+  const [recordSession, setRecordSession] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Set while the menu closes to open a follow-up dialog, so focus moves there, not to the trigger.
   const openingOdometer = useRef(false);
 
   return (
@@ -184,6 +196,30 @@ export function QuickActionsMenu({
                 </span>
               </span>
             </Button>
+            {recordActions.map(({ icon: Icon, kind, label, detail }) => (
+              <Button
+                key={kind}
+                type="button"
+                variant="subtle"
+                className="h-auto min-h-14 justify-start px-3 py-2 text-left"
+                disabled={vehicleId === null}
+                title={vehicleId === null ? "Add or select a vehicle first" : undefined}
+                onClick={() => {
+                  openingOdometer.current = true;
+                  setRecordSession((session) => session + 1);
+                  setMenuOpen(false);
+                  setRecordKind(kind);
+                }}
+              >
+                <Icon className="size-5 shrink-0 text-accent" aria-hidden="true" />
+                <span>
+                  <span className="block">{label}</span>
+                  <span className="block text-[10px] font-normal text-muted">
+                    {vehicleId === null ? "Add or select a vehicle first" : detail}
+                  </span>
+                </span>
+              </Button>
+            ))}
             {unavailableActions.map(({ icon: Icon, label, milestone }) => (
               <Button
                 key={label}
@@ -222,6 +258,21 @@ export function QuickActionsMenu({
             <RecordOdometerForm key={odometerSession} vehicleId={vehicleId} />
           </SheetContent>
         </Sheet>
+      ) : null}
+      {vehicleId !== null ? (
+        <QuickRecordDialog
+          kind={recordKind}
+          vehicleId={vehicleId}
+          session={recordSession}
+          onOpenChange={(open) => {
+            if (!open) setRecordKind(null);
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            openingOdometer.current = false;
+            triggerRef.current?.focus();
+          }}
+        />
       ) : null}
     </>
   );

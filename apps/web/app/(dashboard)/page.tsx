@@ -2,6 +2,7 @@ import { BatteryMedium, Fuel, Gauge, MapPin, Zap } from "lucide-react";
 import Link from "next/link";
 import type { OverviewVehicleModel } from "@mboard/domain";
 
+import { OverviewMaintenanceSections } from "@/components/maintenance/overview-sections";
 import { MetricCard } from "@/components/metric-card";
 import { OverviewAutoRefresh } from "@/components/overview-auto-refresh";
 import { OverviewHero } from "@/components/overview-hero";
@@ -19,7 +20,7 @@ import {
   shouldAutoRefresh
 } from "@/lib/overview-presentation";
 import { requirePrincipal } from "@/lib/server/session";
-import { overviewService } from "@/lib/server/services";
+import { maintenanceService, overviewService } from "@/lib/server/services";
 import { formatAbsoluteTime, formatAge } from "@/lib/time-format";
 
 function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
@@ -168,6 +169,7 @@ export default async function OverviewPage() {
 
   const now = new Date();
   const connected = model.health !== "none";
+  const maintenance = await maintenanceService.overview(principal, model.vehicle.id);
   const fuel = presentField(
     model.telemetry.fuelLitres,
     (value) => formatQuantity(value, "L", 1),
@@ -200,7 +202,7 @@ export default async function OverviewPage() {
               icon={Fuel}
               label="Fuel"
               value={fuel.value}
-              subline={fuelPercentageLine(model.telemetry.fuelPercentage)}
+              subline={fuelPercentageLine(model.telemetry.fuelPercentage, now)}
               detail={fuel.detail}
               accessibleDetail={fuel.accessibleDetail}
             />
@@ -215,6 +217,7 @@ export default async function OverviewPage() {
         ) : null}
       </div>
       {connected ? <BatterySection model={model} now={now} /> : null}
+      {maintenance ? <OverviewMaintenanceSections summary={maintenance} /> : null}
       <Card className="mt-4">
         <CardContent className="flex flex-col gap-3 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>

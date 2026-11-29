@@ -59,3 +59,16 @@ export const invitationRegistrationSchema = z
       .regex(/^[A-Za-z0-9_-]+$/)
   })
   .strict();
+
+/**
+ * Vehicle PATCH body: the vehicle fields plus an optional `confirmVinCorrection`, which must be
+ * `true` to change an existing unverified VIN (the server enforces the VIN policy).
+ */
+export function parseVehicleUpdate(body: unknown) {
+  const { confirmVinCorrection, ...vehicle } =
+    body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  return {
+    input: vehicleWriteSchema.parse(vehicle),
+    confirmVinCorrection: z.boolean().optional().parse(confirmVinCorrection) === true
+  };
+}

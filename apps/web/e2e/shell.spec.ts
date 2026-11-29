@@ -47,7 +47,9 @@ test("mobile navigation changes routes and closes dialogs", async ({ page }, tes
   await expect(page).toHaveURL(/\/history$/);
   await page.getByRole("button", { name: "Open quick actions" }).click();
   const quickActions = page.getByRole("dialog");
-  await expect(quickActions.getByRole("button", { name: /Log maintenance/ })).toBeDisabled();
+  // M5a enabled Log maintenance; later-milestone actions such as Add refuel stay disabled.
+  await expect(quickActions.getByRole("button", { name: /Log maintenance/ })).toBeEnabled();
+  await expect(quickActions.getByRole("button", { name: /Add refuel/ })).toBeDisabled();
   await quickActions.getByRole("button", { name: "Close" }).click();
   await expect(quickActions).toBeHidden();
   await page.getByRole("button", { name: "Open more navigation" }).click();

@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 3
+# Internal HTTP API — through Milestone 5a
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -77,7 +77,28 @@ All responses are private/no-store. Personal endpoints fail with `403 personal_b
 - `401` missing or invalid authenticated session
 - `403` missing administrator permission, invalid mutation Origin, blocked public signup, or disabled personal BMW gate
 - `404` resource unavailable within the current tenant (does not disclose cross-tenant existence)
-- `409` invitation registration finalization conflict
+- `409` invitation registration finalization conflict, duplicate active schedule, idempotency-key conflict, linked-expense deletion confirmation, VIN locked or VIN correction confirmation required
 - `429` rate limited
 
 No endpoint accepts `ownerId`, application role, or vehicle membership from a client. Client-supplied `x-real-ip` is ignored. Forwarded IP interpretation is disabled unless an explicitly reviewed proxy CIDR configuration is enabled and the origin is network-restricted to that proxy.
+
+## Maintenance and history (Milestone 5a)
+
+All routes are owner-scoped through the session principal; path IDs must be UUIDs. Vehicle-scoped children are always addressed through `/api/v1/vehicles/{vehicleId}/…`, and a foreign or unknown vehicle or child ID behaves exactly like a nonexistent one. Responses are private/no-store; mutations require the exact same Origin; bodies are strict (unknown fields are rejected). Dates are local `YYYY-MM-DD`, money is integer EUR cents with `null` meaning unknown, and event, expense and baseline dates may not be after today in Europe/Tallinn (`400 future_date`).
+
+- `GET /api/v1/maintenance-types` — `{ catalogue: [{ key, label }], custom: [{ id, name }] }`; the catalogue is read-only and has no intervals.
+- `GET /api/v1/vehicles/{vehicleId}/maintenance-schedules` — `{ vehicle, odometer, today, active, inactive }` with each schedule's computed `evaluation` (status, partial, last performed with source, distance/time dimensions, progress), active sorted by urgency; `404` for a foreign/unknown vehicle.
+- `POST …/maintenance-schedules` — `{ type: { kind: "catalogue", key } | { kind: "custom", customTypeId } | { kind: "new_custom", name }, intervalKm, intervalMonths, notes, baselineOn, baselineKm }`; at least one interval; `409 duplicate_active_schedule`.
+- `PATCH …/maintenance-schedules/{scheduleId}` — `{ intervalKm, intervalMonths, notes, active, baselineOn, baselineKm }`; deactivate/reactivate and set/clear the baseline; reactivation can return `409 duplicate_active_schedule`.
+- `GET …/service-events` — events newest first with `workItems` and linked `expenses`; a foreign vehicle returns `[]`. `GET …/service-events/{eventId}` — one event or `404`.
+- `POST …/service-events` — `{ occurredOn, odometerKm, performer, notes, workItems: [{ description, scheduleId, performed }] (1–50), idempotencyKey, expense: { category, amountCents, description } | null }`. One transaction; the event odometer never enters odometer history. Returns `201` with `meta.duplicate=false`, or `200` with `meta.duplicate=true` for a retry with the same key; `409 idempotency_conflict` if the key belongs to another vehicle; `400 invalid_schedule` for a schedule that is not this vehicle's.
+- `PATCH …/service-events/{eventId}` — replaces the event fields and work items (expenses are edited separately).
+- `DELETE …/service-events/{eventId}[?confirmLinkedExpenseDeletion=true]` — deletes the event and its work items, unlinks resolved action items, and deletes linked expenses only with the confirmation parameter; otherwise `409 linked_expenses_confirmation_required`. Returns `{ deleted, deletedExpenses, unlinkedActionItems }`.
+- `GET/POST …/expenses`, `PATCH/DELETE …/expenses/{expenseId}` — `{ occurredOn, category, amountCents, description, eventId }` (+ `idempotencyKey` on create); one expense per payment; `400 invalid_event` for an event that is not this vehicle's.
+- `GET/POST …/action-items`, `PATCH/DELETE …/action-items/{itemId}` — `{ kind, title, status, priority, deadlineOn, estimatedCostCents, notes, resolvedByEventId }` (+ `idempotencyKey` on create); `resolvedByEventId` requires `status: "completed"`.
+
+Every create, edit and delete writes an `audit_records` row with a safe summary (counts and change categories, never free text).
+
+### Vehicle identity (VIN policy)
+
+`PATCH /api/v1/vehicles/{vehicleId}` additionally accepts `confirmVinCorrection: boolean`. A vehicle with any personal-mode BMW link row (enabled or disabled) rejects every VIN change with `409 vin_locked` ("This VIN was verified by BMW. To track a different car, add it as a new vehicle."); mock links never lock. Setting a VIN on a vehicle without one needs no confirmation. Changing or clearing an existing unverified VIN without `confirmVinCorrection: true` returns `409 vin_correction_confirmation_required`; nothing is written in either rejection.

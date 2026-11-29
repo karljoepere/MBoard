@@ -1,10 +1,13 @@
 import {
   BmwConnectionRepository,
   GarageRepository,
+  MaintenanceRepository,
   OdometerRepository,
   TelemetryRepository,
   createDatabase
 } from "@mboard/db";
+
+import { randomUUID } from "node:crypto";
 
 import { runWorkerOnce } from "../../worker/src/index";
 
@@ -167,6 +170,107 @@ async function seedOverviewFixtures() {
   }
 }
 
+type MaintenanceFixture = "maintenance" | "history" | "actions" | "victim" | "attacker" | "vin";
+const maintenanceAccounts = (["desktop", "tablet", "mobile"] as const).flatMap((project) =>
+  (["maintenance", "history", "actions", "victim", "attacker", "vin"] as const).map(
+    (fixture: MaintenanceFixture) => ({
+      email: `e2e-m5-${fixture}-${project}@example.invalid`,
+      fixture,
+      project
+    })
+  )
+);
+
+/** Synthetic Milestone 5a fixtures; no real intervals, mileages or owner records. */
+async function seedMaintenanceFixtures() {
+  const garage = new GarageRepository(database.db);
+  const odometer = new OdometerRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  for (const account of maintenanceAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const vehicle = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M5 car",
+      vin: account.fixture === "vin" ? "WBAE2EUNV00000001" : null
+    });
+    await odometer.addManual({
+      ownerId,
+      vehicleId: vehicle.id,
+      km: 64_000,
+      measuredAt: new Date("2026-01-10T10:00:00Z")
+    });
+    if (account.fixture === "vin") {
+      // A second vehicle whose VIN was verified by a (now disabled) personal BMW link.
+      const verifiedVin = "WBAE2EVRF00000001";
+      const locked = await garage.create(ownerId, {
+        ...syntheticVehicle,
+        model: "Synthetic verified car",
+        vin: verifiedVin
+      });
+      const client = await database.pool.connect();
+      try {
+        await client.query("begin");
+        await client.query("select set_config('mboard.owner_id', $1, true)", [ownerId]);
+        const connection = await client.query<{ id: string }>(
+          "insert into bmw_connections (owner_id, provider_mode, status, live_enabled) values ($1, 'personal', 'disconnected', false) returning id",
+          [ownerId]
+        );
+        await client.query(
+          "insert into bmw_vehicle_links (owner_id, vehicle_id, provider_mode, connection_id, external_vin, enabled, verified_at) values ($1, $2, 'personal', $3, $4, false, '2026-11-27T00:00:00Z')",
+          [ownerId, locked.id, connection.rows[0]?.id, verifiedVin]
+        );
+        await client.query("commit");
+      } catch (error) {
+        await client.query("rollback");
+        throw error;
+      } finally {
+        client.release();
+      }
+      continue;
+    }
+    if (!["history", "actions", "victim"].includes(account.fixture)) continue;
+    const schedule = await maintenance.createSchedule(ownerId, vehicle.id, {
+      type: { kind: "catalogue", key: "brake_fluid" },
+      intervalKm: null,
+      intervalMonths: 24,
+      notes: null,
+      baselineOn: null,
+      baselineKm: null
+    });
+    if (!schedule.ok) throw new Error("Synthetic schedule could not be created.");
+    const event = await maintenance.createEvent(ownerId, vehicle.id, {
+      occurredOn: "2026-02-14",
+      odometerKm: 63_100,
+      performer: "Synthetic Garage",
+      notes: null,
+      workItems: [
+        {
+          description: "Synthetic brake fluid flush",
+          scheduleId: schedule.value.id,
+          performed: true
+        }
+      ],
+      idempotencyKey: randomUUID(),
+      expense: { category: "maintenance", amountCents: 9_500, description: "Synthetic invoice" }
+    });
+    if (!event.ok) throw new Error("Synthetic service event could not be created.");
+    if (account.fixture === "victim") {
+      const item = await maintenance.createActionItem(ownerId, vehicle.id, {
+        kind: "issue",
+        title: "Synthetic victim issue",
+        status: "open",
+        priority: "medium",
+        deadlineOn: null,
+        estimatedCostCents: null,
+        notes: null,
+        resolvedByEventId: null,
+        idempotencyKey: randomUUID()
+      });
+      if (!item.ok) throw new Error("Synthetic action item could not be created.");
+    }
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -202,6 +306,7 @@ async function main() {
       }
     }
     await seedOverviewFixtures();
+    await seedMaintenanceFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

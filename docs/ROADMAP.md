@@ -1,13 +1,16 @@
 # Roadmap — execute one milestone at a time
 
-Current status (2026-11-28): M0–M3 are approved and merged (current `main` `333b839`). M4 — Overview is implemented on `feat/m4-overview` and awaits owner review; it is not merged. See `docs/HANDOFF.md` for the verified baseline and continuation workflow.
+Current status (2026-11-29): M0–M4 are approved and merged (M4 through PR #5; the line-ending chore through PR #6); the current `main` baseline is `710e2db`. M5a — Maintenance & History core is implemented on `feat/m5a-maintenance-history` and awaits owner review. See `docs/HANDOFF.md` for the verified baseline and continuation workflow.
 
 0. Planning: current package, user reviews architecture, private repo; no deploy. Resolve external terms before connected friends. Check design logo/track assets. Mark actual data imports as draft.
 1. Bootstrap: pnpm workspaces, Node LTS, Next.js shell, strict TS, Tailwind/shadcn theme, mobile bottom nav, all routes with explicit placeholder states, mock data, lint/typecheck/test/build. No real data/auth yet; private local. Acceptance: 11 routes, no Diagnostics, desktop/mobile shell matches references, CI reproducible, README commands. Stop for review.
 2. Identity/database: Better Auth invite-only and sessions, profile/vehicle, scoped repos, migrations, manual odometer, demo seed, tenant tests. No real BMW. Add env validation and dev DB. Stop for review.
 3. BMW mock then personal live adapter: descriptor registry, ingestion, latest/odometer, REST and MQTT, encrypted credentials/refresh, lease/backoff, sync health. Live test only owner authorized; no friends. Validate actual refresh and quota. Stop for review.
 4. Overview: typed real/mock current snapshot (odometer, fuel with reported/estimated percentage, range, secondary 12 V battery), per-value age and connection health instead of a stale marker, disconnected history, manual-only presentation, working "Record odometer" quick action, visibility-gated refresh; no placeholder cards, duplicate timeline or fake graphs. M5/M6 and later add their own Overview sections from canonical data.
-5. Maintenance + History: canonical events, expenses, work items, custom schedules, Action Items, CBS, attachment foundation, lists/details, import draft review. Notification logic unit tests.
+5. Maintenance + History, split by owner decision:
+   - 5a. Maintenance & History core: name-only maintenance catalogue plus owner custom types, per-vehicle km/month schedules with an optional user-entered baseline, computed-on-read due status (no forecasts), completed service events with event-only odometer, work items, one-expense-per-payment expenses, Action Items, History timeline/filters/detail with recorded costs and unknown counts, Overview maintenance/action/recent-history sections, three quick actions, audited edit/delete, and the server-enforced VIN lock/correction policy. No attachments, CBS UI or reminders.
+   - 5b. Private file storage and attachments on events, expenses and action items, then the owner-authorized guided import of the real service history (draft review, provenance, no guessed fields).
+   - BMW CBS presentation is deferred until descriptor data is verified; reminder delivery (email/outbox) is M11 and consumes the computed due status.
 6. Wheels & Tires: sets, usage periods, switch and history, unknown coverage.
 7. Fuel: manual log/receipt, candidates/dedup, consumption, provider price adapter and logo fallbacks.
 8. Statistics: coverage-aware mileage, heatmap, cost and ownership filters, category drilldown, no fabricated totals.

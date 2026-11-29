@@ -2,7 +2,7 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
-Current phase: M0–M3 are approved and merged; the current `main` baseline is `333b8392b0a7a193ae78b43ecc0c9c601f26f87a` (M3 merged at `d66018e`, followed by the PR #4 handoff/safeguard merge). Milestone 4 — Overview is implemented on `feat/m4-overview` and awaits owner review; the former M4 planning items are resolved below.
+Current phase: M0–M4 are approved and merged; the current `main` baseline is `710e2db7634fc630bf4737fc342531d9626305ae` (M4 through PR #5, the line-ending chore through PR #6). Milestone 5a — Maintenance & History core is implemented on `feat/m5a-maintenance-history` and awaits owner review.
 
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.
@@ -51,3 +51,17 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 
 - Garage layout review: list existing vehicles first, open add-vehicle on click, move vehicle editing and manual odometer entry into compact dialogs, and make archive less prominent.
 - Compact active-session list: one line per session such as "Chrome on Windows · current session · expires …", with the full user agent available as a tooltip.
+
+## Milestone 5a decisions (owner-approved M5a scope)
+
+- **Split.** M5 is split into M5a (maintenance and history core, this scope) and M5b (private file storage and attachments on events, expenses and action items, then the owner-authorized guided import of the real service history).
+- **Catalogue.** A built-in catalogue of thirteen common maintenance names with no default intervals, plus owner-defined custom types. Catalogue names are code constants with a database CHECK; custom types are owner-scoped rows. No owner-specific intervals are seeded for anyone.
+- **Manual baseline.** A schedule may carry a user-entered "last done" date and/or km. It is labelled as a baseline, is not a service event, and is replaced by any later performed, linked work item.
+- **Event odometer.** The odometer entered on a service event is stored on the event only and is never inserted into odometer history.
+- **Edit and delete with audit.** Edits and deletes require UI confirmation and write safe audit summaries without free text. Deleting an event deletes its work items and, after explicit confirmation, its linked expenses; resolved action items are unlinked.
+- **One expense per payment.** No allocations or splits; an unknown amount is null, never zero; estimates are never expenses.
+- **No CBS UI.** BMW CBS stays stored-only until its descriptor data is verified.
+- **Due states now, reminders later.** Overdue/due/approaching/ok/unknown (with partial) are computed on read in M5a; reminder delivery and its deduplication are M11.
+- **History.** A timeline of service events and standalone expenses with type, category and date-range filters, recorded costs plus an unknown-amount count, and edit/delete; no documents tab, parts tab or export (M5b or later). Recorded costs are never called a total ownership cost.
+- **Overview sections.** A compact maintenance section (most urgent schedule as "next service" plus up to two more non-OK schedules, or one setup link when the vehicle has no schedules), open action items (top three) only when any exist, and the three most recent History entries only when any exist.
+- **VIN policy.** A VIN verified by any personal BMW link row (enabled or disabled) is locked (`409 vin_locked`; UI: "This VIN was verified by BMW. To track a different car, add it as a new vehicle."). Mock links do not lock. Setting a missing VIN needs no confirmation; changing or clearing an existing unverified VIN requires `confirmVinCorrection: true` and a UI confirmation that this is the same car. The existing link disabling on a VIN mismatch remains as defense in depth. See ADR-015.

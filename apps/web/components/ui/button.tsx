@@ -23,8 +23,7 @@ const buttonVariants = cva(
   }
 );
 
-type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> &
-  VariantProps<typeof buttonVariants>;
+type ButtonProps = React.ComponentProps<"button"> & VariantProps<typeof buttonVariants>;
 
 function Button({ className, size, variant, ...props }: ButtonProps) {
   return <button className={cn(buttonVariants({ className, size, variant }))} {...props} />;

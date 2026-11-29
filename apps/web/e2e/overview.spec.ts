@@ -63,9 +63,14 @@ async function expectQuickActionMenu(page: Page, testInfo: TestInfo) {
   );
   await expect(menu).not.toContainText(/approved milestones/);
   await expect(menu.getByRole("button", { name: /Record odometer/ })).toBeEnabled();
+  // M5a enables three record actions; the three later-milestone actions stay disabled.
+  for (const name of [/Log maintenance/, /Add expense/, /Add action item/])
+    await expect(menu.getByRole("button", { name })).toBeEnabled();
   const unavailable = menu.getByRole("button").filter({ hasText: /Available in Milestone \d+/ });
-  await expect(unavailable).toHaveCount(6);
+  await expect(unavailable).toHaveCount(3);
   for (const button of await unavailable.all()) await expect(button).toBeDisabled();
+  for (const name of [/Add refuel/, /Switch tire set/, /Add photo/])
+    await expect(unavailable.filter({ hasText: name })).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
@@ -82,6 +87,11 @@ test("empty garage keeps onboarding and disables Record odometer with a reason",
     const record = menu.getByRole("button", { name: /Record odometer/ });
     await expect(record).toBeDisabled();
     await expect(record).toContainText("Add or select a vehicle first");
+    for (const name of [/Log maintenance/, /Add expense/, /Add action item/]) {
+      const action = menu.getByRole("button", { name });
+      await expect(action).toBeDisabled();
+      await expect(action).toContainText("Add or select a vehicle first");
+    }
     await page.keyboard.press("Escape");
   }
   await checkWidths(page, testInfo, "empty");

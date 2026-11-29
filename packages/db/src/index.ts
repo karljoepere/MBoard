@@ -4,3 +4,4 @@ export * from "./repositories";
 export * from "./bmw-repositories";
 export * from "./overview-repository";
 export * from "./schema";
+export * from "./maintenance-repository";
