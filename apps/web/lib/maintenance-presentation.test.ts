@@ -2,10 +2,12 @@ import { evaluateDueStatus } from "@mboard/domain";
 import { describe, expect, it } from "vitest";
 
 import {
+  activeHistoryFilterCount,
   dueDetailLines,
   eventChoiceLabel,
   formatCalendarDate,
   formatEuroCents,
+  historyFiltersLabel,
   intervalText,
   lastPerformedText,
   progressText,
@@ -49,6 +51,18 @@ describe("maintenance presentation", () => {
     expect(dueDetailLines(evaluate(30_000, "2026-06-01", null))[0]).toMatch(/no baseline km/);
   });
 
+  it("explains a stale odometer as an unknown distance and keeps the time line", () => {
+    // The latest reading (19,500 km) is lower than the last service (20,000 km).
+    expect(dueDetailLines(evaluate(19_500, "2026-06-01"))).toEqual([
+      "Distance unknown — the latest odometer reading is older than the last service",
+      "Next by 31 Jan 2027 · 244 days remaining"
+    ]);
+    // An equal reading is a known 0 km driven.
+    expect(dueDetailLines(evaluate(20_000, "2026-06-01"))[0]).toBe(
+      "Next at 26,000 km · 6,000 km remaining"
+    );
+  });
+
   it("states the progress in text so it never relies on colour", () => {
     expect(progressText(evaluate(23_000, "2026-02-01"))).toBe("50 % of interval used");
     expect(progressText(evaluate(32_000, "2026-02-01"))).toBe("200 % of interval used (past due)");
@@ -78,9 +92,42 @@ describe("maintenance presentation", () => {
     const line = recordedCostsLine({ recordedCents: 25_000, knownCount: 2, unknownCount: 1 });
     expect(line).toBe("Recorded costs: €250.00 across 2 entries · 1 entry with unknown amount");
     expect(line).not.toMatch(/ownership/i);
+    // A known amount of zero is a real recorded sum and keeps "€0.00".
     expect(recordedCostsLine({ recordedCents: 0, knownCount: 1, unknownCount: 0 })).toBe(
       "Recorded costs: €0.00 across 1 entry"
     );
+    expect(recordedCostsLine({ recordedCents: 0, knownCount: 1, unknownCount: 2 })).toBe(
+      "Recorded costs: €0.00 across 1 entry · 2 entries with unknown amount"
+    );
+  });
+
+  it("never shows €0.00 when no entry in the view has a known amount", () => {
+    const onlyUnknown = recordedCostsLine({ recordedCents: 0, knownCount: 0, unknownCount: 1 });
+    expect(onlyUnknown).toBe("No recorded amounts · 1 entry with unknown amount");
+    expect(onlyUnknown).not.toContain("€");
+    expect(recordedCostsLine({ recordedCents: 0, knownCount: 0, unknownCount: 3 })).toBe(
+      "No recorded amounts · 3 entries with unknown amount"
+    );
+    expect(recordedCostsLine({ recordedCents: 0, knownCount: 0, unknownCount: 0 })).toBe(
+      "No recorded amounts"
+    );
+  });
+
+  it("counts active History filters for the phone Filters toggle", () => {
+    const none = { type: "all", category: null, from: null, to: null } as const;
+    expect(activeHistoryFilterCount(none)).toBe(0);
+    expect(historyFiltersLabel(0)).toBe("Filters");
+    expect(activeHistoryFilterCount({ ...none, type: "expenses", category: "insurance" })).toBe(2);
+    expect(historyFiltersLabel(2)).toBe("Filters (2)");
+    expect(
+      activeHistoryFilterCount({
+        type: "events",
+        category: "repairs",
+        from: "2026-01-01",
+        to: "2026-02-01"
+      })
+    ).toBe(4);
+    expect(activeHistoryFilterCount({ ...none, from: "2026-01-01" })).toBe(1);
   });
 
   it("labels event choices compactly", () => {

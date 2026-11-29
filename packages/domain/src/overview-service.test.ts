@@ -468,7 +468,8 @@ describe("OverviewService tenant scope", () => {
       update: vi.fn(),
       archive: vi.fn(),
       select: vi.fn(),
-      selected: vi.fn().mockResolvedValue(found)
+      selected: vi.fn().mockResolvedValue(found),
+      vinLockedVehicleIds: vi.fn()
     } satisfies GarageRepositoryPort;
     const odometer = {
       addManual: vi.fn(),

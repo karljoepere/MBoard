@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, expectSecondaryGrid, signIn } from "./helpers";
 
 async function expectNoHorizontalOverflow(page: Page, label: string) {
   const dimensions = await page.evaluate(() => ({
@@ -33,6 +33,26 @@ async function checkWidths(page: Page, testInfo: TestInfo, fixture: string, head
     });
   if (original) await page.setViewportSize(original);
   await page.reload();
+}
+
+/**
+ * Returns the visible History filter form. Below the desktop breakpoint it is collapsed behind a
+ * "Filters (n)" disclosure button, which is opened (and checked) first; on desktop the filter row
+ * is always visible and the button is not shown.
+ */
+async function openHistoryFilters(page: Page, testInfo: TestInfo, label: string) {
+  const form = page.getByRole("form", { name: "History filters" });
+  const toggle = page.getByRole("button", { name: label, exact: true });
+  if (testInfo.project.name === "desktop") {
+    await expect(page.getByRole("button", { name: /^Filters/ })).toBeHidden();
+  } else {
+    await expect(form).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  }
+  await expect(form).toBeVisible();
+  return form;
 }
 
 function quickActionsTrigger(page: Page, testInfo: TestInfo) {
@@ -106,9 +126,10 @@ test("creates a schedule with a baseline, logs maintenance and shows it in Histo
   await page.goto("/history");
   const entry = page.getByTestId("history-entry").first();
   await expect(entry).toContainText("Engine oil and filter +1 more");
-  await expect(page.getByTestId("history-costs")).toContainText(
-    "Recorded costs: €189.90 across 1 entry"
+  await expect(page.getByTestId("history-costs")).toHaveText(
+    "Recorded costs: €189.90 across 1 entry · all dates and categories"
   );
+  await expect(page.getByTestId("history-costs")).not.toContainText("everything recorded");
   await expect(page.getByRole("main")).not.toContainText(/ownership cost|cost of ownership/i);
   await entry.click();
   const detail = page.getByTestId("history-detail");
@@ -124,6 +145,7 @@ test("creates a schedule with a baseline, logs maintenance and shows it in Histo
   await expect(maintenance).toContainText(/Engine oil and filter|Cabin filter/);
   await expect(page.getByTestId("overview-history")).toContainText("Engine oil and filter +1");
   await expect(page.getByTestId("overview-action-items")).toHaveCount(0);
+  await expectSecondaryGrid(page, testInfo, ["overview-maintenance", "overview-history"]);
   await checkWidths(page, testInfo, "overview-maintenance", "Overview");
 });
 
@@ -175,47 +197,120 @@ test("edits and deletes an event with confirmation, records an unknown expense a
   await add.getByRole("button", { name: "Add expense" }).click();
   await expect(add).toBeHidden();
   const costs = page.getByTestId("history-costs");
-  await expect(costs).toContainText(
-    "Recorded costs: €0.00 across 0 entries · 1 entry with unknown amount"
+  // No entry in view has a known amount: no "€0.00" sum, only the unknown count.
+  await expect(costs).toHaveText(
+    "No recorded amounts · 1 entry with unknown amount · all dates and categories"
   );
+  await expect(costs).not.toContainText("€");
   await expect(page.getByTestId("history-entry").first()).toContainText("Amount unknown");
 
-  const filters = page.getByRole("form", { name: "History filters" });
+  let filters = await openHistoryFilters(page, testInfo, "Filters");
   await filters.getByLabel("Type").selectOption("events");
   await filters.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/type=events/);
   await expect(page.getByTestId("history-empty")).toContainText("No entries match these filters.");
-  await page.getByRole("form", { name: "History filters" }).getByLabel("Type").selectOption("all");
-  await page
-    .getByRole("form", { name: "History filters" })
-    .getByLabel("Category")
-    .selectOption("repairs");
-  await page
-    .getByRole("form", { name: "History filters" })
-    .getByRole("button", { name: "Apply" })
-    .click();
+  filters = await openHistoryFilters(page, testInfo, "Filters (1)");
+  await filters.getByLabel("Type").selectOption("all");
+  await filters.getByLabel("Category").selectOption("repairs");
+  await filters.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/category=repairs/);
   await expect(page.getByTestId("history-empty")).toBeVisible();
-  await page
-    .getByRole("form", { name: "History filters" })
-    .getByLabel("Category")
-    .selectOption("insurance");
-  await page.getByRole("form", { name: "History filters" }).getByLabel("From").fill("2000-01-01");
-  await page
-    .getByRole("form", { name: "History filters" })
-    .getByRole("button", { name: "Apply" })
-    .click();
+  filters = await openHistoryFilters(page, testInfo, "Filters (1)");
+  await filters.getByLabel("Category").selectOption("insurance");
+  await filters.getByLabel("From").fill("2000-01-01");
+  await filters.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/category=insurance/);
   await expect(page.getByTestId("history-entry")).toHaveCount(1);
   await expect(page.getByTestId("history-costs")).toContainText("for the current filter");
+  if (testInfo.project.name !== "desktop")
+    await expect(page.getByRole("button", { name: "Filters (2)" })).toBeVisible();
 
   await page.getByTestId("history-entry").first().click();
   await expect(page.getByTestId("history-detail")).toContainText("Synthetic insurer");
   await expect(page.getByTestId("history-detail")).toContainText("Insurance");
   if (testInfo.project.name !== "desktop") {
     await expect(page.getByRole("form", { name: "History filters" })).toBeHidden();
+    await expect(page.getByRole("button", { name: /^Filters/ })).toBeHidden();
     await page.getByRole("link", { name: "Back to history" }).click();
     await expect(page.getByRole("list", { name: "History timeline" })).toBeVisible();
     await expect(page).toHaveURL(/category=insurance/);
   }
   await checkWidths(page, testInfo, "history-filtered", "History");
+});
+
+test("History filters collapse behind a keyboard-operable Filters toggle below the desktop breakpoint", async ({
+  page
+}, testInfo) => {
+  await signIn(page, accountEmail("m5-history", testInfo));
+  // Two active filters taken from the URL; the data shown does not matter here.
+  await page.goto("/history?type=expenses&category=insurance");
+  const form = page.getByRole("form", { name: "History filters" });
+  if (testInfo.project.name === "desktop") {
+    // The desktop filter row is unchanged: no toggle, every field and Apply on one row.
+    await expect(page.getByRole("button", { name: /^Filters/ })).toBeHidden();
+    await expect(form).toBeVisible();
+    const tops = new Set<number>();
+    for (const label of ["Type", "Category", "From", "To"])
+      tops.add(Math.round((await form.getByLabel(label).boundingBox())?.y ?? -1));
+    expect(tops.size).toBe(1);
+    await expect(form.getByLabel("Type")).toHaveValue("expenses");
+    await expect(form.getByLabel("Category")).toHaveValue("insurance");
+    await checkWidths(page, testInfo, "history-filters", "History");
+    return;
+  }
+
+  const toggle = page.getByRole("button", { name: "Filters (2)", exact: true });
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  // aria-controls names the collapsed form (role locators skip hidden elements, so use the id).
+  const controls = await toggle.getAttribute("aria-controls");
+  expect(controls).toBeTruthy();
+  const controlled = page.locator(`[id="${controls}"]`);
+  await expect(controlled).toHaveCount(1);
+  await expect(controlled).toHaveAttribute("aria-label", "History filters");
+  await expect(form).toBeHidden();
+
+  // Enter opens the existing fields and moves focus to the first one.
+  await expect(toggle).toBeEnabled();
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel("Type")).toBeFocused();
+  await expect(form.getByLabel("Type")).toHaveValue("expenses");
+  await expect(form.getByLabel("Category")).toHaveValue("insurance");
+  if (process.env.MBOARD_CAPTURE_REVIEW === "1")
+    await page.screenshot({
+      animations: "disabled",
+      fullPage: true,
+      path: `test-results/review-m5a-history-filters-open-${testInfo.project.name}.png`
+    });
+
+  // Escape collapses the form and returns focus to the toggle.
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toBeFocused();
+
+  // Space reopens it; the filters are then changed and applied with the keyboard only.
+  await page.keyboard.press(" ");
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel("Type")).toBeFocused();
+  await form.getByLabel("Category").selectOption("");
+  await form.getByRole("button", { name: "Apply" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/type=expenses/);
+  await expect(page).not.toHaveURL(/category=insurance/);
+  const updated = page.getByRole("button", { name: "Filters (1)", exact: true });
+  await expect(updated).toHaveAttribute("aria-expanded", "false");
+  await expect(form).toBeHidden();
+
+  // A pointer click toggles it as well.
+  await updated.click();
+  await expect(form).toBeVisible();
+  await updated.click();
+  await expect(form).toBeHidden();
+  await checkWidths(page, testInfo, "history-filters", "History");
 });
 
 test("creates, filters and closes action items with a resolving event", async ({
@@ -267,6 +362,13 @@ test("creates, filters and closes action items with a resolving event", async ({
   const open = page.getByTestId("overview-action-items");
   await expect(open).toContainText("Synthetic wax");
   await expect(open).not.toContainText("Synthetic brake squeal");
+  // One secondary grid in the approved order; a manual vehicle has no battery card.
+  await expectSecondaryGrid(page, testInfo, [
+    "overview-maintenance",
+    "overview-action-items",
+    "overview-history"
+  ]);
+  await checkWidths(page, testInfo, "overview-secondary", "Overview");
 });
 
 test("quick actions enable the three new record forms and keep later actions disabled", async ({
@@ -316,7 +418,7 @@ test("quick actions enable the three new record forms and keep later actions dis
   await expect(expense).toBeHidden();
 });
 
-test("confirms an unverified VIN correction and explains a BMW-verified VIN lock", async ({
+test("confirms an unverified VIN correction and shows a BMW-verified VIN read-only", async ({
   page
 }, testInfo) => {
   await signIn(page, accountEmail("m5-vin", testInfo));
@@ -325,6 +427,10 @@ test("confirms an unverified VIN correction and explains a BMW-verified VIN lock
     .getByRole("heading", { name: "Synthetic M5 car", exact: true })
     .locator("xpath=ancestor::section[1]");
   await unverified.getByText("Edit vehicle information").click();
+  // An unverified VIN stays editable and keeps the confirmation flow.
+  await expect(unverified.getByLabel("Private VIN")).toBeEditable();
+  await expect(unverified.getByTestId("vin-locked")).toHaveCount(0);
+  await expect(unverified).not.toContainText("Verified by BMW");
   await unverified.getByLabel("Private VIN").fill("WBAE2EUNV00000002");
   await unverified.getByRole("button", { name: "Save vehicle" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Correct the VIN of this car?" });
@@ -340,12 +446,30 @@ test("confirms an unverified VIN correction and explains a BMW-verified VIN lock
     .getByRole("heading", { name: "Synthetic verified car", exact: true })
     .locator("xpath=ancestor::section[1]");
   await locked.getByText("Edit vehicle information").click();
-  await locked.getByLabel("Private VIN").fill("WBAE2EVRF00000002");
+  // A VIN verified by a (disabled) personal BMW link is shown read-only with its note.
+  const lockedVin = locked.getByLabel("Private VIN");
+  const lockedNote = "Verified by BMW — to track a different car, add it as a new vehicle.";
+  await expect(lockedVin).toHaveValue("WBAE2EVRF00000001");
+  await expect(lockedVin).toHaveAttribute("readonly", "");
+  await expect(lockedVin).not.toBeEditable();
+  await expect(lockedVin).toHaveAccessibleDescription(lockedNote);
+  await expect(locked.getByText(lockedNote)).toBeVisible();
+  await lockedVin.focus();
+  await page.keyboard.type("X");
+  await expect(lockedVin).toHaveValue("WBAE2EVRF00000001");
+  // Other identity fields still save; the unchanged VIN needs no confirmation.
+  await locked.getByLabel("Engine").fill("S58");
   await locked.getByRole("button", { name: "Save vehicle" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: /verified by BMW/ })).toHaveText(
-    "This VIN was verified by BMW. To track a different car, add it as a new vehicle."
-  );
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: /verified by BMW/ })).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const list = (await (await page.request.get("/api/v1/vehicles")).json()) as {
+        data: Array<{ model: string; engine: string | null }>;
+      };
+      return list.data.find((vehicle) => vehicle.model === "Synthetic verified car")?.engine;
+    })
+    .toBe("S58");
 
   // The server enforces the same policy without the UI.
   const origin = new URL(page.url()).origin;

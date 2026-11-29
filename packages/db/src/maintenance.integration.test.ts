@@ -924,5 +924,33 @@ describe("vehicle identity integrity", () => {
       );
     expect(corrections).toHaveLength(1);
     expect(corrections[0]?.safeSummary).not.toContain("WBAMXCK");
+
+    // The read-side lock status uses the same rule as the update check: any personal link row,
+    // enabled or disabled, locks; a mock link and an unlinked vehicle do not.
+    const enabledVin = "WBAVXNLK000000003";
+    const enabledVehicle = await garage.create(
+      vinOwner,
+      vehicleWrite("Synthetic enabled VIN car", enabledVin)
+    );
+    await administrative.db.insert(bmwVehicleLinks).values({
+      ownerId: vinOwner,
+      vehicleId: enabledVehicle.id,
+      providerMode: "personal",
+      connectionId,
+      externalVin: enabledVin,
+      enabled: true,
+      verifiedAt: new Date("2026-11-27T00:00:00Z")
+    });
+    const unlinked = await garage.create(vinOwner, vehicleWrite("Synthetic unlinked VIN car"));
+    const locked = await garage.vinLockedVehicleIds(vinOwner);
+    expect([...locked].sort()).toEqual([vehicle.id, enabledVehicle.id].sort());
+    expect(locked).not.toContain(mockVehicle.id);
+    expect(locked).not.toContain(unlinked.id);
+    for (const id of locked)
+      await expect(
+        garage.update(vinOwner, id, { ...vehicleWrite("Synthetic locked"), vin: null })
+      ).rejects.toMatchObject({ decision: "locked" });
+    // Another owner never sees the lock status of this owner's vehicles.
+    expect(await garage.vinLockedVehicleIds(ownerB)).toEqual([]);
   });
 });

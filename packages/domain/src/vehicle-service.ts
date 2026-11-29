@@ -121,6 +121,11 @@ export interface GarageRepositoryPort {
   archive(ownerId: string, vehicleId: string, now?: Date): Promise<boolean>;
   select(ownerId: string, vehicleId: string): Promise<boolean>;
   selected(ownerId: string): Promise<VehicleRecord | null>;
+  /**
+   * The owner's vehicles whose VIN is locked (any personal BMW link row, enabled or disabled), for
+   * presentation only; `update` enforces the same rule authoritatively.
+   */
+  vinLockedVehicleIds(ownerId: string): Promise<string[]>;
 }
 
 export interface OdometerRepositoryPort {
@@ -146,6 +151,11 @@ export class VehicleService {
 
   selected(principal: ApplicationPrincipal) {
     return this.garage.selected(principal.userId);
+  }
+
+  /** Vehicle IDs whose VIN is BMW-verified and therefore shown read-only. */
+  async vinLockedVehicleIds(principal: ApplicationPrincipal): Promise<Set<string>> {
+    return new Set(await this.garage.vinLockedVehicleIds(principal.userId));
   }
 
   create(principal: ApplicationPrincipal, input: VehicleWrite) {

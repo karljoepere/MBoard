@@ -169,6 +169,11 @@ export type DistanceDimension =
   | { state: "not_configured" }
   | { state: "unknown"; reason: "no_baseline"; nextDueKm: null }
   | { state: "unknown"; reason: "no_current_odometer"; nextDueKm: number }
+  /**
+   * The latest odometer reading is lower than the last-performed km, so it predates the last
+   * service; the distance since then cannot be known (0 km driven, an equal reading, is known).
+   */
+  | { state: "unknown"; reason: "odometer_older_than_last_service"; nextDueKm: number }
   | {
       state: "known";
       level: DueLevel;
@@ -284,6 +289,8 @@ export function evaluateDueStatus(input: {
       const nextDueKm = anchor.km + schedule.intervalKm;
       if (input.currentKm === null)
         distance = { state: "unknown", reason: "no_current_odometer", nextDueKm };
+      else if (input.currentKm < anchor.km)
+        distance = { state: "unknown", reason: "odometer_older_than_last_service", nextDueKm };
       else {
         const remainingKm = nextDueKm - input.currentKm;
         distance = {

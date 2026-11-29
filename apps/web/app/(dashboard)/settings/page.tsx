@@ -13,10 +13,11 @@ import { bmwService, vehicleService } from "@/lib/server/services";
 
 export default async function SettingsPage() {
   const principal = await requirePrincipal();
-  const [vehicles, selected, connections] = await Promise.all([
+  const [vehicles, selected, connections, vinLocked] = await Promise.all([
     vehicleService.list(principal, true),
     vehicleService.selected(principal),
-    bmwService.list(principal)
+    bmwService.list(principal),
+    vehicleService.vinLockedVehicleIds(principal)
   ]);
   const histories = await Promise.all(
     vehicles.map(
@@ -39,6 +40,8 @@ export default async function SettingsPage() {
   const vehicleData = vehicles.map((vehicle) => ({
     ...vehicle,
     archivedAt: vehicle.archivedAt?.toISOString() ?? null,
+    // Presentation only: the garage update re-checks the lock and answers 409 vin_locked.
+    vinLocked: vinLocked.has(vehicle.id),
     createdAt: vehicle.createdAt.toISOString(),
     updatedAt: vehicle.updatedAt.toISOString()
   }));

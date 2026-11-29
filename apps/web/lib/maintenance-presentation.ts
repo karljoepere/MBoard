@@ -1,6 +1,7 @@
 import type {
   DueEvaluation,
   DueStatus,
+  HistoryFilter,
   LastPerformed,
   RecordedCostSummary,
   ScheduleIntervals
@@ -74,7 +75,9 @@ export function dueDetailLines(evaluation: DueEvaluation): string[] {
     lines.push(
       distance.reason === "no_current_odometer"
         ? `Next at ${formatKm(distance.nextDueKm)} · current odometer unknown`
-        : "Distance: no baseline km — set a baseline or log the work"
+        : distance.reason === "odometer_older_than_last_service"
+          ? "Distance unknown — the latest odometer reading is older than the last service"
+          : "Distance: no baseline km — set a baseline or log the work"
     );
   if (time.state === "known")
     lines.push(
@@ -114,12 +117,34 @@ function entries(count: number): string {
   return `${integer.format(count)} ${count === 1 ? "entry" : "entries"}`;
 }
 
-/** Recorded (never "total ownership") costs for the current filter, with unknown amounts counted. */
+/**
+ * Recorded (never "total ownership") costs for the current view, with unknown amounts counted.
+ * Without any known amount there is no sum to show, so it never reads "€0.00".
+ */
 export function recordedCostsLine(costs: RecordedCostSummary): string {
+  if (costs.knownCount === 0)
+    return costs.unknownCount > 0
+      ? `No recorded amounts · ${entries(costs.unknownCount)} with unknown amount`
+      : "No recorded amounts";
   const recorded = `Recorded costs: ${formatEuroCents(costs.recordedCents)} across ${entries(costs.knownCount)}`;
   return costs.unknownCount > 0
     ? `${recorded} · ${entries(costs.unknownCount)} with unknown amount`
     : recorded;
+}
+
+/** Number of History filters that differ from the default (all types, categories and dates). */
+export function activeHistoryFilterCount(filter: HistoryFilter): number {
+  return [
+    filter.type !== "all",
+    filter.category !== null,
+    filter.from !== null,
+    filter.to !== null
+  ].filter(Boolean).length;
+}
+
+/** The phone filter toggle label, for example "Filters (2)". */
+export function historyFiltersLabel(activeCount: number): string {
+  return activeCount > 0 ? `Filters (${integer.format(activeCount)})` : "Filters";
 }
 
 /** Label for choosing an existing service event, for example "2 May 2026 · Oil service +1". */

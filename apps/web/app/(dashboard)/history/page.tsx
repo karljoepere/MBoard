@@ -10,6 +10,7 @@ import Link from "next/link";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { DeleteEventButton, DeleteExpenseButton } from "@/components/maintenance/history-actions";
+import { HistoryFilters } from "@/components/maintenance/history-filters";
 import {
   EditEventLauncher,
   ExpenseLauncher,
@@ -24,6 +25,7 @@ import {
   logContextFromView
 } from "@/lib/maintenance-context";
 import {
+  activeHistoryFilterCount,
   formatCalendarDate,
   formatEuroCents,
   formatKm,
@@ -238,8 +240,7 @@ export default async function HistoryPage({
   const choices = eventChoices(allEvents);
   const scheduleNames = new Map(context.schedules.map((schedule) => [schedule.id, schedule.name]));
   const listHref = filterQuery(filter);
-  const filtered =
-    filter.type !== "all" || filter.category !== null || filter.from !== null || filter.to !== null;
+  const filtered = activeHistoryFilterCount(filter) > 0;
 
   return (
     <>
@@ -258,15 +259,7 @@ export default async function HistoryPage({
         />
       </div>
 
-      <form
-        method="get"
-        action="/history"
-        aria-label="History filters"
-        className={cn(
-          "mb-4 grid gap-3 rounded-2xl border border-border p-3 sm:grid-cols-2 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]",
-          selected && "max-lg:hidden"
-        )}
-      >
+      <HistoryFilters activeCount={activeHistoryFilterCount(filter)} hidden={selected !== null}>
         <label className="block text-sm font-medium">
           Type
           <select name="type" className={fieldClassName} defaultValue={filter.type}>
@@ -315,13 +308,13 @@ export default async function HistoryPage({
             </Link>
           ) : null}
         </div>
-      </form>
+      </HistoryFilters>
 
       <p data-testid="history-costs" className={cn("mb-4 text-sm", selected && "max-lg:hidden")}>
         {recordedCostsLine(history.costs)}
         <span className="text-muted">
           {" · "}
-          {filtered ? "for the current filter" : "for everything recorded"}
+          {filtered ? "for the current filter" : "all dates and categories"}
         </span>
       </p>
 

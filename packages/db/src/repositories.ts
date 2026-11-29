@@ -260,8 +260,32 @@ export class InvitationRepository {
   }
 }
 
+/**
+ * The VIN-lock rule, shared by the authoritative update check and the read-side lock status: a
+ * vehicle's VIN is verified and locked when it has any personal-mode BMW link row, enabled or
+ * disabled. Mock links never lock.
+ */
+function vinLockingLinks(ownerId: string) {
+  return and(eq(bmwVehicleLinks.ownerId, ownerId), eq(bmwVehicleLinks.providerMode, "personal"));
+}
+
 export class GarageRepository {
   constructor(private readonly db: MBoardDatabase) {}
+
+  /**
+   * IDs of the owner's vehicles whose VIN is locked, for presentation only (My Garage shows the VIN
+   * read-only). `update` re-checks the same rule inside its identity lock and stays authoritative.
+   */
+  async vinLockedVehicleIds(ownerId: string): Promise<string[]> {
+    const rows = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+      return tx
+        .selectDistinct({ vehicleId: bmwVehicleLinks.vehicleId })
+        .from(bmwVehicleLinks)
+        .where(vinLockingLinks(ownerId));
+    });
+    return rows.map((row) => row.vehicleId);
+  }
 
   async list(ownerId: string, includeArchived = false) {
     return this.db.transaction(async (tx) => {
@@ -349,13 +373,7 @@ export class GarageRepository {
       const [personalLink] = await tx
         .select({ id: bmwVehicleLinks.id })
         .from(bmwVehicleLinks)
-        .where(
-          and(
-            eq(bmwVehicleLinks.ownerId, ownerId),
-            eq(bmwVehicleLinks.vehicleId, vehicleId),
-            eq(bmwVehicleLinks.providerMode, "personal")
-          )
-        )
+        .where(and(vinLockingLinks(ownerId), eq(bmwVehicleLinks.vehicleId, vehicleId)))
         .limit(1);
       const decision = decideVinChange({
         currentVin: current.vin,

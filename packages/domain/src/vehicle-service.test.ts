@@ -37,7 +37,8 @@ function createService() {
     update: vi.fn(),
     archive: vi.fn(),
     select: vi.fn(),
-    selected: vi.fn()
+    selected: vi.fn(),
+    vinLockedVehicleIds: vi.fn(async () => ["vehicle-a", "vehicle-a"])
   } satisfies GarageRepositoryPort;
   const odometer = {
     addManual: vi.fn(),
@@ -64,6 +65,16 @@ describe("VehicleService tenant scope", () => {
     expect(garage.archive).toHaveBeenCalledWith("owner-a", "vehicle-a");
     expect(garage.select).toHaveBeenCalledWith("owner-a", "vehicle-a");
     expect(garage.selected).toHaveBeenCalledWith("owner-a");
+  });
+
+  it("derives the VIN-lock status from the authenticated principal", async () => {
+    const { garage, service } = createService();
+
+    const locked = await service.vinLockedVehicleIds(principal);
+
+    expect(garage.vinLockedVehicleIds).toHaveBeenCalledWith("owner-a");
+    expect([...locked]).toEqual(["vehicle-a"]);
+    expect(locked.has("vehicle-b")).toBe(false);
   });
 
   it("derives odometer ownership from the authenticated principal", async () => {

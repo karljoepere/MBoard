@@ -26,7 +26,11 @@ type Vehicle = {
   acquisitionKm: number | null;
   acquisitionPriceEurCents: number | null;
   archivedAt: string | null;
+  /** BMW-verified VIN (any personal link row); shown read-only. The server lock stays authoritative. */
+  vinLocked: boolean;
 };
+
+type VehicleFieldValues = Omit<Vehicle, "id" | "archivedAt" | "vinLocked">;
 
 type Reading = {
   id: string;
@@ -49,7 +53,7 @@ const emptyVehicle = {
   acquiredOn: null,
   acquisitionKm: null,
   acquisitionPriceEurCents: null
-} satisfies Omit<Vehicle, "id" | "archivedAt">;
+} satisfies VehicleFieldValues;
 
 function optionalText(form: FormData, name: string): string | null {
   const value = String(form.get(name) ?? "").trim();
@@ -80,10 +84,15 @@ function vehiclePayload(form: FormData) {
 }
 
 function VehicleFields({
-  vehicle = emptyVehicle
+  vehicle = emptyVehicle,
+  vinLocked = false,
+  idPrefix = "new-vehicle"
 }: {
-  vehicle?: Omit<Vehicle, "id" | "archivedAt">;
+  vehicle?: VehicleFieldValues;
+  vinLocked?: boolean;
+  idPrefix?: string;
 }) {
+  const vinNoteId = `${idPrefix}-vin-locked-note`;
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <label className="block text-sm font-medium">
@@ -105,17 +114,37 @@ function VehicleFields({
           maxLength={32}
         />
       </label>
-      <label className="block text-sm font-medium">
-        Private VIN
-        <input
-          className={fieldClassName}
-          name="vin"
-          defaultValue={vehicle.vin ?? ""}
-          minLength={17}
-          maxLength={17}
-          autoCapitalize="characters"
-        />
-      </label>
+      {vinLocked ? (
+        <div>
+          <label className="block text-sm font-medium">
+            Private VIN
+            {/* Read-only (not disabled), so the unchanged VIN is still submitted with the form. */}
+            <input
+              className={`${fieldClassName} cursor-default opacity-80`}
+              name="vin"
+              defaultValue={vehicle.vin ?? ""}
+              readOnly
+              aria-describedby={vinNoteId}
+              data-testid="vin-locked"
+            />
+          </label>
+          <p id={vinNoteId} className="mt-1 text-xs text-muted">
+            Verified by BMW — to track a different car, add it as a new vehicle.
+          </p>
+        </div>
+      ) : (
+        <label className="block text-sm font-medium">
+          Private VIN
+          <input
+            className={fieldClassName}
+            name="vin"
+            defaultValue={vehicle.vin ?? ""}
+            minLength={17}
+            maxLength={17}
+            autoCapitalize="characters"
+          />
+        </label>
+      )}
       <label className="block text-sm font-medium">
         Chassis / generation
         <input
@@ -440,7 +469,11 @@ export function GarageManager({
                       );
                     }}
                   >
-                    <VehicleFields vehicle={vehicle} />
+                    <VehicleFields
+                      vehicle={vehicle}
+                      vinLocked={vehicle.vinLocked}
+                      idPrefix={`vehicle-${vehicle.id}`}
+                    />
                     <Button type="submit" disabled={pending}>
                       Save vehicle
                     </Button>

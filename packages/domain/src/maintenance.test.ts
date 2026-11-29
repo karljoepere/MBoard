@@ -216,6 +216,96 @@ describe("due status", () => {
     });
   });
 
+  it("treats an odometer lower than the last-performed km as an unknown distance", () => {
+    const result = evaluateDueStatus({
+      schedule: schedule({ intervalKm: 5_000 }),
+      performed: [work({ odometerKm: 30_000 })],
+      currentKm: 29_400,
+      today: "2026-06-01"
+    });
+    expect(result).toEqual({
+      status: "unknown",
+      partial: false,
+      lastPerformed: { source: "event", eventId: "e1", date: "2026-03-01", km: 30_000 },
+      distance: {
+        state: "unknown",
+        reason: "odometer_older_than_last_service",
+        nextDueKm: 35_000
+      },
+      time: { state: "not_configured" },
+      progress: null
+    });
+  });
+
+  it("applies the stale-odometer rule to a km baseline as well", () => {
+    const result = evaluateDueStatus({
+      schedule: schedule({ intervalKm: 5_000, baselineKm: 12_000 }),
+      performed: [],
+      currentKm: 11_999,
+      today: "2026-06-01"
+    });
+    expect(result.distance).toEqual({
+      state: "unknown",
+      reason: "odometer_older_than_last_service",
+      nextDueKm: 17_000
+    });
+    expect(result.status).toBe("unknown");
+  });
+
+  it("treats a current odometer equal to the last-performed km as a known 0 km driven", () => {
+    const result = evaluateDueStatus({
+      schedule: schedule({ intervalKm: 5_000 }),
+      performed: [work({ odometerKm: 30_000 })],
+      currentKm: 30_000,
+      today: "2026-06-01"
+    });
+    expect(result).toMatchObject({
+      status: "ok",
+      partial: false,
+      distance: {
+        state: "known",
+        level: "ok",
+        nextDueKm: 35_000,
+        remainingKm: 5_000,
+        elapsedFraction: 0
+      },
+      progress: { raw: 0, display: 0 }
+    });
+  });
+
+  it("keeps the time dimension unaffected by a stale odometer, and a known overdue dominates", () => {
+    const overdue = evaluateDueStatus({
+      schedule: schedule({ intervalKm: 5_000, intervalMonths: 12 }),
+      performed: [work({ occurredOn: "2025-01-15", odometerKm: 30_000 })],
+      currentKm: 29_000,
+      today: "2026-06-01"
+    });
+    expect(overdue).toMatchObject({
+      status: "overdue",
+      partial: true,
+      distance: {
+        state: "unknown",
+        reason: "odometer_older_than_last_service",
+        nextDueKm: 35_000
+      },
+      time: { state: "known", level: "overdue", nextDueOn: "2026-01-15", remainingDays: -137 }
+    });
+    const okTime = evaluateDueStatus({
+      schedule: schedule({ intervalKm: 5_000, intervalMonths: 12 }),
+      performed: [work({ occurredOn: "2026-03-01", odometerKm: 30_000 })],
+      currentKm: 29_000,
+      today: "2026-06-01"
+    });
+    expect(okTime).toMatchObject({
+      status: "ok",
+      partial: true,
+      distance: { state: "unknown", reason: "odometer_older_than_last_service" },
+      time: { state: "known", level: "ok", nextDueOn: "2027-03-01", remainingDays: 273 }
+    });
+    // Progress comes from the known time dimension only; the stale km never contributes.
+    expect(okTime.progress?.raw).toBeCloseTo(92 / 365, 6);
+  });
+
   it("evaluates end-of-month and leap-year due dates", () => {
     const result = evaluateDueStatus({
       schedule: schedule({ intervalMonths: 1 }),
