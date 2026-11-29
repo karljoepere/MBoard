@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 
 import { FormDialog } from "@/components/maintenance/form-dialog";
 import {
+  SavedNotice,
+  addInvoiceFollowUp,
+  type SavedFollowUp
+} from "@/components/maintenance/saved-notice";
+import {
   LogMaintenanceForm,
   type LogMaintenanceContext
 } from "@/components/maintenance/log-maintenance-form";
@@ -95,7 +100,7 @@ function QuickRecordBody({
 }: {
   kind: QuickRecordKind;
   vehicleId: string;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, followUp?: SavedFollowUp) => void;
 }) {
   const state = useRecordContext(vehicleId);
   if (state.kind === "loading")
@@ -112,7 +117,13 @@ function QuickRecordBody({
     );
   if (kind === "maintenance")
     return (
-      <LogMaintenanceForm context={state.context} mode={{ kind: "create" }} onSaved={onSaved} />
+      <LogMaintenanceForm
+        context={state.context}
+        mode={{ kind: "create" }}
+        onSaved={(message, createdEventId) =>
+          onSaved(message, createdEventId ? addInvoiceFollowUp(createdEventId) : undefined)
+        }
+      />
     );
   if (kind === "expense")
     return (
@@ -141,12 +152,24 @@ export function QuickRecordDialog({
 }) {
   const router = useRouter();
   const [announcement, setAnnouncement] = useState("");
+  const [followUp, setFollowUp] = useState<SavedFollowUp | null>(null);
   const copy = TITLES[kind ?? "maintenance"];
   return (
     <>
-      <span role="status" className="sr-only">
-        {announcement}
-      </span>
+      {followUp ? (
+        <SavedNotice
+          message={announcement}
+          followUp={followUp}
+          onDismiss={() => {
+            setFollowUp(null);
+            setAnnouncement("");
+          }}
+        />
+      ) : (
+        <span role="status" className="sr-only">
+          {announcement}
+        </span>
+      )}
       <FormDialog
         open={kind !== null}
         onOpenChange={onOpenChange}
@@ -159,8 +182,9 @@ export function QuickRecordDialog({
             key={`${kind}-${session}`}
             kind={kind}
             vehicleId={vehicleId}
-            onSaved={(message) => {
+            onSaved={(message, next) => {
               setAnnouncement(message);
+              setFollowUp(next ?? null);
               onOpenChange(false);
               router.refresh();
             }}

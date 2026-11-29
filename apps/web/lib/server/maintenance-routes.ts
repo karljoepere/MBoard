@@ -29,6 +29,11 @@ const MAINTENANCE_ERRORS: Record<MaintenanceErrorCode, { status: number; message
   linked_expenses_confirmation_required: {
     status: 409,
     message: "This event has linked expenses. Confirm that they should be deleted with it."
+  },
+  attachment_deletion_confirmation_required: {
+    status: 409,
+    message:
+      "Deleting this record deletes attached files that are not attached anywhere else. Confirm that they should be deleted."
   }
 };
 

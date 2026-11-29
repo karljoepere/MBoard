@@ -979,6 +979,8 @@ export const expenses = pgTable(
       name: "expenses_owner_event_fk"
     }).onDelete("restrict"),
     unique("expenses_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    // M5b: target of the owner+vehicle composite FK from expense_attachments.
+    unique("expenses_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
     index("expenses_owner_vehicle_date_idx").on(table.ownerId, table.vehicleId, table.occurredOn),
     index("expenses_owner_event_idx").on(table.ownerId, table.vehicleId, table.eventId),
     check(
@@ -1026,6 +1028,8 @@ export const actionItems = pgTable(
       name: "action_items_owner_resolving_event_fk"
     }).onDelete("restrict"),
     unique("action_items_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    // M5b: target of the owner+vehicle composite FK from action_item_attachments.
+    unique("action_items_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
     index("action_items_owner_vehicle_status_idx").on(table.ownerId, table.vehicleId, table.status),
     check("action_items_title_valid", sql`length(btrim(${table.title})) between 1 and 160`),
     check(
@@ -1043,6 +1047,155 @@ export const actionItems = pgTable(
     check(
       "action_items_resolution_requires_completion",
       sql`${table.resolvedByEventId} is null or ${table.status} = 'completed'`
+    )
+  ]
+);
+
+// ---------------------------------------------------------------------------------------------
+// Milestone 5b: private attachments
+
+export const ATTACHMENT_MAX_STORED_BYTES = 20 * 1024 * 1024;
+
+/**
+ * One stored file (a PDF original or a processed WebP image). The file lives in private storage
+ * under the random `storage_key`; the display name is sanitized metadata only.
+ */
+export const attachments = pgTable(
+  "attachments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    storageKey: text("storage_key").notNull(),
+    displayName: text("display_name").notNull(),
+    mediaType: text("media_type").notNull(),
+    kind: text("kind").notNull(),
+    byteSize: integer("byte_size").notNull(),
+    sha256: text("sha256").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "attachments_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("attachments_storage_key_unique").on(table.storageKey),
+    unique("attachments_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    index("attachments_owner_idx").on(table.ownerId),
+    check(
+      "attachments_storage_key_uuid",
+      sql`${table.storageKey} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`
+    ),
+    check(
+      "attachments_display_name_valid",
+      sql`length(${table.displayName}) between 5 and 120 and ${table.displayName} = btrim(${table.displayName}) and ${table.displayName} !~ '[[:cntrl:]/\\\\]'`
+    ),
+    check(
+      "attachments_media_type_allowed",
+      sql`${table.mediaType} in ('application/pdf', 'image/webp')`
+    ),
+    check(
+      "attachments_kind_matches_media_type",
+      sql`(${table.kind} = 'document' and ${table.mediaType} = 'application/pdf') or (${table.kind} = 'image' and ${table.mediaType} = 'image/webp')`
+    ),
+    check(
+      "attachments_byte_size_valid",
+      sql`${table.byteSize} between 1 and ${sql.raw(String(ATTACHMENT_MAX_STORED_BYTES))}`
+    ),
+    check("attachments_sha256_valid", sql`${table.sha256} ~ '^[0-9a-f]{64}$'`)
+  ]
+);
+
+export const serviceEventAttachments = pgTable(
+  "service_event_attachments",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    attachmentId: uuid("attachment_id").notNull(),
+    serviceEventId: uuid("service_event_id").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({
+      name: "service_event_attachments_pk",
+      columns: [table.attachmentId, table.serviceEventId]
+    }),
+    // RESTRICT on both sides: deletes remove links explicitly so orphaned files are never missed.
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.attachmentId],
+      foreignColumns: [attachments.ownerId, attachments.vehicleId, attachments.id],
+      name: "service_event_attachments_attachment_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.serviceEventId],
+      foreignColumns: [serviceEvents.ownerId, serviceEvents.vehicleId, serviceEvents.id],
+      name: "service_event_attachments_event_fk"
+    }).onDelete("restrict"),
+    index("service_event_attachments_target_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.serviceEventId
+    )
+  ]
+);
+
+export const expenseAttachments = pgTable(
+  "expense_attachments",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    attachmentId: uuid("attachment_id").notNull(),
+    expenseId: uuid("expense_id").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({
+      name: "expense_attachments_pk",
+      columns: [table.attachmentId, table.expenseId]
+    }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.attachmentId],
+      foreignColumns: [attachments.ownerId, attachments.vehicleId, attachments.id],
+      name: "expense_attachments_attachment_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.expenseId],
+      foreignColumns: [expenses.ownerId, expenses.vehicleId, expenses.id],
+      name: "expense_attachments_expense_fk"
+    }).onDelete("restrict"),
+    index("expense_attachments_target_idx").on(table.ownerId, table.vehicleId, table.expenseId)
+  ]
+);
+
+export const actionItemAttachments = pgTable(
+  "action_item_attachments",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    attachmentId: uuid("attachment_id").notNull(),
+    actionItemId: uuid("action_item_id").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({
+      name: "action_item_attachments_pk",
+      columns: [table.attachmentId, table.actionItemId]
+    }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.attachmentId],
+      foreignColumns: [attachments.ownerId, attachments.vehicleId, attachments.id],
+      name: "action_item_attachments_attachment_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.actionItemId],
+      foreignColumns: [actionItems.ownerId, actionItems.vehicleId, actionItems.id],
+      name: "action_item_attachments_action_item_fk"
+    }).onDelete("restrict"),
+    index("action_item_attachments_target_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.actionItemId
     )
   ]
 );

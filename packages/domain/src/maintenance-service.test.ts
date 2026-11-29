@@ -60,7 +60,7 @@ function setup(found: VehicleRecord | null) {
             String(property).startsWith("list")
               ? []
               : String(property).startsWith("delete")
-                ? true
+                ? { ok: true, value: { deletedAttachments: 0, removedStorageKeys: [] } }
                 : { ok: true, value: { record: {}, created: true } }
           )
         )
@@ -103,7 +103,10 @@ describe("MaintenanceService ownership", () => {
     });
     expect(await service.view(principal, "vehicle-a")).toBeNull();
     expect(await service.events(principal, "vehicle-a")).toEqual([]);
-    expect(await service.deleteExpense(principal, "vehicle-a", "expense-x")).toBe(false);
+    expect(await service.deleteExpense(principal, "vehicle-a", "expense-x")).toEqual({
+      ok: false,
+      error: "not_found"
+    });
     expect(await service.history(principal, "vehicle-a")).toBeNull();
     expect(spies.createEvent).not.toHaveBeenCalled();
     expect(spies.listEvents).not.toHaveBeenCalled();
@@ -118,7 +121,10 @@ describe("MaintenanceService ownership", () => {
       ok: false,
       error: "not_found"
     });
-    expect(await service.deleteActionItem(principal, "vehicle-a", "item-x")).toBe(false);
+    expect(await service.deleteActionItem(principal, "vehicle-a", "item-x")).toEqual({
+      ok: false,
+      error: "not_found"
+    });
   });
 
   it("rejects event, expense and baseline dates after today in Tallinn", async () => {
@@ -160,5 +166,70 @@ describe("MaintenanceService ownership", () => {
       openActionItems: [],
       recentHistory: []
     });
+  });
+});
+
+describe("MaintenanceService attachment cleanup", () => {
+  it("removes stored files only after the repository delete returned and never exposes keys", async () => {
+    const order: string[] = [];
+    const garage = {
+      find: vi.fn(async () => vehicle())
+    } as unknown as GarageRepositoryPort;
+    const odometer = {
+      latestApplicable: vi.fn(async () => null)
+    } as unknown as OdometerRepositoryPort;
+    const repository = {
+      deleteEvent: vi.fn(async () => {
+        order.push("committed");
+        return {
+          ok: true as const,
+          value: {
+            deletedExpenses: 1,
+            unlinkedActionItems: 0,
+            deletedAttachments: 2,
+            removedStorageKeys: ["key-1", "key-2"]
+          }
+        };
+      }),
+      deleteActionItem: vi.fn(async () => ({
+        ok: false as const,
+        error: "attachment_deletion_confirmation_required" as const
+      }))
+    } as unknown as MaintenanceRepositoryPort;
+    const removed: string[] = [];
+    const service = new MaintenanceService(
+      garage,
+      odometer,
+      repository,
+      () => new Date("2026-06-15T09:00:00Z"),
+      async (keys) => {
+        order.push("removed");
+        removed.push(...keys);
+      }
+    );
+    expect(await service.deleteEvent(principal, "vehicle-a", "event-x", true, true)).toEqual({
+      ok: true,
+      value: { deletedExpenses: 1, unlinkedActionItems: 0, deletedAttachments: 2 }
+    });
+    expect(repository.deleteEvent).toHaveBeenCalledWith(
+      "owner-a",
+      "vehicle-a",
+      "event-x",
+      true,
+      true
+    );
+    expect(order).toEqual(["committed", "removed"]);
+    expect(removed).toEqual(["key-1", "key-2"]);
+    expect(await service.deleteActionItem(principal, "vehicle-a", "item-x")).toEqual({
+      ok: false,
+      error: "attachment_deletion_confirmation_required"
+    });
+    expect(repository.deleteActionItem).toHaveBeenCalledWith(
+      "owner-a",
+      "vehicle-a",
+      "item-x",
+      false
+    );
+    expect(removed).toHaveLength(2);
   });
 });

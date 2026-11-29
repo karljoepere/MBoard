@@ -26,6 +26,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings=0",
     "local:provision-worker-env": "node --import tsx scripts/provision-local-worker-env.ts",
+    "storage:verify": "pnpm --filter @mboard/web storage:verify",
     "test": "pnpm test:unit",
     "test:e2e": "pnpm e2e:prepare && pnpm --filter @mboard/web test:e2e",
     "e2e:prepare": "node --env-file-if-exists=.env.test.local --import tsx packages/db/src/cli/reset-test.ts && pnpm --filter @mboard/web e2e:seed",

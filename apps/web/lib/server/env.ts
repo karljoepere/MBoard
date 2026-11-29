@@ -1,6 +1,8 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+
+import { resolveStorageDirectory } from "@mboard/integrations";
 import { z } from "zod";
 
 function isLoopbackUrl(value: string): boolean {
@@ -36,7 +38,14 @@ const serverEnvironmentSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
-    TRUSTED_PROXY_CIDRS: z.string().trim().optional()
+    TRUSTED_PROXY_CIDRS: z.string().trim().optional(),
+    /** Private attachment storage directory (server-only; never under public/ or .next/). */
+    MBOARD_STORAGE_DIR: z.string().trim().optional(),
+    /** A lower attachment quota for automated tests only; refused outside APP_ENV=test. */
+    MBOARD_TEST_ATTACHMENT_QUOTA_BYTES: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.coerce.number().int().positive().optional()
+    )
   })
   .superRefine((value, context) => {
     if (value.EMAIL_DELIVERY_MODE === "capture") {
@@ -49,6 +58,13 @@ const serverEnvironmentSchema = z
           });
         }
       }
+    }
+    if (value.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES !== undefined && value.APP_ENV !== "test") {
+      context.addIssue({
+        code: "custom",
+        message: "A test-only attachment quota is permitted only with APP_ENV=test.",
+        path: ["MBOARD_TEST_ATTACHMENT_QUOTA_BYTES"]
+      });
     }
     if (value.TRUST_PROXY_HEADERS && !value.TRUSTED_PROXY_CIDRS) {
       context.addIssue({
@@ -114,7 +130,10 @@ const serverEnvironmentSchema = z
     }
   });
 
-export type ServerEnvironment = z.infer<typeof serverEnvironmentSchema>;
+export type ServerEnvironment = z.infer<typeof serverEnvironmentSchema> & {
+  /** The validated absolute private storage directory. */
+  storageDirectory: string;
+};
 
 let cached: ServerEnvironment | undefined;
 
@@ -125,7 +144,14 @@ function deriveTestSecret(secret: string, purpose: string): string {
 export function readServerEnvironment(
   source: Record<string, string | undefined> = process.env
 ): ServerEnvironment {
-  const value = serverEnvironmentSchema.parse(source);
+  const parsed = serverEnvironmentSchema.parse(source);
+  const value = {
+    ...parsed,
+    storageDirectory: resolveStorageDirectory({
+      APP_ENV: parsed.APP_ENV,
+      MBOARD_STORAGE_DIR: parsed.MBOARD_STORAGE_DIR
+    })
+  };
   if (value.APP_ENV !== "test") return value;
   return {
     ...value,

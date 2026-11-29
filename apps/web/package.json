@@ -10,7 +10,8 @@
     "e2e:seed": "node --conditions=react-server --env-file-if-exists=../../.env.test.local --import tsx e2e/seed.ts",
     "start": "dotenv run -f ../../.env.local -- next start --hostname 127.0.0.1 --port 3000",
     "test:e2e": "playwright test",
-    "typecheck": "tsc --project tsconfig.json"
+    "typecheck": "tsc --project tsconfig.json",
+    "storage:verify": "node --conditions=react-server --env-file=../../.env.local --import tsx scripts/storage-verify.ts"
   },
   "dependencies": {
     "@mboard/db": "workspace:*",

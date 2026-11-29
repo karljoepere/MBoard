@@ -5,6 +5,11 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { FormDialog } from "@/components/maintenance/form-dialog";
 import {
+  SavedNotice,
+  addInvoiceFollowUp,
+  type SavedFollowUp
+} from "@/components/maintenance/saved-notice";
+import {
   LogMaintenanceForm,
   type LogMaintenanceContext
 } from "@/components/maintenance/log-maintenance-form";
@@ -41,12 +46,13 @@ function Launcher({
   className?: string;
   title: string;
   description: string;
-  children: (onSaved: (message: string) => void) => ReactNode;
+  children: (onSaved: (message: string, followUp?: SavedFollowUp) => void) => ReactNode;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [session, setSession] = useState(0);
   const [message, setMessage] = useState("");
+  const [followUp, setFollowUp] = useState<SavedFollowUp | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -58,15 +64,27 @@ function Launcher({
         {...(className ? { className } : {})}
         onClick={() => {
           setMessage("");
+          setFollowUp(null);
           setSession((value) => value + 1);
           setOpen(true);
         }}
       >
         {label}
       </Button>
-      <span role="status" className="sr-only">
-        {message}
-      </span>
+      {followUp ? (
+        <SavedNotice
+          message={message}
+          followUp={followUp}
+          onDismiss={() => {
+            setFollowUp(null);
+            setMessage("");
+          }}
+        />
+      ) : (
+        <span role="status" className="sr-only">
+          {message}
+        </span>
+      )}
       <FormDialog
         open={open}
         onOpenChange={setOpen}
@@ -78,8 +96,9 @@ function Launcher({
         }}
       >
         <div key={session}>
-          {children((saved) => {
+          {children((saved, next) => {
             setMessage(saved);
+            setFollowUp(next ?? null);
             setOpen(false);
             router.refresh();
           })}
@@ -109,7 +128,13 @@ export function LogMaintenanceLauncher({
       description="Record completed work as one service event. Only performed work linked to a schedule resets it."
     >
       {(onSaved) => (
-        <LogMaintenanceForm context={context} mode={{ kind: "create" }} onSaved={onSaved} />
+        <LogMaintenanceForm
+          context={context}
+          mode={{ kind: "create" }}
+          onSaved={(message, createdEventId) =>
+            onSaved(message, createdEventId ? addInvoiceFollowUp(createdEventId) : undefined)
+          }
+        />
       )}
     </Launcher>
   );
@@ -136,7 +161,7 @@ export function EditEventLauncher({
         <LogMaintenanceForm
           context={context}
           mode={{ kind: "edit", eventId, initial }}
-          onSaved={onSaved}
+          onSaved={(message) => onSaved(message)}
         />
       )}
     </Launcher>

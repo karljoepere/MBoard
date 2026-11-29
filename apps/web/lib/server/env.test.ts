@@ -73,4 +73,22 @@ describe("server environment security boundaries", () => {
       })
     ).toThrow(/local development/i);
   });
+
+  it("validates the private storage directory and keeps the test quota test-only", () => {
+    expect(readServerEnvironment(baseEnvironment).storageDirectory).toMatch(/\.mboard-storage$/);
+    expect(() =>
+      readServerEnvironment({ ...baseEnvironment, MBOARD_STORAGE_DIR: "apps/web/public/files" })
+    ).toThrow(/statically served/);
+    expect(() =>
+      readServerEnvironment({ ...baseEnvironment, MBOARD_TEST_ATTACHMENT_QUOTA_BYTES: "1000" })
+    ).toThrow(/test-only attachment quota/);
+    const test = readServerEnvironment({
+      ...baseEnvironment,
+      APP_ENV: "test",
+      APP_BASE_URL: "http://127.0.0.1:3100",
+      BETTER_AUTH_URL: "http://127.0.0.1:3100",
+      MBOARD_TEST_ATTACHMENT_QUOTA_BYTES: "1000"
+    });
+    expect(test.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES).toBe(1000);
+  });
 });

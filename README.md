@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–3 are approved and merged. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md); Milestone 4 is next but is not authorized for implementation until the owner approves its scope.
+Milestones 0–5a are approved and merged (M5a through PR #7); Milestone 5b — private file storage and attachments — is implemented on `feat/m5b-attachments` and awaits owner review. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ## Windows local startup
 
@@ -34,6 +34,16 @@ pnpm.cmd db:down
 ```
 
 Never add `-v` to the shutdown command unless you explicitly intend to destroy local database data.
+
+## Attachment storage
+
+Attachments (PDF invoices and processed photos on service events, expenses and action items) are stored outside the database in a private directory set by the server-only `MBOARD_STORAGE_DIR`. Leave it unset in development to use the ignored `.mboard-storage/` directory in the repository; tests use their own temporary directories. It must be outside `public/` and `.next/`, is validated when the server starts, and is required (absolute) in production. `pnpm.cmd db:setup` writes it as a commented line and never overwrites existing environment files. The storage directory has **no backup until Milestone 12**.
+
+```powershell
+pnpm.cmd storage:verify   # read-only: rows with missing files, orphan files, size mismatches
+```
+
+`storage:verify` changes nothing and prints only counts and random storage keys. If you use Claude Code with an existing `.claude/settings.local.json`, merge the template's `Read(.mboard-storage/**)` and `Edit(.mboard-storage/**)` deny rules into it.
 
 ## First administrator
 
@@ -77,6 +87,7 @@ pnpm.cmd db:vehicle-model-preflight # count-only guard before Milestone 3 migrat
 pnpm.cmd db:provision-worker # enable the least-privilege worker login after migration
 pnpm.cmd db:seed        # optional isolated fictional demo tenant; no login credentials
 pnpm.cmd db:generate    # generate a migration after an approved schema change
+pnpm.cmd storage:verify # read-only attachment storage consistency report
 ```
 
 Integration and E2E preparation resets only the exact local `mboard_test` database after verifying `APP_ENV=test`, matching migration/runtime endpoints, distinct roles, and the connected database identity. It never resets the development database or deletes the persistent volume. Playwright starts a new loopback-only server on `127.0.0.1:3100`, never reuses a process on the development port, and caps concurrency to the test pool.

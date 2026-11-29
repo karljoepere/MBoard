@@ -22,6 +22,26 @@ test("anonymous dashboard access is denied", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
 });
 
+test.describe("sign-in form before hydration", () => {
+  // Without JavaScript the page stays in its server-rendered, not-yet-interactive state.
+  test.use({ javaScriptEnabled: false });
+
+  test("posts credentials and keeps submit disabled until interactive", async ({ page }) => {
+    await page.goto("/login");
+    const form = page.locator("form[data-ready]");
+    await expect(form).toHaveAttribute("method", "post");
+    await expect(form).toHaveAttribute("data-ready", "false");
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeDisabled();
+    await page.getByLabel("Email").fill("e2e-shell-pre-hydration@example.invalid");
+    await page.getByLabel("Password").fill("E2E-synthetic-password-123");
+    await page.getByLabel("Password").press("Enter");
+    // No implicit submission happened and no credential reached the URL.
+    await expect(page).toHaveURL(/\/login$/);
+    expect(page.url()).not.toContain("password");
+    expect(page.url()).not.toContain("email");
+  });
+});
+
 test("all eleven approved routes render after login", async ({ page }, testInfo) => {
   await signIn(page, accountEmail("shell", testInfo));
   for (const [path, title] of routes) {

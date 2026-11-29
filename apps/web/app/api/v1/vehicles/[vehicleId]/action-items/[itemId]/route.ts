@@ -26,14 +26,22 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
   return privateJson({ data: result.value });
 }
 
+/**
+ * Deletes the action item. Files attached only to it are deleted too, but only with
+ * `?confirmAttachmentDeletion=true`; otherwise `409 attachment_deletion_confirmation_required`.
+ */
 export async function DELETE(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const deleted = await maintenanceService.deleteActionItem(
+  const result = await maintenanceService.deleteActionItem(
     guard.principal,
     guard.ids.vehicleId,
-    guard.ids.itemId
+    guard.ids.itemId,
+    new URL(request.url).searchParams.get("confirmAttachmentDeletion") === "true"
   );
-  if (!deleted) return apiError(404, "not_found", "Action item not found.");
-  return privateJson({ data: { deleted: true } });
+  if (!result.ok)
+    return result.error === "not_found"
+      ? apiError(404, "not_found", "Action item not found.")
+      : maintenanceErrorResponse(result.error);
+  return privateJson({ data: { deleted: true, ...result.value } });
 }

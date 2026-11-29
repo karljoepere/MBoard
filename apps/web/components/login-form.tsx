@@ -2,20 +2,36 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 
+const noSubscription = () => () => {};
+
+/** True once React has hydrated the form; before that a click would fall back to a GET submit. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    noSubscription,
+    () => true,
+    () => false
+  );
+}
+
 export function LoginForm() {
   const router = useRouter();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const hydrated = useHydrated();
 
   return (
     <form
+      // Defence in depth with the hydration guard below: even a native submit before React is
+      // interactive sends credentials in a request body, never in the URL.
+      method="post"
       className="space-y-4"
+      data-ready={hydrated ? "true" : "false"}
       onSubmit={async (event) => {
         event.preventDefault();
         setPending(true);
@@ -57,7 +73,8 @@ export function LoginForm() {
           {error}
         </p>
       ) : null}
-      <Button className="w-full" type="submit" disabled={pending}>
+      {/* Disabled until hydrated, so an early click never submits credentials as a URL query. */}
+      <Button className="w-full" type="submit" disabled={pending || !hydrated}>
         {pending ? "Signing in…" : "Sign in"}
       </Button>
       <div className="flex flex-wrap justify-between gap-3 text-sm">
