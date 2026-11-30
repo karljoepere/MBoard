@@ -121,6 +121,20 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(page.getByTestId("mode-badge")).toHaveText("Manual");
   await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(1);
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText("64,000 km");
+  // M5d: a reading seven days or older shows its date only; the exact Tallinn time is the
+  // <time> tooltip and part of the screen-reader text.
+  const odometerTime = page
+    .getByRole("region", { name: "Odometer" })
+    .getByTestId("measurement-time");
+  await expect(odometerTime).toHaveText("10 Jan 2026");
+  await expect(odometerTime).toHaveAttribute("datetime", "2026-01-10T10:00:00.000Z");
+  await expect(odometerTime).toHaveAttribute("title", "10 Jan 2026, 12:00 (Tallinn time)");
+  await expect(page.getByRole("region", { name: "Odometer" })).toContainText(
+    "Manual · 10 Jan 2026"
+  );
+  await expect(page.getByRole("region", { name: "Odometer" })).toContainText(
+    "Manual reading, at 10 Jan 2026, 12:00 Tallinn time"
+  );
   await expect(page.getByRole("region", { name: "Fuel" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Range" })).toHaveCount(0);
   await expect(page.getByTestId("battery-section")).toHaveCount(0);
@@ -163,6 +177,12 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(trigger).toBeFocused();
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText("64,100 km");
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText("Manual");
+  // A reading newer than seven days shows a relative age only.
+  await expect(odometerTime).toHaveText(/^(just now|\d+ min ago)$/);
+  await expect(odometerTime).toHaveAttribute(
+    "title",
+    /^\d{1,2} \w{3} \d{4}, \d{2}:\d{2} \(Tallinn time\)$/
+  );
 
   await checkWidths(page, testInfo, "manual");
 });

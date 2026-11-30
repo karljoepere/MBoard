@@ -5,11 +5,13 @@ import {
   connectionHealthLabel,
   connectionStatusLine,
   fuelPercentageLine,
+  fuelPercentageStamp,
   hasAnyTelemetryValue,
   modeBadgeLabel,
   overviewSubtitle,
   presentField,
   shouldAutoRefresh,
+  stampedDetail,
   telemetryProvenanceLabel
 } from "./overview-presentation";
 
@@ -20,13 +22,24 @@ describe("provenance labels", () => {
   it("labels BMW telemetry generically and mock values as synthetic", () => {
     expect(telemetryProvenanceLabel("bmw")).toBe("BMW");
     expect(telemetryProvenanceLabel("mock")).toBe("Synthetic mock");
-    const detail = presentField(
+    const presentation = presentField(
       { state: "available", value: 13, unit: "litres", measuredAt, provenance: "bmw" },
       String,
       now
-    ).detail;
-    expect(detail).toBe("BMW · 2 h ago · 28 Nov 2026, 14:09");
-    expect(detail).not.toMatch(/REST|MQTT/);
+    );
+    // M5d: the visible age is relative only; the exact time is the <time> tooltip and in the
+    // screen-reader text.
+    expect(presentation.detail).toBe("BMW · 2 h ago");
+    expect(presentation.detail).not.toMatch(/REST|MQTT/);
+    expect(presentation.stamp).toEqual({
+      dateTime: "2026-11-28T12:09:31.000Z",
+      text: "2 h ago",
+      exact: "28 Nov 2026, 14:09",
+      relative: true
+    });
+    expect(presentation.accessibleDetail).toBe(
+      "BMW measurement, 2 h ago, at 28 Nov 2026, 14:09 Tallinn time"
+    );
   });
 
   it("names the hero mode badges", () => {
@@ -255,17 +268,51 @@ describe("field and fuel percentage presentation", () => {
         { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "bmw" },
         now
       )
-    ).toBe("42 % · BMW-reported · 5 h ago · 28 Nov 2026, 11:09");
+    ).toBe("42 % · BMW-reported · 5 h ago");
     expect(
       fuelPercentageLine(
         { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "mock" },
         now
       )
-    ).toBe("42 % · reported by synthetic mock · 5 h ago · 28 Nov 2026, 11:09");
+    ).toBe("42 % · reported by synthetic mock · 5 h ago");
+    // The exact time moves to the <time> stamp (tooltip and screen-reader text).
+    expect(
+      fuelPercentageStamp(
+        { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "bmw" },
+        now
+      )
+    ).toMatchObject({ text: "5 h ago", exact: "28 Nov 2026, 11:09", relative: true });
+    expect(fuelPercentageStamp({ kind: "estimated", percent: 25 }, now)).toBeNull();
     // An estimate has no measurement of its own, so it never gains a time.
     expect(fuelPercentageLine({ kind: "estimated", percent: 25 }, now)).toBe(
       "≈ 25 % · estimated from tank capacity"
     );
+  });
+
+  it("shows only the date for measurements seven days or older (M5d)", () => {
+    const weekOld = new Date("2026-11-21T07:30:00Z");
+    const presentation = presentField(
+      { state: "available", value: 13, unit: "litres", measuredAt: weekOld, provenance: "bmw" },
+      String,
+      new Date("2026-11-28T07:30:00Z")
+    );
+    expect(presentation.detail).toBe("BMW · 21 Nov 2026");
+    expect(presentation.stamp).toMatchObject({ relative: false, exact: "21 Nov 2026, 09:30" });
+    expect(presentation.accessibleDetail).toBe(
+      "BMW measurement, at 21 Nov 2026, 09:30 Tallinn time"
+    );
+    const unavailable = presentField(
+      { state: "unavailable", observedAt: weekOld, provenance: "mock" },
+      String,
+      new Date("2026-11-28T07:29:59Z")
+    );
+    expect(unavailable.detail).toBe("Synthetic mock reported no value · 6 d ago");
+    expect(unavailable.accessibleDetail).toBe(
+      "Synthetic mock reported no value, 6 d ago, at 21 Nov 2026, 09:30 Tallinn time"
+    );
+    expect(
+      stampedDetail("Manual", "reading", weekOld, new Date("2026-12-30T00:00:00Z")).detail
+    ).toBe("Manual · 21 Nov 2026");
   });
 });
 

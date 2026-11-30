@@ -7,10 +7,14 @@ import {
   EXPENSE_CATEGORY_KEYS,
   MAINTENANCE_CATALOGUE_KEYS,
   OWNERSHIP_SCOPES,
+  HISTORY_PAGE_MAX,
+  HISTORY_PAGE_SIZE,
   RECORD_PRECISIONS,
   compareCalendarDates,
+  decodeHistoryCursor,
   isCalendarDate,
-  type HistoryFilter
+  type HistoryFilter,
+  type HistorySortKey
 } from "@mboard/domain";
 import { z } from "zod";
 
@@ -266,4 +270,32 @@ export function parseHistoryFilter(
     from: from.success ? from.data : null,
     to: to.success ? to.data : null
   };
+}
+
+export type HistoryPageQuery =
+  | { ok: true; filter: HistoryFilter; after: HistorySortKey | null; limit: number }
+  | { ok: false; error: "invalid_cursor" | "invalid_request"; message: string };
+
+/**
+ * The paginated History API query (M5d). Filters are read exactly like the History page URL, so
+ * "Show more" continues the same filtered timeline. The cursor must be one the server issued
+ * (`400 invalid_cursor` otherwise) and `limit` an integer from 1 to `HISTORY_PAGE_MAX`.
+ */
+export function parseHistoryPageQuery(search: URLSearchParams): HistoryPageQuery {
+  const filter = parseHistoryFilter(Object.fromEntries(search.entries()));
+  const cursorText = search.get("cursor");
+  const after = cursorText === null || cursorText === "" ? null : decodeHistoryCursor(cursorText);
+  if (cursorText && after === null)
+    return { ok: false, error: "invalid_cursor", message: "The page cursor is not valid." };
+  const limitText = search.get("limit");
+  if (limitText === null || limitText === "")
+    return { ok: true, filter, after, limit: HISTORY_PAGE_SIZE };
+  const limit = /^\d{1,3}$/.test(limitText) ? Number(limitText) : Number.NaN;
+  if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_PAGE_MAX)
+    return {
+      ok: false,
+      error: "invalid_request",
+      message: `The page size must be a whole number from 1 to ${HISTORY_PAGE_MAX}.`
+    };
+  return { ok: true, filter, after, limit };
 }

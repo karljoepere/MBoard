@@ -114,7 +114,7 @@ export function ConfirmDialog({
                 type="button"
                 disabled={pending}
                 aria-busy={pending}
-                className={destructive ? "bg-danger hover:bg-danger/85" : undefined}
+                className={destructive ? "bg-danger-strong hover:bg-danger-strong/85" : undefined}
                 onClick={async () => {
                   setState({ kind: "pending" });
                   const result = await onConfirm();

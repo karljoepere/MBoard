@@ -45,7 +45,12 @@ const serverEnvironmentSchema = z
     MBOARD_TEST_ATTACHMENT_QUOTA_BYTES: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z.coerce.number().int().positive().optional()
-    )
+    ),
+    /**
+     * A higher Better Auth sign-in rate limit for automated tests only. Honoured only with
+     * APP_ENV=test (see `signInRateLimitMax`) and ignored in every other environment.
+     */
+    MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: z.string().trim().optional()
   })
   .superRefine((value, context) => {
     if (value.EMAIL_DELIVERY_MODE === "capture") {
@@ -64,6 +69,17 @@ const serverEnvironmentSchema = z
         code: "custom",
         message: "A test-only attachment quota is permitted only with APP_ENV=test.",
         path: ["MBOARD_TEST_ATTACHMENT_QUOTA_BYTES"]
+      });
+    }
+    if (
+      value.APP_ENV === "test" &&
+      value.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX &&
+      !/^[1-9]\d{0,5}$/.test(value.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "The test-only sign-in rate limit must be a whole number from 1 to 999999.",
+        path: ["MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX"]
       });
     }
     if (value.TRUST_PROXY_HEADERS && !value.TRUSTED_PROXY_CIDRS) {
@@ -161,6 +177,24 @@ export function readServerEnvironment(
       "internal-auth"
     )
   };
+}
+
+/** Better Auth's sign-in requests per window outside tests (one shared bucket without a trusted IP). */
+export const SIGN_IN_RATE_LIMIT_MAX = 100;
+
+/**
+ * The Better Auth `/sign-in/email` limit. Automated tests may raise it with
+ * `MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX`: without a trusted client IP every test client shares one
+ * bucket whose window restarts with each request, so a full E2E run would otherwise be capped at
+ * about 100 sign-ins. The override is honoured only with APP_ENV=test and ignored otherwise; client
+ * IPs stay untrusted and the per-email limit of five attempts per minute is unchanged.
+ */
+export function signInRateLimitMax(
+  environment: Pick<ServerEnvironment, "APP_ENV" | "MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX">
+): number {
+  if (environment.APP_ENV !== "test" || !environment.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX)
+    return SIGN_IN_RATE_LIMIT_MAX;
+  return Number(environment.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX);
 }
 
 export function getServerEnvironment(): ServerEnvironment {

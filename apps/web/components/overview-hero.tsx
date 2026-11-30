@@ -29,7 +29,7 @@ export function OverviewHero({
       >
         <span className="h-52 w-5 bg-accent/70 sm:h-56 sm:w-8" />
         <span className="h-52 w-5 bg-primary sm:h-56 sm:w-8" />
-        <span className="h-52 w-5 bg-danger/80 sm:h-56 sm:w-8" />
+        <span className="h-52 w-5 bg-danger-strong/80 sm:h-56 sm:w-8" />
       </div>
       <div className="max-w-xl">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">

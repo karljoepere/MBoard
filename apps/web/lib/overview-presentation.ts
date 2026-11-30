@@ -6,7 +6,13 @@ import type {
   TelemetryProvenance
 } from "@mboard/domain";
 
-import { formatAbsoluteTime, formatAge } from "./time-format";
+import {
+  accessibleStamp,
+  formatAbsoluteTime,
+  formatMeasurementAge,
+  measurementStamp,
+  type MeasurementStamp
+} from "./time-format";
 
 export function telemetryProvenanceLabel(
   provenance: TelemetryProvenance
@@ -94,7 +100,10 @@ export function shouldAutoRefresh(health: ConnectionHealth): boolean {
 
 export type FieldPresentation = {
   value: string;
+  /** Visible detail. When `stamp` is set the text ends with `stamp.text` (rendered as <time>). */
   detail: string;
+  stamp?: MeasurementStamp | undefined;
+  /** Screen-reader detail; always states the exact Europe/Tallinn time of a measurement. */
   accessibleDetail: string;
   hasValue: boolean;
 };
@@ -113,13 +122,26 @@ function measuredDetail(
   provenance: TelemetryProvenance,
   measuredAt: Date,
   now: Date
-): Pick<FieldPresentation, "detail" | "accessibleDetail"> {
-  const source = telemetryProvenanceLabel(provenance);
-  const age = formatAge(measuredAt, now);
-  const absolute = formatAbsoluteTime(measuredAt);
+): Pick<FieldPresentation, "detail" | "accessibleDetail" | "stamp"> {
+  return stampedDetail(telemetryProvenanceLabel(provenance), "measurement", measuredAt, now);
+}
+
+/**
+ * "BMW · 2 h ago" (relative while newer than seven days) or "BMW · 21 Nov 2026" (date only),
+ * with the stamp for the <time> element; the accessible text keeps the exact time (M5d).
+ */
+export function stampedDetail(
+  source: string,
+  noun: string,
+  at: Date,
+  now: Date
+): Pick<FieldPresentation, "detail" | "accessibleDetail" | "stamp"> {
+  const stamp = measurementStamp(at, now);
+  if (!stamp) return { detail: `${source} · Invalid time`, accessibleDetail: `${source} ${noun}` };
   return {
-    detail: `${source} · ${age} · ${absolute}`,
-    accessibleDetail: `${source} measurement, ${age}, at ${absolute} Tallinn time`
+    detail: `${source} · ${stamp.text}`,
+    stamp,
+    accessibleDetail: `${source} ${noun}, ${accessibleStamp(stamp)}`
   };
 }
 
@@ -136,8 +158,17 @@ export function presentField<T>(
         ...measuredDetail(field.provenance, field.measuredAt, now)
       };
     case "unavailable": {
-      const detail = `${telemetryProvenanceLabel(field.provenance)} reported no value · ${formatAge(field.observedAt, now)}`;
-      return { value: "Not reported", hasValue: false, detail, accessibleDetail: detail };
+      const source = telemetryProvenanceLabel(field.provenance);
+      const stamp = measurementStamp(field.observedAt, now);
+      return {
+        value: "Not reported",
+        hasValue: false,
+        detail: `${source} reported no value · ${stamp?.text ?? "Invalid time"}`,
+        stamp: stamp ?? undefined,
+        accessibleDetail: stamp
+          ? `${source} reported no value, ${accessibleStamp(stamp)}`
+          : `${source} reported no value`
+      };
     }
     case "under_review": {
       const detail = `Conflicting reports at ${formatAbsoluteTime(field.measuredAt)}`;
@@ -164,6 +195,14 @@ export function presentField<T>(
   }
 }
 
+/** The <time> stamp ending a reported fuel percentage line (`fuelPercentageLine` with `now`). */
+export function fuelPercentageStamp(
+  percentage: FuelPercentage,
+  now: Date
+): MeasurementStamp | null {
+  return percentage.kind === "reported" ? measurementStamp(percentage.measuredAt, now) : null;
+}
+
 /**
  * Sub-line for the fuel card; never shows both a reported and an estimated percentage. With
  * `now`, a reported percentage also shows its own age and measurement time, which can differ
@@ -175,9 +214,7 @@ export function fuelPercentageLine(percentage: FuelPercentage, now?: Date): stri
       const reported = `${numberFormatters[1].format(percentage.percent)} % · ${
         percentage.provenance === "mock" ? "reported by synthetic mock" : "BMW-reported"
       }`;
-      return now
-        ? `${reported} · ${formatAge(percentage.measuredAt, now)} · ${formatAbsoluteTime(percentage.measuredAt)}`
-        : reported;
+      return now ? `${reported} · ${formatMeasurementAge(percentage.measuredAt, now)}` : reported;
     }
     case "estimated":
       return `≈ ${percentage.percent} % · estimated from tank capacity`;

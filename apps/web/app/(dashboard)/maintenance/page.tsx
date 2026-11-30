@@ -1,6 +1,6 @@
 import { Wrench } from "lucide-react";
 import Link from "next/link";
-import type { ScheduleStatusView } from "@mboard/domain";
+import { sortActionItems, type ScheduleStatusView } from "@mboard/domain";
 
 import { ActionItemsPanel } from "@/components/maintenance/action-items-panel";
 import { LogMaintenanceLauncher, ScheduleLauncher } from "@/components/maintenance/launchers";
@@ -115,7 +115,8 @@ export default async function MaintenancePage() {
   // Recent service is the owner's own work; previous owners' jobs stay in History (M5c).
   const ownerEvents = events.filter((event) => event.ownershipScope === "owner");
   const labels = new Map(events.map((event) => [event.id, eventChoiceLabel(event)]));
-  const rows = items.map((item) => ({
+  // Priority high → low, then the nearest deadline (none last), then the newest item (M5d).
+  const rows = sortActionItems(items).map((item) => ({
     id: item.id,
     draft: actionItemDraft(item),
     resolvedByLabel: item.resolvedByEventId ? (labels.get(item.resolvedByEventId) ?? null) : null,

@@ -1,11 +1,10 @@
 import {
   EXPENSE_CATEGORIES,
+  HISTORY_PAGE_SIZE,
   coverageLabel,
   expenseCategoryLabel,
   sourceLine,
   type ExpenseRecord,
-  type HistoryEntry,
-  type HistoryFilter,
   type ServiceEventRecord,
   type VehicleAttachments
 } from "@mboard/domain";
@@ -15,7 +14,9 @@ import Link from "next/link";
 import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import { fieldClassName } from "@/components/auth-shell";
 import { DeleteEventButton, DeleteExpenseButton } from "@/components/maintenance/history-actions";
+import { HistoryDetailPane } from "@/components/maintenance/history-detail-pane";
 import { HistoryFilters } from "@/components/maintenance/history-filters";
+import { HistoryTimeline } from "@/components/maintenance/history-timeline";
 import { PreviousOwnersSection } from "@/components/maintenance/previous-owners-section";
 import {
   EditEventLauncher,
@@ -25,6 +26,7 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { attachmentPanel, filesDeletedWith } from "@/lib/attachment-context";
+import { eventSummary, historyHref, historyRowView } from "@/lib/history-presentation";
 import {
   eventChoices,
   eventDraft,
@@ -45,27 +47,6 @@ import { requirePrincipal } from "@/lib/server/session";
 import { attachmentService, maintenanceService, vehicleService } from "@/lib/server/services";
 import { cn } from "@/lib/utils";
 
-function filterQuery(filter: HistoryFilter, entry?: string): string {
-  const params = new URLSearchParams();
-  if (filter.type !== "all") params.set("type", filter.type);
-  if (filter.category) params.set("category", filter.category);
-  if (filter.from) params.set("from", filter.from);
-  if (filter.to) params.set("to", filter.to);
-  if (entry) params.set("entry", entry);
-  const query = params.toString();
-  return query ? `/history?${query}` : "/history";
-}
-
-function eventSummary(event: ServiceEventRecord): string {
-  const [first, ...rest] = event.workItems;
-  return `${first?.description ?? "Service event"}${rest.length ? ` +${rest.length} more` : ""}`;
-}
-
-function entryTitle(entry: HistoryEntry): string {
-  if (entry.kind === "event") return eventSummary(entry.event);
-  return entry.expense.description ?? expenseCategoryLabel(entry.expense.category);
-}
-
 function expenseAmount(expense: ExpenseRecord): string {
   return formatEuroCentsWithPrecision(expense.amountCents, expense.amountPrecision);
 }
@@ -74,28 +55,6 @@ function eventKm(event: ServiceEventRecord): string | null {
   return event.odometerKm === null
     ? null
     : formatKmWithPrecision(event.odometerKm, event.odometerPrecision);
-}
-
-function entryMeta(entry: HistoryEntry): string {
-  if (entry.kind === "event") {
-    const costs = entry.event.expenses;
-    const covered = coverageLabel(entry.event.coverage);
-    return [
-      "Service event",
-      eventKm(entry.event),
-      covered,
-      costs.length ? costs.map(expenseAmount).join(" + ") : covered ? null : "No cost recorded"
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  return `Expense · ${expenseCategoryLabel(entry.expense.category)} · ${expenseAmount(entry.expense)}`;
-}
-
-function entryDate(entry: HistoryEntry): string {
-  return entry.kind === "event"
-    ? formatDateRange(entry.event.occurredOn, entry.event.occurredOnLatest)
-    : formatDateRange(entry.expense.occurredOn, entry.expense.occurredOnLatest);
 }
 
 /** A linked expense repeats its source only when it differs from its event's. */
@@ -311,32 +270,40 @@ export default async function HistoryPage({
     );
 
   const filter = parseHistoryFilter(params);
+  const selectedKey = typeof params.entry === "string" ? params.entry : null;
   const [history, view, allEvents, files] = await Promise.all([
-    maintenanceService.history(principal, vehicle.id, filter),
+    maintenanceService.historyPage(
+      principal,
+      vehicle.id,
+      filter,
+      { after: null, limit: HISTORY_PAGE_SIZE },
+      selectedKey
+    ),
     maintenanceService.view(principal, vehicle.id),
     maintenanceService.events(principal, vehicle.id),
     attachmentService.vehicleAttachments(principal, vehicle.id)
   ]);
   if (!history || !view || !files) return null;
-  const selectedKey = typeof params.entry === "string" ? params.entry : null;
-  const previousOwnerEntries: HistoryEntry[] = history.previousOwnerEvents.map((event) => ({
-    kind: "event",
-    key: `event:${event.id}`,
-    occurredOn: event.occurredOn,
-    event
-  }));
-  const selected =
-    [...history.entries, ...previousOwnerEntries].find((entry) => entry.key === selectedKey) ??
-    null;
-  const previousOwnerSelected = previousOwnerEntries.some((entry) => entry.key === selected?.key);
+  // The deep-linked entry is found in the whole filtered timeline, even beyond the first page.
+  const selected = history.selected;
+  const previousOwnerSelected =
+    selected !== null &&
+    selected.kind === "event" &&
+    selected.event.ownershipScope === "previous_owner";
   const context = logContextFromView(view);
   const choices = eventChoices(allEvents.filter((event) => event.ownershipScope === "owner"));
   const scheduleNames = new Map(context.schedules.map((schedule) => [schedule.id, schedule.name]));
-  const listHref = filterQuery(filter);
+  const listHref = historyHref(filter);
   const filtered = activeHistoryFilterCount(filter) > 0;
+  const hasPreviousOwners = history.previousOwnerEvents.length > 0;
 
   return (
-    <>
+    /*
+     * From 1024 px the page fills the viewport below the main padding (2 rem + 2.5 rem): the
+     * header, actions, filters and costs line keep their natural height and the two panes share
+     * the rest (at least 28 rem, so short screens scroll the page instead of squashing them).
+     */
+    <div className="lg:flex lg:min-h-[calc(100dvh-4.5rem)] lg:flex-col">
       <PageHeader
         title="History"
         description="Service events and recorded expenses for this vehicle, newest first."
@@ -404,6 +371,7 @@ export default async function HistoryPage({
         </div>
       </HistoryFilters>
 
+      {/* The costs always summarise the whole filtered timeline, not only the loaded entries. */}
       <p data-testid="history-costs" className={cn("mb-4 text-sm", selected && "max-lg:hidden")}>
         {recordedCostsLine(history.costs)}
         <span className="text-muted">
@@ -412,7 +380,7 @@ export default async function HistoryPage({
         </span>
       </p>
 
-      {history.entries.length === 0 && previousOwnerEntries.length === 0 ? (
+      {history.totalCount === 0 && !hasPreviousOwners ? (
         <Card data-testid="history-empty">
           <CardContent className="p-5 text-sm text-muted">
             {filtered
@@ -421,141 +389,156 @@ export default async function HistoryPage({
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-          <div className={cn("min-w-0 space-y-4", selected && "max-lg:hidden")}>
-            {history.entries.length === 0 ? (
-              <Card data-testid="history-empty">
-                <CardContent className="p-5 text-sm text-muted">
-                  {filtered
-                    ? "No entries match these filters."
-                    : "No service events or expenses of your own are recorded yet. Log maintenance or add an expense to start your history."}
-                </CardContent>
-              </Card>
-            ) : (
-              <ol aria-label="History timeline" className="min-w-0 space-y-2">
-                {history.entries.map((entry) => {
-                  const active = entry.key === selected?.key;
-                  return (
-                    <li key={entry.key}>
-                      <Link
-                        href={filterQuery(filter, entry.key)}
-                        aria-current={active ? "true" : undefined}
-                        data-testid="history-entry"
-                        className={cn(
-                          "block min-w-0 rounded-2xl border border-border bg-surface/80 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          active && "border-accent"
-                        )}
-                      >
-                        <span className="block text-xs text-muted">{entryDate(entry)}</span>
-                        <span className="block break-words font-medium">{entryTitle(entry)}</span>
-                        <span className="block break-words text-xs text-muted">
-                          {entryMeta(entry)}
-                        </span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-            {previousOwnerEntries.length > 0 ? (
-              <PreviousOwnersSection
-                heading={previousOwnersHeading(previousOwnerEntries.length)}
-                defaultOpen={previousOwnerSelected}
-                rows={history.previousOwnerEvents.map((event) => ({
-                  key: event.id,
-                  href: filterQuery(filter, `event:${event.id}`),
-                  date: formatDateRange(event.occurredOn, event.occurredOnLatest),
-                  km: eventKm(event),
-                  performer: event.performer,
-                  summary: eventSummary(event),
-                  coverage: coverageLabel(event.coverage),
-                  active: selected?.key === `event:${event.id}`
-                }))}
-              />
-            ) : null}
-          </div>
-          <Card className={cn("min-w-0 p-4 sm:p-5", !selected && "max-lg:hidden")}>
-            {selected ? (
-              <>
-                <Link
-                  href={listHref}
-                  className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-accent lg:hidden"
-                >
-                  <ArrowLeft className="size-4" aria-hidden="true" />
-                  Back to history
-                </Link>
-                {selected.kind === "event" ? (
-                  <EventDetail
-                    event={selected.event}
-                    scheduleNames={scheduleNames}
-                    vehicleId={vehicle.id}
-                    today={view.today}
-                    context={context}
-                    choices={choices}
-                    listHref={listHref}
-                    files={files}
-                  />
-                ) : (
-                  <article aria-labelledby="history-detail-heading" data-testid="history-detail">
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
-                      Expense
-                    </p>
-                    <h2 id="history-detail-heading" className="mt-1 text-xl font-semibold">
-                      {expenseAmount(selected.expense)}
-                    </h2>
-                    <dl className="mt-4 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[9rem_1fr]">
-                      <dt className="text-muted">Date</dt>
-                      <dd>
-                        {formatDateRange(
-                          selected.expense.occurredOn,
-                          selected.expense.occurredOnLatest
-                        )}
-                      </dd>
-                      <dt className="text-muted">Category</dt>
-                      <dd>{expenseCategoryLabel(selected.expense.category)}</dd>
-                      <dt className="text-muted">Description</dt>
-                      <dd className="break-words">
-                        {selected.expense.description ?? "Not recorded"}
-                      </dd>
-                    </dl>
-                    <AttachmentsSection
+        <div
+          data-testid="history-panes"
+          className="lg:relative lg:min-h-[28rem] lg:grow lg:basis-0"
+        >
+          {/*
+           * Absolutely filling the grown wrapper gives both panes the same definite height from
+           * 1024 px; each scrolls on its own. Each pane is also `relative`, so absolutely
+           * positioned descendants (screen-reader-only text, file inputs) stay clipped inside it
+           * instead of stretching the page. Below 1024 px the list and the detail stack (only one
+           * is shown at a time), exactly as before.
+           */}
+          <div className="grid gap-4 lg:absolute lg:inset-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:grid-rows-[minmax(0,1fr)]">
+            <div
+              data-testid="history-list-pane"
+              className={cn(
+                "min-w-0 space-y-4 lg:relative lg:overflow-y-auto lg:overscroll-contain lg:px-1 lg:pb-1",
+                selected && "max-lg:hidden"
+              )}
+            >
+              {history.totalCount === 0 ? (
+                <Card data-testid="history-empty">
+                  <CardContent className="p-5 text-sm text-muted">
+                    {filtered
+                      ? "No entries match these filters."
+                      : "No service events or expenses of your own are recorded yet. Log maintenance or add an expense to start your history."}
+                  </CardContent>
+                </Card>
+              ) : (
+                <HistoryTimeline
+                  key={listHref}
+                  vehicleId={vehicle.id}
+                  filter={filter}
+                  initialRows={history.entries.map(historyRowView)}
+                  initialNextCursor={history.nextCursor}
+                  totalCount={history.totalCount}
+                  version={history.version}
+                  selectedKey={selected?.key ?? null}
+                />
+              )}
+              {hasPreviousOwners ? (
+                <PreviousOwnersSection
+                  heading={previousOwnersHeading(history.previousOwnerEvents.length)}
+                  defaultOpen={previousOwnerSelected}
+                  rows={history.previousOwnerEvents.map((event) => ({
+                    key: event.id,
+                    href: historyHref(filter, `event:${event.id}`),
+                    date: formatDateRange(event.occurredOn, event.occurredOnLatest),
+                    km: eventKm(event),
+                    performer: event.performer,
+                    summary: eventSummary(event),
+                    coverage: coverageLabel(event.coverage),
+                    active: selected?.key === `event:${event.id}`
+                  }))}
+                />
+              ) : null}
+            </div>
+            <HistoryDetailPane
+              selectedKey={selected?.key ?? null}
+              className={cn(
+                "lg:relative lg:overflow-y-auto lg:overscroll-contain",
+                !selected && "max-lg:hidden"
+              )}
+            >
+              {selected ? (
+                <>
+                  <Link
+                    href={listHref}
+                    className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-accent lg:hidden"
+                  >
+                    <ArrowLeft className="size-4" aria-hidden="true" />
+                    Back to history
+                  </Link>
+                  {selected.kind === "event" ? (
+                    <EventDetail
+                      event={selected.event}
+                      scheduleNames={scheduleNames}
                       vehicleId={vehicle.id}
-                      data={attachmentPanel(files, { kind: "expense", id: selected.expense.id })}
-                      recordLabel="this expense"
-                      id="attachments"
+                      today={view.today}
+                      context={context}
+                      choices={choices}
+                      listHref={listHref}
+                      files={files}
                     />
-                    <p data-testid="record-source" className="mt-4 text-xs text-muted">
-                      {sourceLine(selected.expense.source, selected.expense.sourceReference)}
-                    </p>
-                    <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4">
-                      <ExpenseLauncher
+                  ) : (
+                    <article aria-labelledby="history-detail-heading" data-testid="history-detail">
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
+                        Expense
+                      </p>
+                      <h2 id="history-detail-heading" className="mt-1 text-xl font-semibold">
+                        {expenseAmount(selected.expense)}
+                      </h2>
+                      <dl className="mt-4 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[9rem_1fr]">
+                        <dt className="text-muted">Date</dt>
+                        <dd>
+                          {formatDateRange(
+                            selected.expense.occurredOn,
+                            selected.expense.occurredOnLatest
+                          )}
+                        </dd>
+                        <dt className="text-muted">Category</dt>
+                        <dd>{expenseCategoryLabel(selected.expense.category)}</dd>
+                        <dt className="text-muted">Description</dt>
+                        <dd className="break-words">
+                          {selected.expense.description ?? "Not recorded"}
+                        </dd>
+                      </dl>
+                      <AttachmentsSection
                         vehicleId={vehicle.id}
-                        today={view.today}
-                        events={choices}
-                        initial={{ id: selected.expense.id, draft: expenseDraft(selected.expense) }}
-                        label="Edit expense"
-                        variant="outline"
-                        size="sm"
+                        data={attachmentPanel(files, { kind: "expense", id: selected.expense.id })}
+                        recordLabel="this expense"
+                        id="attachments"
                       />
-                      <DeleteExpenseButton
-                        vehicleId={vehicle.id}
-                        expenseId={selected.expense.id}
-                        amountCents={selected.expense.amountCents}
-                        deletedFileCount={filesDeletedWith(files, [
-                          { kind: "expense", id: selected.expense.id }
-                        ])}
-                        afterHref={listHref}
-                      />
-                    </div>
-                  </article>
-                )}
-              </>
-            ) : (
-              <p className="text-sm text-muted">Select an entry to see its details and costs.</p>
-            )}
-          </Card>
+                      <p data-testid="record-source" className="mt-4 text-xs text-muted">
+                        {sourceLine(selected.expense.source, selected.expense.sourceReference)}
+                      </p>
+                      <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4">
+                        <ExpenseLauncher
+                          vehicleId={vehicle.id}
+                          today={view.today}
+                          events={choices}
+                          initial={{
+                            id: selected.expense.id,
+                            draft: expenseDraft(selected.expense)
+                          }}
+                          label="Edit expense"
+                          variant="outline"
+                          size="sm"
+                        />
+                        <DeleteExpenseButton
+                          vehicleId={vehicle.id}
+                          expenseId={selected.expense.id}
+                          amountCents={selected.expense.amountCents}
+                          deletedFileCount={filesDeletedWith(files, [
+                            { kind: "expense", id: selected.expense.id }
+                          ])}
+                          afterHref={listHref}
+                        />
+                      </div>
+                    </article>
+                  )}
+                </>
+              ) : (
+                <p data-testid="history-detail-prompt" className="text-sm text-muted">
+                  Select an entry to see its details
+                </p>
+              )}
+            </HistoryDetailPane>
+          </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

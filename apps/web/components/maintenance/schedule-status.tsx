@@ -50,7 +50,7 @@ export function DueProgress({ evaluation, label }: { evaluation: DueEvaluation; 
           className={cn(
             "h-full rounded-full",
             evaluation.status === "overdue"
-              ? "bg-danger"
+              ? "bg-danger-strong"
               : evaluation.status === "ok"
                 ? "bg-accent"
                 : "bg-warning"

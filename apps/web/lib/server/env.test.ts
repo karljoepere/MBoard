@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readServerEnvironment } from "./env";
+import { SIGN_IN_RATE_LIMIT_MAX, readServerEnvironment, signInRateLimitMax } from "./env";
 
 const baseEnvironment = {
   APP_ENV: "development",
@@ -90,5 +90,35 @@ describe("server environment security boundaries", () => {
       MBOARD_TEST_ATTACHMENT_QUOTA_BYTES: "1000"
     });
     expect(test.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES).toBe(1000);
+  });
+
+  it("honours the sign-in rate-limit override only with APP_ENV=test (M5d)", () => {
+    const testEnvironment = {
+      ...baseEnvironment,
+      APP_ENV: "test",
+      APP_BASE_URL: "http://127.0.0.1:3100",
+      BETTER_AUTH_URL: "http://127.0.0.1:3100"
+    } as const;
+    expect(SIGN_IN_RATE_LIMIT_MAX).toBe(100);
+    expect(signInRateLimitMax(readServerEnvironment(testEnvironment))).toBe(100);
+    expect(
+      signInRateLimitMax(
+        readServerEnvironment({ ...testEnvironment, MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: "1000" })
+      )
+    ).toBe(1000);
+    expect(() =>
+      readServerEnvironment({ ...testEnvironment, MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: "lots" })
+    ).toThrow(/test-only sign-in rate limit/);
+    // Development parses the variable but ignores it.
+    expect(
+      signInRateLimitMax(
+        readServerEnvironment({ ...baseEnvironment, MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: "1000" })
+      )
+    ).toBe(100);
+    // Production ignores it, whatever its value.
+    for (const value of ["1000", "999999", "lots", ""])
+      expect(
+        signInRateLimitMax({ APP_ENV: "production", MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: value })
+      ).toBe(100);
   });
 });

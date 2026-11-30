@@ -3,8 +3,10 @@ import { expenseCategoryLabel } from "@mboard/domain";
 import { ClipboardList, History, Wrench } from "lucide-react";
 import Link from "next/link";
 
+import { PriorityBadge } from "@/components/maintenance/priority-badge";
 import { DueStatusBadge } from "@/components/maintenance/schedule-status";
 import { Card } from "@/components/ui/card";
+import { ACTION_ITEM_KIND_LABEL } from "@/lib/action-item-presentation";
 import {
   dueDetailLines,
   formatCalendarDate,
@@ -35,8 +37,6 @@ function historyLabel(entry: HistoryEntry): string {
   }
   return `${entry.expense.description ?? expenseCategoryLabel(entry.expense.category)} · ${formatEuroCents(entry.expense.amountCents)}`;
 }
-
-const PRIORITY = { high: "High", medium: "Medium", low: "Low" } as const;
 
 /*
  * Overview cards backed by canonical records. Each renders nothing when it has no content, so the
@@ -88,12 +88,16 @@ export function OverviewActionItemsCard({ summary }: { summary: OverviewMaintena
       </h2>
       <ul className="mt-2 space-y-2 text-sm">
         {openActionItems.map((item) => (
-          <li key={item.id} className="min-w-0">
-            <span className="block break-words font-medium">{item.title}</span>
-            <span className="block text-xs text-muted">
-              {item.kind === "issue" ? "Issue" : "Task"} · {PRIORITY[item.priority]} priority
-              {item.deadlineOn ? ` · deadline ${formatCalendarDate(item.deadlineOn)}` : ""}
+          <li key={item.id} data-testid="overview-action-item" className="flex min-w-0 gap-2">
+            <span className="min-w-0 flex-1">
+              <span className="block break-words font-medium">{item.title}</span>
+              <span className="block text-xs text-muted">
+                {ACTION_ITEM_KIND_LABEL[item.kind]}
+                {item.status === "in_progress" ? " · In progress" : ""}
+                {item.deadlineOn ? ` · deadline ${formatCalendarDate(item.deadlineOn)}` : ""}
+              </span>
             </span>
+            <PriorityBadge priority={item.priority} className="self-start" />
           </li>
         ))}
       </ul>

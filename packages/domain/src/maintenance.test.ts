@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addCalendarMonths,
   buildHistory,
+  compareActionItems,
   compareDueUrgency,
   coverageLabel,
   isDateRange,
@@ -18,6 +19,7 @@ import {
   performedWorkForSchedule,
   selectOpenActionItems,
   selectOverviewMaintenance,
+  sortActionItems,
   summarizeRecordedCosts,
   type ActionItemRecord,
   type DueEvaluation,
@@ -608,6 +610,56 @@ describe("Overview section selection", () => {
       item("high", { priority: "high" })
     ]);
     expect(selected.map(({ id }) => id)).toEqual(["high", "medium-soon", "medium-late"]);
+  });
+});
+
+describe("Maintenance action-item order (M5d)", () => {
+  const item = (id: string, overrides: Partial<ActionItemRecord>) =>
+    ({
+      id,
+      status: "open",
+      priority: "medium",
+      deadlineOn: null,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      ...overrides
+    }) as ActionItemRecord;
+
+  it("sorts by priority, then the nearest deadline (none last), then newest first", () => {
+    const sorted = sortActionItems([
+      item("low-soon", { priority: "low", deadlineOn: "2026-01-02" }),
+      item("medium-none-old", { createdAt: new Date("2026-01-01T00:00:00Z") }),
+      item("medium-late", { deadlineOn: "2026-09-01" }),
+      item("medium-none-new", { createdAt: new Date("2026-03-01T00:00:00Z") }),
+      item("high-none", { priority: "high" }),
+      item("medium-soon", { deadlineOn: "2026-02-01" }),
+      item("high-soon", { priority: "high", deadlineOn: "2026-05-01" }),
+      item("medium-late-new", {
+        deadlineOn: "2026-09-01",
+        createdAt: new Date("2026-02-01T00:00:00Z")
+      })
+    ]);
+    expect(sorted.map(({ id }) => id)).toEqual([
+      "high-soon",
+      "high-none",
+      "medium-soon",
+      "medium-late-new",
+      "medium-late",
+      "medium-none-new",
+      "medium-none-old",
+      "low-soon"
+    ]);
+  });
+
+  it("keeps completed items in the same order and does not mutate the input", () => {
+    const input = [
+      item("a", { status: "completed", priority: "low" }),
+      item("b", { status: "completed", priority: "high" })
+    ];
+    expect(sortActionItems(input).map(({ id }) => id)).toEqual(["b", "a"]);
+    expect(input.map(({ id }) => id)).toEqual(["a", "b"]);
+    expect(
+      compareActionItems(input[1] as ActionItemRecord, input[0] as ActionItemRecord)
+    ).toBeLessThan(0);
   });
 });
 

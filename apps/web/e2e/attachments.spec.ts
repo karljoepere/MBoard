@@ -140,12 +140,18 @@ test("uploads a PDF and a JPEG to an event, views and downloads them, shares one
   // Attach the same PDF to an action item (shared by reference, not copied).
   await page.goto("/maintenance");
   const item = page.getByTestId("action-item").filter({ hasText: "Synthetic attachment task" });
+  // M5d: the compact row expands in place to show its attachments section.
+  await expect(item.getByTestId("action-item-files")).toHaveCount(0);
+  await item.getByTestId("action-item-toggle").click();
+  await expect(item.getByTestId("action-item-toggle")).toHaveAttribute("aria-expanded", "true");
   await item.getByText("Attachments (0)").click();
   await item.getByRole("button", { name: "Attach existing file" }).click();
   const dialog = page.getByRole("dialog", { name: "Attach an existing file" });
   await dialog.getByRole("button", { name: "Attach Synthetic invoice.pdf" }).click();
   await expect(dialog).toBeHidden();
   await expect(item.getByText("Attachments (1)")).toBeVisible();
+  // The compact row shows the attachment count (M5d).
+  await expect(item.getByTestId("action-item-files")).toContainText("1 attachment");
   await expect(item.getByTestId("attachment-name")).toHaveText(["Synthetic invoice.pdf"]);
   await expect(item.getByText(/also attached to 1 other record/)).toBeVisible();
   await captureWidths(page, testInfo, "maintenance-attachments");

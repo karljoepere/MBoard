@@ -5,6 +5,7 @@ import {
   expenseCreateSchema,
   expenseUpdateSchema,
   parseHistoryFilter,
+  parseHistoryPageQuery,
   scheduleCreateSchema,
   serviceEventCreateSchema,
   serviceEventUpdateSchema
@@ -249,5 +250,55 @@ describe("M5c request validation", () => {
     expect(
       expenseUpdateSchema.safeParse({ ...expense, occurredOnLatest: "2026-05-01" }).success
     ).toBe(false);
+  });
+});
+
+describe("History page query (M5d)", () => {
+  const cursor = "h1_2026-02-01_1767225600000_event_00000000-0000-4000-8000-000000000001";
+
+  it("defaults to the first page of 20 and reads the filters like the History page", () => {
+    expect(
+      parseHistoryPageQuery(new URLSearchParams("type=expenses&category=insurance&from=2025-01-01"))
+    ).toEqual({
+      ok: true,
+      filter: { type: "expenses", category: "insurance", from: "2025-01-01", to: null },
+      after: null,
+      limit: 20
+    });
+    // Unknown filter values fall back to the defaults, exactly like the page URL.
+    expect(parseHistoryPageQuery(new URLSearchParams("type=bogus&to=2025-02-30"))).toMatchObject({
+      ok: true,
+      filter: { type: "all", category: null, from: null, to: null }
+    });
+  });
+
+  it("decodes a server-issued cursor and accepts limits from 1 to 100", () => {
+    expect(parseHistoryPageQuery(new URLSearchParams({ cursor, limit: "100" }))).toEqual({
+      ok: true,
+      filter: { type: "all", category: null, from: null, to: null },
+      after: {
+        occurredOn: "2026-02-01",
+        createdAtMs: 1_767_225_600_000,
+        key: "event:00000000-0000-4000-8000-000000000001"
+      },
+      limit: 100
+    });
+    expect(parseHistoryPageQuery(new URLSearchParams({ limit: "1" }))).toMatchObject({
+      ok: true,
+      limit: 1
+    });
+  });
+
+  it("rejects malformed cursors and limits", () => {
+    expect(parseHistoryPageQuery(new URLSearchParams({ cursor: "page-2" }))).toEqual({
+      ok: false,
+      error: "invalid_cursor",
+      message: "The page cursor is not valid."
+    });
+    for (const limit of ["0", "101", "-1", "2.5", "abc", "1e2", "0020"])
+      expect(parseHistoryPageQuery(new URLSearchParams({ limit })), limit).toMatchObject({
+        ok: false,
+        error: "invalid_request"
+      });
   });
 });

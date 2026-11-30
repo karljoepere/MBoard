@@ -5,9 +5,13 @@
   --color-background: var(--background);
   --color-border: var(--border);
   --color-danger: var(--danger);
+  --color-danger-strong: var(--danger-strong);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-primary: var(--primary);
+  --color-priority-high: var(--priority-high);
+  --color-priority-low: var(--priority-low);
+  --color-priority-medium: var(--priority-medium);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-surface: var(--surface);
@@ -21,10 +25,17 @@
   --accent: #67b9ec;
   --background: #0d0f13;
   --border: #292e38;
-  --danger: #de303b;
+  /* Overdue/error text and outlines (M5d: lightened to meet WCAG AA for small text). */
+  --danger: #f4646e;
+  /* Solid red fills: destructive buttons (white text), the overdue bar and the brand stripes. */
+  --danger-strong: #de303b;
   --foreground: #f4f4f5;
   --muted: #a1a5af;
   --primary: #2855a9;
+  /* Action-item priority text (M5d); each meets WCAG AA on the dark surfaces and its badge tint. */
+  --priority-high: #f87171;
+  --priority-low: #a1a5af;
+  --priority-medium: #d5a351;
   --ring: #67b9ec;
   --sidebar: #090c10;
   --surface: #171a21;
@@ -67,6 +78,20 @@ body {
 button,
 a {
   -webkit-tap-highlight-color: transparent;
+}
+
+/*
+ * M5d: enabled buttons and button-like controls show the pointer cursor everywhere (Tailwind's
+ * preflight resets buttons to the default cursor). Disabled controls (`disabled` or
+ * `aria-disabled="true"`) keep their own cursor. In the base layer, so utilities still win.
+ */
+@layer base {
+  button:not(:disabled):not([aria-disabled="true"]),
+  [role="button"]:not([aria-disabled="true"]),
+  input:is([type="button"], [type="submit"], [type="reset"]):not(:disabled),
+  summary {
+    cursor: pointer;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 5c
+# Internal HTTP API — through Milestone 5d
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -112,6 +112,14 @@ Event and expense views gain these fields. Events: `ownershipScope` (`owner` | `
 - Validation (`400 invalid_request` from the schema, or the domain code): the latest possible date must not be before the earliest (`invalid_date_range`), and neither may be in the future (`future_date`). Odometer precision must accompany an odometer value and only then, and an approximate amount needs an amount (`invalid_precision`). A source reference must be 1–120 trimmed characters without control characters (`invalid_source_reference`).
 - `409 previous_owner_costs`: a previous-owner event cannot carry an expense. Creating one with `expense`, creating or editing an expense whose `eventId` is a previous-owner event, or changing an event with linked expenses to `previous_owner` is refused, and nothing is written. The database enforces the same rule with a composite FK.
 - `GET …/service-events` lists all of the vehicle's events, including previous owners'. The History page keeps previous-owner events out of its timeline, filters and costs.
+
+### History pagination (Milestone 5d)
+
+- `GET /api/v1/vehicles/{vehicleId}/history[?type&category&from&to][&cursor][&limit]` — one keyset page of the vehicle's owner timeline (service events and standalone expenses; previous owners' jobs are never part of it). The filters are read exactly like the History page URL (unknown or malformed filter values fall back to their defaults), so "Show more" continues the same filtered timeline. `limit` is a whole number from 1 to 100 (default 20; otherwise `400 invalid_request`). `cursor` continues after the last entry already shown and must be one the server issued (`400 invalid_cursor` otherwise).
+- Response: `{ data: HistoryEntry[], meta: { nextCursor, totalCount, costs, version } }`. Entries are the same event (with work items and linked expenses) and standalone-expense records as the other maintenance routes. `nextCursor` is `null` on the last page. `totalCount`, `costs` (`{ recordedCents, knownCount, approximateCount, unknownCount }`) and `version` (a fingerprint used by the History list to reload stale pages after an edit) always describe the whole filtered timeline, never just the page.
+- Order: newest `occurredOn` (the earliest possible date) first, then the most recently created record, then the entry key (`event:<id>` / `expense:<id>`) descending as the deterministic tie-breaker. The cursor is the opaque, URL-safe, versioned sort key of the last entry (`h1_<date>_<created ms>_<kind>_<id>`); it carries no owner or vehicle. The server always composes the caller's own filtered timeline first and then returns the entries strictly after the cursor, so a cursor from another vehicle or owner can only position within the caller's own records, and an entry added or deleted meanwhile never causes duplicates or gaps.
+- Session required (`401`); UUID path ID (`400`); a foreign or unknown vehicle is `404 not_found`; private/no-store. Read-only, so no Origin check applies.
+- Implementation note: the service composes the full filtered timeline in memory (as the History page did before M5d, and as the costs line requires anyway) and slices one keyset page from it. Volumes per vehicle are small; SQL-level paging can replace this behind the same contract if they grow.
 
 ### Vehicle identity (VIN policy)
 

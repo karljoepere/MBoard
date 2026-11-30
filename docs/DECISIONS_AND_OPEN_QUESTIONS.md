@@ -2,7 +2,7 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
-Current phase: M0–M5a are approved and merged; the current `main` baseline is `4e80c18e9bb8ec064a712fede7765006b9157713` (M4 through PR #5, the line-ending chore through PR #6, M5a through PR #7). Milestone 5b — private file storage and attachments is implemented on `feat/m5b-attachments` and awaits owner review.
+Current phase: M0–M5c are approved and merged; the current `main` baseline is `9bd7a28965f21a6664abeac966d6f1451df626b5` (M5a through PR #7, M5b through PR #8, M5c through PR #9). Milestone 5d — UI polish is implemented on `feat/m5d-ui-polish` and awaits owner review.
 
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.
@@ -49,7 +49,7 @@ Scope tradeoffs: no OBD, GPS, DTC/fault memory, Check Control, coolant temperatu
 
 Recorded during the M4 review; not implemented and not scheduled. Each needs its own owner-approved task.
 
-- Garage layout review: list existing vehicles first, open add-vehicle on click, move vehicle editing and manual odometer entry into compact dialogs, and make archive less prominent.
+- ~~Garage layout review~~ — closed by M5d: existing vehicles are listed first (selected first, archived last), and "Add vehicle" is a button that opens the add form inline. Moving vehicle editing and manual odometer entry into dialogs was not adopted; both stay inline disclosures/forms. Archived vehicles now follow the add button, which makes them less prominent. See UI_SPECIFICATION §11.
 - Compact active-session list: one line per session such as "Chrome on Windows · current session · expires …", with the full user agent available as a tooltip.
 
 ## Milestone 5a decisions (owner-approved M5a scope)
@@ -75,3 +75,14 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **One file per many records, with last-link deletion.** A file can be attached to several records of the same vehicle by reference. Removing the last link, or deleting the last record a file is attached to, deletes the file only after an explicit confirmation that states it.
 - **No Documents list yet.** History shows attachments inside event and expense details only; a vehicle-wide Documents list, thumbnails, gallery/albums, malware scanning and upload rate limits are not part of M5b.
 - See ADR-016.
+
+## Milestone 5d decisions (owner-approved M5d UI polish)
+
+- **Scope.** A focused polish of pages built in M4–M5c: History layout, pagination, year headings and row text; Maintenance action items; the Overview card order; My Garage. No migration, no new dependency, no new route except the read-only paginated History endpoint.
+- **History pagination.** 20 entries per page with "Show more" (resolved; previously History loaded every entry). Keyset order: newest earliest-possible date, then most recently created, then entry key descending. The cursor is an opaque, versioned, URL-safe sort key without owner or vehicle; the server composes the caller's own filtered timeline first. The recorded-costs line always covers the full filtered set. Pagination is applied to the composed timeline in memory (the same set the costs line needs); SQL-level paging is a possible later optimisation behind the same API contract. See API.md.
+- **Year headings.** Grouped by the year of the earliest possible date; real `h2` headings, sticky per year group; no scroll indicator.
+- **Action items.** Issues and Tasks are separate lists (two columns from 1024 px, a switch below); the Type filter is removed. Maintenance order is priority → deadline (none last) → newest first. The Overview "Open action items" card keeps its existing selection (priority → deadline → oldest first; unchanged) and uses the same priority badge. Compact rows also show "Completed" when the status filter lists completed items, so completed and open items stay distinguishable under "All".
+- **Priority badge tokens.** `priority-high` #F87171, `priority-medium` #D5A351, `priority-low` #A1A5AF; text always shown; WCAG AA verified (DESIGN_SYSTEM).
+- **Overview order.** Maintenance, Open action items, Recent history, 12 V battery. **Open:** the battery card's eventual Overview placement is revisited after M8 (Statistics), when the remaining Overview sections are known.
+- **My Garage.** Closes the garage layout review (see "Deferred Settings polish"). Inline add form rather than a dialog, matching the page's inline editing.
+- **Follow-ups (owner-approved).** Test-only sign-in rate-limit override (honoured only with APP_ENV=test; client IPs stay untrusted). The overdue/error red is split into an AA-safe text token `danger` (#F4646E) and an unchanged fill token `danger-strong` (#DE303B). Enabled buttons get the pointer cursor through one base rule. The logo links to Overview. Measurement ages refine the M4 rule: relative only while newer than seven days, the Tallinn date from seven days, the exact time in a `<time>` tooltip and screen-reader text; the disconnected status line is unchanged.
