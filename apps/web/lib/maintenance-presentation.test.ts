@@ -6,10 +6,14 @@ import {
   dueDetailLines,
   eventChoiceLabel,
   formatCalendarDate,
+  formatDateRange,
   formatEuroCents,
+  formatEuroCentsWithPrecision,
+  formatKmWithPrecision,
   historyFiltersLabel,
   intervalText,
   lastPerformedText,
+  previousOwnersHeading,
   progressText,
   recordedCostsLine
 } from "./maintenance-presentation";
@@ -18,7 +22,15 @@ const evaluate = (currentKm: number | null, today: string, km: number | null = 2
   evaluateDueStatus({
     schedule: { intervalKm: 6_000, intervalMonths: 12, baselineOn: null, baselineKm: null },
     performed: [
-      { scheduleId: "s", performed: true, eventId: "e", occurredOn: "2026-01-31", odometerKm: km }
+      {
+        scheduleId: "s",
+        performed: true,
+        eventId: "e",
+        occurredOn: "2026-01-31",
+        occurredOnLatest: null,
+        odometerKm: km,
+        odometerPrecision: km === null ? null : "exact"
+      }
     ],
     currentKm,
     today
@@ -80,37 +92,81 @@ describe("maintenance presentation", () => {
 
   it("labels the last-performed source", () => {
     expect(lastPerformedText(null)).toBe("Never recorded");
-    expect(lastPerformedText({ source: "baseline", eventId: null, date: null, km: 9_000 })).toBe(
-      "9,000 km · user-entered baseline"
-    );
     expect(
-      lastPerformedText({ source: "event", eventId: "e", date: "2026-01-31", km: 20_000 })
+      lastPerformedText({
+        source: "baseline",
+        eventId: null,
+        date: null,
+        dateLatest: null,
+        km: 9_000,
+        kmApproximate: false
+      })
+    ).toBe("9,000 km · user-entered baseline");
+    expect(
+      lastPerformedText({
+        source: "event",
+        eventId: "e",
+        date: "2026-01-31",
+        dateLatest: null,
+        km: 20_000,
+        kmApproximate: false
+      })
     ).toBe("31 Jan 2026 at 20,000 km · service event");
   });
 
   it("reports recorded costs with unknown counts and never claims ownership totals", () => {
-    const line = recordedCostsLine({ recordedCents: 25_000, knownCount: 2, unknownCount: 1 });
+    const line = recordedCostsLine({
+      recordedCents: 25_000,
+      knownCount: 2,
+      approximateCount: 0,
+      unknownCount: 1
+    });
     expect(line).toBe("Recorded costs: €250.00 across 2 entries · 1 entry with unknown amount");
     expect(line).not.toMatch(/ownership/i);
     // A known amount of zero is a real recorded sum and keeps "€0.00".
-    expect(recordedCostsLine({ recordedCents: 0, knownCount: 1, unknownCount: 0 })).toBe(
-      "Recorded costs: €0.00 across 1 entry"
-    );
-    expect(recordedCostsLine({ recordedCents: 0, knownCount: 1, unknownCount: 2 })).toBe(
-      "Recorded costs: €0.00 across 1 entry · 2 entries with unknown amount"
-    );
+    expect(
+      recordedCostsLine({
+        recordedCents: 0,
+        knownCount: 1,
+        approximateCount: 0,
+        unknownCount: 0
+      })
+    ).toBe("Recorded costs: €0.00 across 1 entry");
+    expect(
+      recordedCostsLine({
+        recordedCents: 0,
+        knownCount: 1,
+        approximateCount: 0,
+        unknownCount: 2
+      })
+    ).toBe("Recorded costs: €0.00 across 1 entry · 2 entries with unknown amount");
   });
 
   it("never shows €0.00 when no entry in the view has a known amount", () => {
-    const onlyUnknown = recordedCostsLine({ recordedCents: 0, knownCount: 0, unknownCount: 1 });
+    const onlyUnknown = recordedCostsLine({
+      recordedCents: 0,
+      knownCount: 0,
+      approximateCount: 0,
+      unknownCount: 1
+    });
     expect(onlyUnknown).toBe("No recorded amounts · 1 entry with unknown amount");
     expect(onlyUnknown).not.toContain("€");
-    expect(recordedCostsLine({ recordedCents: 0, knownCount: 0, unknownCount: 3 })).toBe(
-      "No recorded amounts · 3 entries with unknown amount"
-    );
-    expect(recordedCostsLine({ recordedCents: 0, knownCount: 0, unknownCount: 0 })).toBe(
-      "No recorded amounts"
-    );
+    expect(
+      recordedCostsLine({
+        recordedCents: 0,
+        knownCount: 0,
+        approximateCount: 0,
+        unknownCount: 3
+      })
+    ).toBe("No recorded amounts · 3 entries with unknown amount");
+    expect(
+      recordedCostsLine({
+        recordedCents: 0,
+        knownCount: 0,
+        approximateCount: 0,
+        unknownCount: 0
+      })
+    ).toBe("No recorded amounts");
   });
 
   it("counts active History filters for the phone Filters toggle", () => {
@@ -137,5 +193,101 @@ describe("maintenance presentation", () => {
         workItems: [{ description: "Oil" }, { description: "Filter" }]
       })
     ).toBe("2 May 2026 · Oil +1");
+  });
+});
+
+describe("M5c precision presentation", () => {
+  it("formats exact days, whole months, whole years and ranges", () => {
+    expect(formatDateRange("2024-11-06", null)).toBe("6 Nov 2024");
+    expect(formatDateRange("2024-11-06", "2024-11-06")).toBe("6 Nov 2024");
+    expect(formatDateRange("2024-12-01", "2024-12-31")).toBe("Dec 2024");
+    // February in leap and common years.
+    expect(formatDateRange("2024-02-01", "2024-02-29")).toBe("Feb 2024");
+    expect(formatDateRange("2025-02-01", "2025-02-28")).toBe("Feb 2025");
+    expect(formatDateRange("2025-01-01", "2025-12-31")).toBe("2025");
+    expect(formatDateRange("2023-01-01", "2024-12-31")).toBe("2023–2024");
+    expect(formatDateRange("2025-03-01", "2025-05-31")).toBe("Mar–May 2025");
+    expect(formatDateRange("2024-12-01", "2025-02-28")).toBe("Dec 2024–Feb 2025");
+    expect(formatDateRange("2025-03-10", "2025-03-20")).toBe("10–20 Mar 2025");
+    expect(formatDateRange("2025-03-28", "2025-04-03")).toBe("28 Mar–3 Apr 2025");
+    expect(formatDateRange("2024-12-28", "2025-01-03")).toBe("28 Dec 2024–3 Jan 2025");
+    // Not a whole month: starts on the 1st but ends early, or ends on the last day only.
+    expect(formatDateRange("2025-03-01", "2025-03-30")).toBe("1–30 Mar 2025");
+    expect(formatDateRange("2025-03-02", "2025-03-31")).toBe("2–31 Mar 2025");
+  });
+
+  it("marks approximate odometer readings and amounts with ≈", () => {
+    expect(formatKmWithPrecision(61_500, "approximate")).toBe("≈61,500 km");
+    expect(formatKmWithPrecision(61_500, "exact")).toBe("61,500 km");
+    expect(formatEuroCentsWithPrecision(104_000, "approximate")).toBe("≈€1,040.00");
+    expect(formatEuroCentsWithPrecision(104_000, "exact")).toBe("€1,040.00");
+    expect(formatEuroCentsWithPrecision(null, "exact")).toBe("Amount unknown");
+  });
+
+  it("prefixes the recorded sum with ≈ and counts approximate amounts", () => {
+    expect(
+      recordedCostsLine({
+        recordedCents: 125_000,
+        knownCount: 6,
+        approximateCount: 2,
+        unknownCount: 0
+      })
+    ).toBe("Recorded costs: ≈€1,250.00 across 6 entries · 2 approximate");
+    expect(
+      recordedCostsLine({
+        recordedCents: 125_000,
+        knownCount: 6,
+        approximateCount: 1,
+        unknownCount: 2
+      })
+    ).toBe(
+      "Recorded costs: ≈€1,250.00 across 6 entries · 1 approximate · 2 entries with unknown amount"
+    );
+    // The unknown-amount wording is unchanged.
+    expect(
+      recordedCostsLine({ recordedCents: 0, knownCount: 0, approximateCount: 0, unknownCount: 1 })
+    ).toBe("No recorded amounts · 1 entry with unknown amount");
+  });
+
+  it("names the collapsed previous-owner section", () => {
+    expect(previousOwnersHeading(11)).toBe("Previous owners · 11 known jobs");
+    expect(previousOwnersHeading(1)).toBe("Previous owners · 1 known job");
+  });
+
+  it("marks last performed and next due with ≈ for approximate anchors", () => {
+    expect(
+      lastPerformedText({
+        source: "event",
+        eventId: "e",
+        date: "2024-12-01",
+        dateLatest: "2024-12-31",
+        km: 61_500,
+        kmApproximate: true
+      })
+    ).toBe("≈Dec 2024 at ≈61,500 km · service event");
+    const evaluation = evaluateDueStatus({
+      schedule: { intervalKm: 10_000, intervalMonths: 12, baselineOn: null, baselineKm: null },
+      performed: [
+        {
+          scheduleId: "s",
+          performed: true,
+          eventId: "e",
+          occurredOn: "2025-12-01",
+          occurredOnLatest: "2025-12-31",
+          odometerKm: 40_000,
+          odometerPrecision: "approximate"
+        }
+      ],
+      currentKm: 45_000,
+      today: "2026-06-01"
+    });
+    expect(dueDetailLines(evaluation)).toEqual([
+      "Next at ≈50,000 km · ≈5,000 km remaining",
+      "Next by ≈1 Dec 2026 · ≈183 days remaining"
+    ]);
+    // Exact anchors keep the unchanged wording.
+    expect(dueDetailLines(evaluate(21_000, "2026-06-01"))[0]).toBe(
+      "Next at 26,000 km · 5,000 km remaining"
+    );
   });
 });

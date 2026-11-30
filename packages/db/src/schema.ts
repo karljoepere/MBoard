@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   check,
   date,
@@ -762,6 +763,30 @@ export const actionItemKind = pgEnum("action_item_kind", ["issue", "task"]);
 export const actionItemStatus = pgEnum("action_item_status", ["open", "in_progress", "completed"]);
 export const actionItemPriority = pgEnum("action_item_priority", ["low", "medium", "high"]);
 
+// Milestone 5c: provenance, precision, ownership and coverage of history records.
+export const serviceEventOwnershipScope = pgEnum("service_event_ownership_scope", [
+  "owner",
+  "previous_owner"
+]);
+export const recordPrecision = pgEnum("record_precision", ["exact", "approximate"]);
+export const serviceEventCoverage = pgEnum("service_event_coverage", [
+  "none",
+  "warranty",
+  "insurance"
+]);
+export const recordSource = pgEnum("record_source", [
+  "app",
+  "invoice",
+  "bmw_service_report",
+  "bank_record",
+  "owner_record"
+]);
+
+/** `source_reference`: trimmed, 1–120 characters, no control characters. */
+function sourceReferenceValid(column: AnyPgColumn) {
+  return sql`${column} is null or (length(${column}) between 1 and 120 and ${column} = btrim(${column}) and ${column} !~ '[[:cntrl:]]')`;
+}
+
 export const maintenanceCustomTypes = pgTable(
   "maintenance_custom_types",
   {
@@ -871,6 +896,15 @@ export const serviceEvents = pgTable(
     performer: text("performer"),
     notes: text("notes"),
     idempotencyKey: uuid("idempotency_key").notNull(),
+    // M5c: previous-owner work is history only; it never carries expenses (see expenses FK).
+    ownershipScope: serviceEventOwnershipScope("ownership_scope").default("owner").notNull(),
+    /** Latest possible date when the exact day is unknown; null = `occurred_on` is exact. */
+    occurredOnLatest: date("occurred_on_latest", { mode: "string" }),
+    /** Required exactly when `odometer_km` is set. */
+    odometerPrecision: recordPrecision("odometer_precision"),
+    coverage: serviceEventCoverage("coverage").default("none").notNull(),
+    source: recordSource("source").default("app").notNull(),
+    sourceReference: text("source_reference"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -881,6 +915,22 @@ export const serviceEvents = pgTable(
       name: "service_events_owner_vehicle_fk"
     }).onDelete("restrict"),
     unique("service_events_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    // M5c: target of the expenses scope FK that keeps expenses off previous-owner events.
+    unique("service_events_owner_vehicle_id_scope_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.id,
+      table.ownershipScope
+    ),
+    check(
+      "service_events_date_range_valid",
+      sql`${table.occurredOnLatest} is null or ${table.occurredOnLatest} >= ${table.occurredOn}`
+    ),
+    check(
+      "service_events_odometer_precision_consistent",
+      sql`(${table.odometerKm} is null) = (${table.odometerPrecision} is null)`
+    ),
+    check("service_events_source_reference_valid", sourceReferenceValid(table.sourceReference)),
     unique("service_events_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
     index("service_events_owner_vehicle_date_idx").on(
       table.ownerId,
@@ -962,6 +1012,18 @@ export const expenses = pgTable(
     description: text("description"),
     eventId: uuid("event_id"),
     idempotencyKey: uuid("idempotency_key").notNull(),
+    occurredOnLatest: date("occurred_on_latest", { mode: "string" }),
+    amountPrecision: recordPrecision("amount_precision").default("exact").notNull(),
+    source: recordSource("source").default("app").notNull(),
+    sourceReference: text("source_reference"),
+    /**
+     * Always 'owner' (CHECK). Together with `expenses_owner_event_scope_fk` it means an expense can
+     * only reference an owner-period event, and an event with expenses cannot become a
+     * previous-owner event (the FK refuses changing the referenced key). Never written by code.
+     */
+    eventOwnershipScope: serviceEventOwnershipScope("event_ownership_scope")
+      .default("owner")
+      .notNull(),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -971,6 +1033,26 @@ export const expenses = pgTable(
       foreignColumns: [vehicles.ownerId, vehicles.id],
       name: "expenses_owner_vehicle_fk"
     }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.eventId, table.eventOwnershipScope],
+      foreignColumns: [
+        serviceEvents.ownerId,
+        serviceEvents.vehicleId,
+        serviceEvents.id,
+        serviceEvents.ownershipScope
+      ],
+      name: "expenses_owner_event_scope_fk"
+    }),
+    check("expenses_event_scope_owner", sql`${table.eventOwnershipScope} = 'owner'`),
+    check(
+      "expenses_date_range_valid",
+      sql`${table.occurredOnLatest} is null or ${table.occurredOnLatest} >= ${table.occurredOn}`
+    ),
+    check(
+      "expenses_approximate_amount_known",
+      sql`${table.amountPrecision} = 'exact' or ${table.amountCents} is not null`
+    ),
+    check("expenses_source_reference_valid", sourceReferenceValid(table.sourceReference)),
     // Deliberately RESTRICT: deleting an event must delete its expenses explicitly after
     // confirmation; money rows are never removed by an implicit cascade.
     foreignKey({

@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 5b
+# Internal HTTP API — through Milestone 5c
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -77,7 +77,7 @@ All responses are private/no-store. Personal endpoints fail with `403 personal_b
 - `401` missing or invalid authenticated session
 - `403` missing administrator permission, invalid mutation Origin, blocked public signup, or disabled personal BMW gate
 - `404` resource unavailable within the current tenant (does not disclose cross-tenant existence)
-- `409` invitation registration finalization conflict, duplicate active schedule, idempotency-key conflict, linked-expense deletion confirmation, VIN locked or VIN correction confirmation required, attachment quota exceeded, file deletion confirmation required
+- `409` invitation registration finalization conflict, duplicate active schedule, idempotency-key conflict, linked-expense deletion confirmation, VIN locked or VIN correction confirmation required, attachment quota exceeded, file deletion confirmation required, costs on previous-owner work (`previous_owner_costs`)
 - `413` upload larger than 20 MB or an image above the pixel limit
 - `415` unsupported or invalid file type (including HEIC)
 - `429` rate limited
@@ -101,6 +101,17 @@ All routes are owner-scoped through the session principal; path IDs must be UUID
 - Expense and action-item `DELETE` accept `?confirmAttachmentDeletion=true` (M5b): files attached only to the record are deleted with it; without the flag such a delete returns `409 attachment_deletion_confirmation_required`. Both return `{ deleted: true, deletedAttachments }` or `404 not_found`.
 
 Every create, edit and delete writes an `audit_records` row with a safe summary (counts and change categories, never free text).
+
+### Provenance, precision and previous-owner work (Milestone 5c)
+
+Event and expense views gain these fields. Events: `ownershipScope` (`owner` | `previous_owner`), `occurredOnLatest` (`YYYY-MM-DD` | null; `occurredOn` is the earliest possible date), `odometerPrecision` (`exact` | `approximate` | null, null exactly when `odometerKm` is null), `coverage` (`none` | `warranty` | `insurance`), `source` (`app` | `invoice` | `bmw_service_report` | `bank_record` | `owner_record`) and `sourceReference` (string ≤ 120 | null). Expenses: `occurredOnLatest`, `amountPrecision` (`exact` | `approximate`), `source` and `sourceReference`.
+
+- `POST …/service-events` accepts the M5a body unchanged. `ownershipScope`, `occurredOnLatest`, `odometerPrecision` and `coverage` are optional and default to `owner`, `null`, `exact` when `odometerKm` is set (otherwise `null`) and `none`. The optional `expense` gains an optional `amountPrecision` (default `exact`) and takes the event's dates. `POST …/expenses` likewise accepts optional `occurredOnLatest` (default `null`) and `amountPrecision` (default `exact`).
+- `PATCH …/service-events/{eventId}` and `PATCH …/expenses/{expenseId}` must include every editable field, M5c fields included, so an edit never silently resets one. Events need `ownershipScope`, `occurredOnLatest`, `odometerPrecision` and `coverage`; expenses need `occurredOnLatest` and `amountPrecision`.
+- `source` and `sourceReference` are never accepted from a request (strict bodies reject them). API-created records are always `source: "app"`, and edits keep the original provenance. Other sources come only from the owner-run history importer (`docs/IMPORT_FORMAT.md`), which runs through the same domain services and is not an HTTP endpoint.
+- Validation (`400 invalid_request` from the schema, or the domain code): the latest possible date must not be before the earliest (`invalid_date_range`), and neither may be in the future (`future_date`). Odometer precision must accompany an odometer value and only then, and an approximate amount needs an amount (`invalid_precision`). A source reference must be 1–120 trimmed characters without control characters (`invalid_source_reference`).
+- `409 previous_owner_costs`: a previous-owner event cannot carry an expense. Creating one with `expense`, creating or editing an expense whose `eventId` is a previous-owner event, or changing an event with linked expenses to `previous_owner` is refused, and nothing is written. The database enforces the same rule with a composite FK.
+- `GET …/service-events` lists all of the vehicle's events, including previous owners'. The History page keeps previous-owner events out of its timeline, filters and costs.
 
 ### Vehicle identity (VIN policy)
 

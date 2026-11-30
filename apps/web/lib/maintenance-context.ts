@@ -47,6 +47,7 @@ export function eventChoices(
   events: ReadonlyArray<{
     id: string;
     occurredOn: string;
+    occurredOnLatest?: string | null;
     workItems: ReadonlyArray<{ description: string }>;
   }>
 ) {
@@ -57,10 +58,15 @@ let draftKey = 0;
 
 export function eventDraft(event: ServiceEventRecord): ServiceEventDraft {
   return {
+    previousOwner: event.ownershipScope === "previous_owner",
     occurredOn: event.occurredOn,
+    dateApproximate: event.occurredOnLatest !== null,
+    occurredOnLatest: event.occurredOnLatest ?? "",
     odometerKm: event.odometerKm === null ? "" : String(event.odometerKm),
+    odometerApproximate: event.odometerPrecision === "approximate",
     performer: event.performer ?? "",
     notes: event.notes ?? "",
+    coverage: event.coverage,
     workItems: event.workItems.map((item) => {
       draftKey += 1;
       return {
@@ -80,8 +86,11 @@ function centsText(cents: number | null): string {
 export function expenseDraft(expense: ExpenseRecord): ExpenseDraft {
   return {
     occurredOn: expense.occurredOn,
+    dateApproximate: expense.occurredOnLatest !== null,
+    occurredOnLatest: expense.occurredOnLatest ?? "",
     category: expense.category,
     amount: centsText(expense.amountCents),
+    amountApproximate: expense.amountPrecision === "approximate",
     description: expense.description ?? "",
     eventId: expense.eventId ?? ""
   };

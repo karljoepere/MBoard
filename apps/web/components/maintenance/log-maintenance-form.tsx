@@ -1,14 +1,17 @@
 "use client";
 
+import { COVERAGES, coverageLabel, type Coverage } from "@mboard/domain";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
+import { DetailCheckbox, MoreDetails } from "@/components/maintenance/more-details";
 import { Button } from "@/components/ui/button";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import {
   eventCreateBody,
+  eventDetailsSet,
   newIdempotencyKey,
   schedulesToReset,
   sendJson,
@@ -18,7 +21,12 @@ import {
   type ServiceEventDraft,
   type WorkItemDraft
 } from "@/lib/client/maintenance-forms";
-import { formatCalendarDate, formatEuroCents, formatKm } from "@/lib/maintenance-presentation";
+import {
+  formatDateRange,
+  formatEuroCentsWithPrecision,
+  formatKm,
+  formatKmWithPrecision
+} from "@/lib/maintenance-presentation";
 import { formatAbsoluteTime } from "@/lib/time-format";
 
 export type ScheduleChoice = { id: string; name: string; active: boolean };
@@ -31,7 +39,32 @@ export type LogMaintenanceContext = {
   odometer: OdometerHint;
 };
 
-type Mode = { kind: "create" } | { kind: "edit"; eventId: string; initial: ServiceEventDraft };
+type Mode =
+  | { kind: "create" }
+  | {
+      kind: "edit";
+      eventId: string;
+      initial: ServiceEventDraft;
+      /** Expenses linked to the event; while any exist it cannot become a previous owner's. */
+      linkedExpenseCount: number;
+    };
+
+const COVERAGE_OPTIONS: Record<Coverage, string> = {
+  none: "Paid normally",
+  warranty: "Covered by warranty",
+  insurance: "Covered by insurance"
+};
+
+/** Short collapsed summary of the "More details" values that are set. */
+function detailsSummary(draft: ServiceEventDraft): string | null {
+  const parts = [
+    draft.previousOwner ? "Previous owner" : null,
+    draft.dateApproximate ? "Approximate date" : null,
+    draft.odometerApproximate ? "Approximate odometer" : null,
+    coverageLabel(draft.coverage)
+  ].filter((part): part is string => part !== null);
+  return parts.length ? parts.join(", ") : null;
+}
 
 let draftCounter = 0;
 function emptyWorkItem(): WorkItemDraft {
@@ -54,10 +87,15 @@ export function LogMaintenanceForm({
     mode.kind === "edit"
       ? mode.initial
       : {
+          previousOwner: false,
           occurredOn: context.today,
+          dateApproximate: false,
+          occurredOnLatest: "",
           odometerKm: context.odometer ? String(context.odometer.km) : "",
+          odometerApproximate: false,
           performer: "",
           notes: "",
+          coverage: "none",
           workItems: [emptyWorkItem()]
         }
   );
@@ -65,8 +103,11 @@ export function LogMaintenanceForm({
     record: false,
     category: "maintenance",
     amount: "",
+    amountApproximate: false,
     description: ""
   });
+  const [detailsInitiallyOpen] = useState(() => eventDetailsSet(draft));
+  const previousOwnerLocked = mode.kind === "edit" && mode.linkedExpenseCount > 0;
   const [step, setStep] = useState<"edit" | "review">("edit");
   const [state, setState] = useState<MutationState>({ kind: "idle" });
   const [idempotencyKey] = useState(newIdempotencyKey);
@@ -150,13 +191,28 @@ export function LogMaintenanceForm({
         </h3>
         <dl className="grid gap-2 text-sm sm:grid-cols-[10rem_1fr]">
           <dt className="text-muted">Date</dt>
-          <dd>{formatCalendarDate(body.value.occurredOn)}</dd>
+          <dd>{formatDateRange(body.value.occurredOn, body.value.occurredOnLatest)}</dd>
           <dt className="text-muted">Odometer</dt>
           <dd>
             {body.value.odometerKm === null
               ? "Not recorded"
-              : `${formatKm(body.value.odometerKm)} (stored on this event only)`}
+              : `${formatKmWithPrecision(
+                  body.value.odometerKm,
+                  body.value.odometerPrecision
+                )} (stored on this event only)`}
           </dd>
+          {body.value.ownershipScope === "previous_owner" ? (
+            <>
+              <dt className="text-muted">Done by</dt>
+              <dd>A previous owner (history only, no costs)</dd>
+            </>
+          ) : null}
+          {body.value.coverage !== "none" ? (
+            <>
+              <dt className="text-muted">Coverage</dt>
+              <dd>{coverageLabel(body.value.coverage)}</dd>
+            </>
+          ) : null}
           <dt className="text-muted">Work items</dt>
           <dd>
             <ul className="list-disc pl-5">
@@ -168,12 +224,12 @@ export function LogMaintenanceForm({
               ))}
             </ul>
           </dd>
-          {!editing ? (
+          {!editing && body.value.ownershipScope === "owner" ? (
             <>
               <dt className="text-muted">Cost</dt>
               <dd>
                 {expense
-                  ? `${formatEuroCents(expense.amountCents)} · ${
+                  ? `${formatEuroCentsWithPrecision(expense.amountCents, expense.amountPrecision)} · ${
                       expense.category === "repairs" ? "Repairs" : "Maintenance"
                     }`
                   : "No expense recorded"}
@@ -232,7 +288,7 @@ export function LogMaintenanceForm({
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block text-sm font-medium">
-          Date
+          {draft.dateApproximate ? "Earliest possible date" : "Date"}
           <input
             className={fieldClassName}
             type="date"
@@ -285,6 +341,69 @@ export function LogMaintenanceForm({
           />
         </label>
       </div>
+
+      <MoreDetails initiallyOpen={detailsInitiallyOpen} summary={detailsSummary(draft)}>
+        <DetailCheckbox
+          label="Approximate date"
+          hint="The exact day is unknown: the date above is the earliest possible day."
+          checked={draft.dateApproximate}
+          onChange={(checked) => setDraft({ ...draft, dateApproximate: checked })}
+        />
+        {draft.dateApproximate ? (
+          <label className="block text-sm font-medium">
+            Latest possible date
+            <input
+              className={fieldClassName}
+              type="date"
+              name="occurredOnLatest"
+              min={draft.occurredOn || undefined}
+              max={context.today}
+              required
+              value={draft.occurredOnLatest}
+              onChange={(event) => setDraft({ ...draft, occurredOnLatest: event.target.value })}
+            />
+          </label>
+        ) : null}
+        <DetailCheckbox
+          label="Approximate odometer"
+          hint="The odometer value is an estimate; it is shown with ≈."
+          checked={draft.odometerApproximate}
+          onChange={(checked) => setDraft({ ...draft, odometerApproximate: checked })}
+        />
+        <label className="block text-sm font-medium">
+          Coverage
+          <select
+            className={fieldClassName}
+            name="coverage"
+            value={draft.coverage}
+            onChange={(event) => {
+              const coverage = COVERAGES.find((value) => value === event.target.value) ?? "none";
+              setDraft({ ...draft, coverage });
+            }}
+          >
+            {COVERAGES.map((value) => (
+              <option key={value} value={value}>
+                {COVERAGE_OPTIONS[value]}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-xs font-normal text-muted">
+            Covered work records no €0 expense; add a real out-of-pocket cost (such as a deductible)
+            as an expense.
+          </span>
+        </label>
+        <DetailCheckbox
+          label="Done by a previous owner"
+          hint={
+            previousOwnerLocked && !draft.previousOwner
+              ? "This event has linked expenses. Delete them first: a previous owner's work carries no costs."
+              : "Work from before your ownership. It is kept out of your timeline and costs and carries no costs."
+          }
+          checked={draft.previousOwner}
+          disabled={previousOwnerLocked && !draft.previousOwner}
+          onChange={(checked) => setDraft({ ...draft, previousOwner: checked })}
+        />
+      </MoreDetails>
 
       <fieldset className="space-y-3">
         <legend className="text-sm font-semibold">Work items</legend>
@@ -373,7 +492,11 @@ export function LogMaintenanceForm({
         ) : null}
       </fieldset>
 
-      {!editing ? (
+      {!editing && draft.previousOwner ? (
+        <p data-testid="previous-owner-cost-note" className="text-xs text-muted">
+          Work done by a previous owner carries no costs, so no expense is recorded for it.
+        </p>
+      ) : !editing ? (
         <fieldset className="space-y-3 rounded-xl border border-border p-3">
           <legend className="px-1 text-sm font-semibold">Cost</legend>
           <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -422,6 +545,17 @@ export function LogMaintenanceForm({
                   value={cost.description}
                   onChange={(event) => setCost({ ...cost, description: event.target.value })}
                 />
+              </label>
+              <label className="flex min-h-11 items-center gap-2 text-sm sm:col-span-3">
+                <input
+                  type="checkbox"
+                  className="size-4"
+                  checked={cost.amountApproximate}
+                  onChange={(event) =>
+                    setCost({ ...cost, amountApproximate: event.target.checked })
+                  }
+                />
+                Approximate amount
               </label>
             </div>
           ) : null}

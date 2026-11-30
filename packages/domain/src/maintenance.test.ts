@@ -4,6 +4,13 @@ import {
   addCalendarMonths,
   buildHistory,
   compareDueUrgency,
+  coverageLabel,
+  isDateRange,
+  isValidDateRange,
+  isValidSourceReference,
+  lastPerformedDateApproximate,
+  lastPerformedKmApproximate,
+  sourceLine,
   daysBetween,
   evaluateDueStatus,
   lastPerformed,
@@ -35,7 +42,9 @@ const work = (overrides: Partial<ScheduleWorkItem> = {}): ScheduleWorkItem => ({
   performed: true,
   eventId: "e1",
   occurredOn: "2026-03-01",
+  occurredOnLatest: null,
   odometerKm: 30_000,
+  odometerPrecision: "exact",
   ...overrides
 });
 
@@ -226,7 +235,14 @@ describe("due status", () => {
     expect(result).toEqual({
       status: "unknown",
       partial: false,
-      lastPerformed: { source: "event", eventId: "e1", date: "2026-03-01", km: 30_000 },
+      lastPerformed: {
+        source: "event",
+        eventId: "e1",
+        date: "2026-03-01",
+        dateLatest: null,
+        km: 30_000,
+        kmApproximate: false
+      },
       distance: {
         state: "unknown",
         reason: "odometer_older_than_last_service",
@@ -336,7 +352,14 @@ describe("last performed", () => {
     const anchor = lastPerformed({ baselineOn: "2025-02-01", baselineKm: 10_000 }, [
       work({ eventId: "e9", occurredOn: "2026-02-01", odometerKm: 17_000 })
     ]);
-    expect(anchor).toEqual({ source: "event", eventId: "e9", date: "2026-02-01", km: 17_000 });
+    expect(anchor).toEqual({
+      source: "event",
+      eventId: "e9",
+      date: "2026-02-01",
+      dateLatest: null,
+      km: 17_000,
+      kmApproximate: false
+    });
   });
 
   it("keeps a newer baseline over an older event", () => {
@@ -431,10 +454,14 @@ const expense = (overrides: Partial<ExpenseRecord> = {}): ExpenseRecord => ({
   ownerId: "o",
   vehicleId: "v",
   occurredOn: "2026-04-01",
+  occurredOnLatest: null,
   category: "maintenance",
   amountCents: 1_000,
+  amountPrecision: "exact",
   description: null,
   eventId: null,
+  source: "app",
+  sourceReference: null,
   createdAt: new Date("2026-04-01T10:00:00Z"),
   updatedAt: new Date("2026-04-01T10:00:00Z"),
   ...overrides
@@ -444,10 +471,16 @@ const serviceEvent = (overrides: Partial<ServiceEventRecord> = {}): ServiceEvent
   id: "e1",
   ownerId: "o",
   vehicleId: "v",
+  ownershipScope: "owner",
   occurredOn: "2026-04-02",
+  occurredOnLatest: null,
   odometerKm: null,
+  odometerPrecision: null,
   performer: null,
   notes: null,
+  coverage: "none",
+  source: "app",
+  sourceReference: null,
   createdAt: new Date("2026-04-02T10:00:00Z"),
   updatedAt: new Date("2026-04-02T10:00:00Z"),
   workItems: [],
@@ -459,10 +492,11 @@ describe("recorded costs", () => {
   it("sums known amounts and counts unknown amounts separately, never as zero", () => {
     expect(
       summarizeRecordedCosts([{ amountCents: 12_345 }, { amountCents: null }, { amountCents: 0 }])
-    ).toEqual({ recordedCents: 12_345, knownCount: 2, unknownCount: 1 });
+    ).toEqual({ recordedCents: 12_345, knownCount: 2, approximateCount: 0, unknownCount: 1 });
     expect(summarizeRecordedCosts([])).toEqual({
       recordedCents: 0,
       knownCount: 0,
+      approximateCount: 0,
       unknownCount: 0
     });
   });
@@ -491,7 +525,12 @@ describe("history timeline", () => {
       "expense:s1",
       "event:e2"
     ]);
-    expect(view.costs).toEqual({ recordedCents: 49_900, knownCount: 2, unknownCount: 1 });
+    expect(view.costs).toEqual({
+      recordedCents: 49_900,
+      knownCount: 2,
+      approximateCount: 0,
+      unknownCount: 1
+    });
   });
 
   it("filters by type, category and date range", () => {
@@ -515,7 +554,12 @@ describe("history timeline", () => {
       filter: { type: "all", category: null, from: "2026-03-01", to: "2026-04-30" }
     });
     expect(ranged.entries.map((entry) => entry.key)).toEqual(["event:e1", "expense:s1"]);
-    expect(ranged.costs).toEqual({ recordedCents: 49_900, knownCount: 2, unknownCount: 0 });
+    expect(ranged.costs).toEqual({
+      recordedCents: 49_900,
+      knownCount: 2,
+      approximateCount: 0,
+      unknownCount: 0
+    });
   });
 });
 
@@ -564,5 +608,130 @@ describe("Overview section selection", () => {
       item("high", { priority: "high" })
     ]);
     expect(selected.map(({ id }) => id)).toEqual(["high", "medium-soon", "medium-late"]);
+  });
+});
+
+describe("M5c provenance, precision and previous-owner rules", () => {
+  it("validates date ranges and recognises a range of more than one day", () => {
+    expect(isValidDateRange("2025-12-01", null)).toBe(true);
+    expect(isValidDateRange("2025-12-01", "2025-12-01")).toBe(true);
+    expect(isValidDateRange("2025-12-01", "2025-12-31")).toBe(true);
+    expect(isValidDateRange("2025-12-01", "2025-11-30")).toBe(false);
+    expect(isValidDateRange("2025-02-30", null)).toBe(false);
+    expect(isValidDateRange("2025-12-01", "2025-13-01")).toBe(false);
+    expect(isDateRange("2025-12-01", null)).toBe(false);
+    expect(isDateRange("2025-12-01", "2025-12-01")).toBe(false);
+    expect(isDateRange("2025-12-01", "2025-12-02")).toBe(true);
+  });
+
+  it("labels sources and coverage and validates source references like the database", () => {
+    expect(sourceLine("invoice", "Synthetic invoice 1001")).toBe(
+      "Source: Invoice · Synthetic invoice 1001"
+    );
+    expect(sourceLine("bmw_service_report", null)).toBe("Source: BMW service report");
+    expect(sourceLine("bank_record", null)).toBe("Source: Bank record");
+    expect(sourceLine("owner_record", null)).toBe("Source: Owner's record");
+    expect(sourceLine("app", null)).toBe("Source: Entered in MBoard");
+    expect(coverageLabel("warranty")).toBe("Covered by warranty");
+    expect(coverageLabel("insurance")).toBe("Covered by insurance");
+    expect(coverageLabel("none")).toBeNull();
+    expect(isValidSourceReference("Synthetic invoice 1001")).toBe(true);
+    expect(isValidSourceReference("x".repeat(120))).toBe(true);
+    expect(isValidSourceReference("x".repeat(121))).toBe(false);
+    expect(isValidSourceReference(" padded")).toBe(false);
+    expect(isValidSourceReference("")).toBe(false);
+    expect(isValidSourceReference("tab\there")).toBe(false);
+  });
+
+  it("uses the earliest date of a range for due status and flags approximate anchors", () => {
+    const performed = [
+      work({
+        occurredOn: "2025-12-01",
+        occurredOnLatest: "2025-12-31",
+        odometerKm: 40_000,
+        odometerPrecision: "approximate"
+      })
+    ];
+    const result = evaluateDueStatus({
+      schedule: schedule({ intervalKm: 10_000, intervalMonths: 12 }),
+      performed,
+      currentKm: 45_000,
+      today: "2026-06-01"
+    });
+    expect(result.lastPerformed).toEqual({
+      source: "event",
+      eventId: "e1",
+      date: "2025-12-01",
+      dateLatest: "2025-12-31",
+      km: 40_000,
+      kmApproximate: true
+    });
+    expect(result.time).toMatchObject({ state: "known", nextDueOn: "2026-12-01" });
+    expect(result.distance).toMatchObject({ state: "known", nextDueKm: 50_000 });
+    expect(lastPerformedDateApproximate(result.lastPerformed)).toBe(true);
+    expect(lastPerformedKmApproximate(result.lastPerformed)).toBe(true);
+    const exact = evaluateDueStatus({
+      schedule: schedule({ intervalKm: 10_000 }),
+      performed: [work({ odometerKm: 40_000 })],
+      currentKm: 45_000,
+      today: "2026-06-01"
+    });
+    expect(lastPerformedDateApproximate(exact.lastPerformed)).toBe(false);
+    expect(lastPerformedKmApproximate(exact.lastPerformed)).toBe(false);
+    // A baseline is never approximate.
+    const baseline = lastPerformed({ baselineOn: "2025-01-01", baselineKm: 10_000 }, []);
+    expect(lastPerformedDateApproximate(baseline)).toBe(false);
+    expect(lastPerformedKmApproximate(baseline)).toBe(false);
+  });
+
+  it("counts approximate amounts in recorded costs and reports how many", () => {
+    expect(
+      summarizeRecordedCosts([
+        { amountCents: 1_000, amountPrecision: "approximate" },
+        { amountCents: 2_000, amountPrecision: "exact" },
+        { amountCents: null, amountPrecision: "exact" }
+      ])
+    ).toEqual({ recordedCents: 3_000, knownCount: 2, approximateCount: 1, unknownCount: 1 });
+  });
+
+  it("keeps previous-owner events out of the timeline, filters and costs", () => {
+    const previousOlder = serviceEvent({
+      id: "p1",
+      ownershipScope: "previous_owner",
+      occurredOn: "2020-01-01",
+      odometerKm: 10_000,
+      odometerPrecision: "exact"
+    });
+    const previousNewer = serviceEvent({
+      id: "p2",
+      ownershipScope: "previous_owner",
+      occurredOn: "2021-01-01"
+    });
+    const owner = serviceEvent({
+      id: "o1",
+      occurredOn: "2026-01-01",
+      expenses: [expense({ id: "x1", eventId: "o1", amountCents: 5_000 })]
+    });
+    const view = buildHistory({
+      events: [previousOlder, owner, previousNewer],
+      standaloneExpenses: [],
+      filter: { type: "events", category: null, from: "2019-01-01", to: null }
+    });
+    expect(view.entries.map((entry) => entry.key)).toEqual(["event:o1"]);
+    expect(view.previousOwnerEvents.map((event) => event.id)).toEqual(["p2", "p1"]);
+    expect(view.costs).toEqual({
+      recordedCents: 5_000,
+      knownCount: 1,
+      approximateCount: 0,
+      unknownCount: 0
+    });
+    // Filters never hide them: a filter that excludes every owner entry keeps the section.
+    const filtered = buildHistory({
+      events: [previousOlder, owner],
+      standaloneExpenses: [],
+      filter: { type: "expenses", category: "fuel", from: null, to: null }
+    });
+    expect(filtered.entries).toEqual([]);
+    expect(filtered.previousOwnerEvents).toHaveLength(1);
   });
 });

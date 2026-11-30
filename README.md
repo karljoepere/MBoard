@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–5a are approved and merged (M5a through PR #7); Milestone 5b — private file storage and attachments — is implemented on `feat/m5b-attachments` and awaits owner review. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md).
+Milestones 0–5b are approved and merged (M5b through PR #8); Milestone 5c — history provenance, precision and the one-off history import — is implemented on `feat/m5c-history-import` and awaits owner review. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ## Windows local startup
 
@@ -44,6 +44,21 @@ pnpm.cmd storage:verify   # read-only: rows with missing files, orphan files, si
 ```
 
 `storage:verify` changes nothing and prints only counts and random storage keys. If you use Claude Code with an existing `.claude/settings.local.json`, merge the template's `Read(.mboard-storage/**)` and `Edit(.mboard-storage/**)` deny rules into it.
+
+## One-off history import
+
+`pnpm import:history` imports an owner's earlier service history (previous owners' jobs, the owner's jobs and costs, and their documents) once, from a JSON file described in [`docs/IMPORT_FORMAT.md`](docs/IMPORT_FORMAT.md). Keep the file and its documents in the ignored `private/` directory; never commit them. Create the vehicle's maintenance schedules first.
+
+```powershell
+# Dry run (default): validates the file, owner, vehicle, schedules, documents and
+# idempotency state and prints the plan. Nothing is written.
+pnpm.cmd import:history -- --file private/history-import.json --owner-email <your email>
+
+# Import everything in one transaction (re-running later changes nothing).
+pnpm.cmd import:history -- --file private/history-import.json --owner-email <your email> --apply
+```
+
+Add `--allow-unlinked` to import work whose catalogue schedule is missing without a schedule link (reported as a warning). The importer uses `.env.local`, the application database role and the owner's own data scope, and refuses `APP_ENV=production`. ADR-017 records the design.
 
 ## First administrator
 

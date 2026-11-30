@@ -13,10 +13,12 @@ import { useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
+import { DetailCheckbox, MoreDetails } from "@/components/maintenance/more-details";
 import { Button } from "@/components/ui/button";
 import {
   actionItemBody,
   expenseBody,
+  expenseDetailsSet,
   newIdempotencyKey,
   scheduleCreateBody,
   scheduleFieldsBody,
@@ -51,15 +53,26 @@ export function ExpenseForm({
   const [draft, setDraft] = useState<ExpenseDraft>(
     initial?.draft ?? {
       occurredOn: today,
+      dateApproximate: false,
+      occurredOnLatest: "",
       category: "maintenance",
       amount: "",
+      amountApproximate: false,
       description: "",
       eventId: ""
     }
   );
   const [state, setState] = useState<MutationState>({ kind: "idle" });
   const [idempotencyKey] = useState(newIdempotencyKey);
+  const [detailsInitiallyOpen] = useState(() => expenseDetailsSet(draft));
   const pending = state.kind === "pending";
+  const summary =
+    [
+      draft.dateApproximate ? "Approximate date" : null,
+      draft.amountApproximate ? "Approximate amount" : null
+    ]
+      .filter(Boolean)
+      .join(", ") || null;
   return (
     <form
       className="mt-5 space-y-4"
@@ -95,7 +108,7 @@ export function ExpenseForm({
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block text-sm font-medium">
-          Payment date
+          {draft.dateApproximate ? "Earliest possible payment date" : "Payment date"}
           <input
             className={fieldClassName}
             type="date"
@@ -161,6 +174,35 @@ export function ExpenseForm({
           </select>
         </label>
       </div>
+      <MoreDetails initiallyOpen={detailsInitiallyOpen} summary={summary}>
+        <DetailCheckbox
+          label="Approximate date"
+          hint="The exact payment day is unknown: the date above is the earliest possible day."
+          checked={draft.dateApproximate}
+          onChange={(checked) => setDraft({ ...draft, dateApproximate: checked })}
+        />
+        {draft.dateApproximate ? (
+          <label className="block text-sm font-medium">
+            Latest possible date
+            <input
+              className={fieldClassName}
+              type="date"
+              name="occurredOnLatest"
+              min={draft.occurredOn || undefined}
+              max={today}
+              required
+              value={draft.occurredOnLatest}
+              onChange={(event) => setDraft({ ...draft, occurredOnLatest: event.target.value })}
+            />
+          </label>
+        ) : null}
+        <DetailCheckbox
+          label="Approximate amount"
+          hint="The amount is an estimate of what was paid; it is shown with ≈ and still counted."
+          checked={draft.amountApproximate}
+          onChange={(checked) => setDraft({ ...draft, amountApproximate: checked })}
+        />
+      </MoreDetails>
       <MutationStatus id="expense-status" state={state} />
       <Button type="submit" disabled={pending} aria-busy={pending}>
         {pending ? "Saving…" : expenseId ? "Save expense" : "Add expense"}

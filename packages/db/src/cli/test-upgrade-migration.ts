@@ -120,6 +120,7 @@ try {
 
   await verifyMilestone5aUpgrade();
   await verifyMilestone5bUpgrade();
+  await verifyMilestone5cUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -348,6 +349,176 @@ async function verifyMilestone5bUpgrade(): Promise<void> {
       throw new Error("Milestone 5b migration must not seed attachment rows.");
     process.stdout.write(
       "Verified guarded 0010 → current upgrade: maintenance and history rows preserved; attachment tables empty with forced RLS.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 5c upgrade: apply the applied history 0000–0011, seed synthetic M5a/M5b rows (an
+ * event with and one without an odometer, a linked and a standalone expense, an attachment with
+ * its link), then apply the current forward migrations. Every existing value must survive
+ * unchanged, the new columns must take their documented defaults (odometer precision `exact`
+ * only where km is set) and the new constraints must exist.
+ */
+async function verifyMilestone5cUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0011-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 11);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    const eventWithKm = randomUUID();
+    const eventWithoutKm = randomUUID();
+    const linkedExpense = randomUUID();
+    const standaloneExpense = randomUUID();
+    const attachmentId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0011 Owner', 'upgrade-0011-owner@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query(
+      "insert into vehicles (id, owner_id, model) values ($1, $2, 'Synthetic 0011 Model')",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into service_events (id, owner_id, vehicle_id, occurred_on, odometer_km, performer, notes, idempotency_key) values ($1, $2, $3, '2026-03-14', 52000, 'Synthetic Garage', 'Synthetic note', $4), ($5, $2, $3, '2025-11-02', null, null, null, $6)",
+      [eventWithKm, ownerId, vehicleId, randomUUID(), eventWithoutKm, randomUUID()]
+    );
+    await pool.query(
+      "insert into expenses (id, owner_id, vehicle_id, occurred_on, category, amount_cents, description, event_id, idempotency_key) values ($1, $2, $3, '2026-03-14', 'maintenance', 18950, 'Synthetic invoice', $4, $5), ($6, $2, $3, '2026-01-05', 'insurance', null, null, null, $7)",
+      [
+        linkedExpense,
+        ownerId,
+        vehicleId,
+        eventWithKm,
+        randomUUID(),
+        standaloneExpense,
+        randomUUID()
+      ]
+    );
+    await pool.query(
+      "insert into attachments (id, owner_id, vehicle_id, storage_key, display_name, media_type, kind, byte_size, sha256) values ($1, $2, $3, $4, 'Synthetic invoice.pdf', 'application/pdf', 'document', 1234, $5)",
+      [attachmentId, ownerId, vehicleId, randomUUID(), "a".repeat(64)]
+    );
+    await pool.query(
+      "insert into service_event_attachments (owner_id, vehicle_id, attachment_id, service_event_id) values ($1, $2, $3, $4)",
+      [ownerId, vehicleId, attachmentId, eventWithKm]
+    );
+    const snapshotQuery = `select concat_ws('|',
+         (select string_agg(row(e.id, e.occurred_on, e.odometer_km, e.performer, e.notes, e.idempotency_key, e.created_at, e.updated_at)::text, ';' order by e.id) from service_events e where e.vehicle_id = $1),
+         (select string_agg(row(x.id, x.occurred_on, x.category, x.amount_cents, x.description, x.event_id, x.idempotency_key, x.created_at)::text, ';' order by x.id) from expenses x where x.vehicle_id = $1),
+         (select row(a.id, a.storage_key, a.display_name, a.byte_size, a.sha256)::text from attachments a where a.vehicle_id = $1),
+         (select row(l.attachment_id, l.service_event_id)::text from service_event_attachments l where l.vehicle_id = $1)
+       ) as snapshot`;
+    const before = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const after = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+    if (!before.rows[0]?.snapshot || before.rows[0].snapshot !== after.rows[0]?.snapshot)
+      throw new Error("Milestone 5c upgrade did not preserve the Milestone 5a/5b rows.");
+
+    const events = await pool.query<{
+      id: string;
+      ownership_scope: string;
+      occurred_on_latest: string | null;
+      odometer_precision: string | null;
+      coverage: string;
+      source: string;
+      source_reference: string | null;
+    }>(
+      "select id, ownership_scope, occurred_on_latest, odometer_precision, coverage, source, source_reference from service_events where vehicle_id = $1",
+      [vehicleId]
+    );
+    const withKm = events.rows.find((row) => row.id === eventWithKm);
+    const withoutKm = events.rows.find((row) => row.id === eventWithoutKm);
+    if (
+      events.rowCount !== 2 ||
+      !withKm ||
+      !withoutKm ||
+      withKm.odometer_precision !== "exact" ||
+      withoutKm.odometer_precision !== null ||
+      events.rows.some(
+        (row) =>
+          row.ownership_scope !== "owner" ||
+          row.occurred_on_latest !== null ||
+          row.coverage !== "none" ||
+          row.source !== "app" ||
+          row.source_reference !== null
+      )
+    )
+      throw new Error("Milestone 5c event defaults or the odometer precision backfill are wrong.");
+    const expenseRows = await pool.query<{
+      occurred_on_latest: string | null;
+      amount_precision: string;
+      source: string;
+      source_reference: string | null;
+      event_ownership_scope: string;
+    }>(
+      "select occurred_on_latest, amount_precision, source, source_reference, event_ownership_scope from expenses where vehicle_id = $1",
+      [vehicleId]
+    );
+    if (
+      expenseRows.rowCount !== 2 ||
+      expenseRows.rows.some(
+        (row) =>
+          row.occurred_on_latest !== null ||
+          row.amount_precision !== "exact" ||
+          row.source !== "app" ||
+          row.source_reference !== null ||
+          row.event_ownership_scope !== "owner"
+      )
+    )
+      throw new Error("Milestone 5c expense defaults are wrong.");
+    const constraints = await pool.query(
+      "select conname from pg_constraint where conname = any($1::text[])",
+      [
+        [
+          "service_events_owner_vehicle_id_scope_unique",
+          "expenses_owner_event_scope_fk",
+          "expenses_event_scope_owner",
+          "expenses_date_range_valid",
+          "expenses_approximate_amount_known",
+          "expenses_source_reference_valid",
+          "service_events_date_range_valid",
+          "service_events_odometer_precision_consistent",
+          "service_events_source_reference_valid"
+        ]
+      ]
+    );
+    if (constraints.rowCount !== 9) throw new Error("Milestone 5c constraints are missing.");
+    const forced = await pool.query(
+      "select relname from pg_class where relname = any($1::text[]) and relrowsecurity and relforcerowsecurity",
+      [["service_events", "expenses"]]
+    );
+    if (forced.rowCount !== 2)
+      throw new Error("Milestone 5c tables lost forced row-level security.");
+    process.stdout.write(
+      "Verified guarded 0011 → current upgrade: maintenance, history and attachment rows preserved; M5c defaults, precision backfill and constraints present.\n"
     );
   } finally {
     await pool.end();

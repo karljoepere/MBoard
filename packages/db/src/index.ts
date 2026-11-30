@@ -1,4 +1,9 @@
-export { createDatabase, type MBoardDatabase } from "./client";
+export {
+  createDatabase,
+  transactionScopedDatabase,
+  type MBoardDatabase,
+  type MBoardTransaction
+} from "./client";
 export { readDatabaseEnvironment, type DatabaseEnvironment } from "./config";
 export * from "./repositories";
 export * from "./bmw-repositories";

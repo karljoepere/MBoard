@@ -64,4 +64,15 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
+// The web package is CommonJS for tsx, so the entry point avoids top-level await.
+void main().catch((error: unknown) => {
+  // Details are withheld (they could include paths or values); only the error code is shown.
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "unknown";
+  process.stdout.write(
+    `Storage verification stopped with an unexpected error (code ${code}); nothing was changed.\n`
+  );
+  process.exitCode = 1;
+});

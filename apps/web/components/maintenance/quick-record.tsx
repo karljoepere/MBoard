@@ -30,7 +30,13 @@ export type QuickRecordKind = "maintenance" | "expense" | "action";
 type LoadState =
   | { kind: "loading" }
   | { kind: "error"; message: string }
-  | { kind: "ready"; context: LogMaintenanceContext; events: EventChoice[] };
+  | {
+      kind: "ready";
+      context: LogMaintenanceContext;
+      events: EventChoice[];
+      /** Expenses can link only to owner-period events (M5c). */
+      expenseEvents: EventChoice[];
+    };
 
 /** Loads the selected vehicle's active schedules, latest odometer and events for a quick form. */
 function useRecordContext(vehicleId: string): LoadState {
@@ -49,7 +55,9 @@ function useRecordContext(vehicleId: string): LoadState {
           (await eventsResponse.json()) as {
             data: Array<{
               id: string;
+              ownershipScope: "owner" | "previous_owner";
               occurredOn: string;
+              occurredOnLatest: string | null;
               workItems: Array<{ description: string }>;
             }>;
           }
@@ -58,7 +66,8 @@ function useRecordContext(vehicleId: string): LoadState {
           setState({
             kind: "ready",
             context: logContextFromView(view),
-            events: eventChoices(events)
+            events: eventChoices(events),
+            expenseEvents: eventChoices(events.filter((event) => event.ownershipScope === "owner"))
           });
       } catch {
         if (!cancelled)
@@ -130,7 +139,7 @@ function QuickRecordBody({
       <ExpenseForm
         vehicleId={vehicleId}
         today={state.context.today}
-        events={state.events}
+        events={state.expenseEvents}
         onSaved={onSaved}
       />
     );

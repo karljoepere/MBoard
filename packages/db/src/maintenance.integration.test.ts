@@ -77,8 +77,14 @@ const vehicleWrite = (model: string, vin: string | null = null): VehicleWrite =>
 });
 
 const eventInput = (overrides: Partial<ServiceEventCreateInput> = {}): ServiceEventCreateInput => ({
+  ownershipScope: "owner",
   occurredOn: "2026-05-02",
+  occurredOnLatest: null,
   odometerKm: 41_200,
+  odometerPrecision: "exact",
+  coverage: "none",
+  source: "app",
+  sourceReference: null,
   performer: "Synthetic Workshop",
   notes: "Synthetic private note that must never reach the audit log",
   workItems: [],
@@ -282,7 +288,12 @@ describe("service events", () => {
         { description: "Synthetic plug inspection", scheduleId: plugs.id, performed: false },
         { description: "Synthetic wiper blades", scheduleId: null, performed: true }
       ],
-      expense: { category: "maintenance", amountCents: 18_950, description: "Synthetic invoice" }
+      expense: {
+        category: "maintenance",
+        amountCents: 18_950,
+        amountPrecision: "exact",
+        description: "Synthetic invoice"
+      }
     });
     const created = await service.createEvent(principal(ownerA), vehicleA, input);
     expect(created).toMatchObject({ ok: true, value: { created: true } });
@@ -352,7 +363,12 @@ describe("service events", () => {
       repository.createEvent(ownerA, vehicleA, {
         ...eventInput({ idempotencyKey: key }),
         workItems: [{ description: "Synthetic rollback item", scheduleId: null, performed: true }],
-        expense: { category: "maintenance", amountCents: -1, description: null }
+        expense: {
+          category: "maintenance",
+          amountCents: -1,
+          amountPrecision: "exact",
+          description: null
+        }
       })
     ).rejects.toThrow();
     expect(
@@ -399,7 +415,12 @@ describe("service events", () => {
         workItems: [
           { description: "Synthetic service 2", scheduleId: schedule.id, performed: true }
         ],
-        expense: { category: "repairs", amountCents: null, description: null }
+        expense: {
+          category: "repairs",
+          amountCents: null,
+          amountPrecision: "exact",
+          description: null
+        }
       })
     );
     if (!older.ok || !newest.ok) throw new Error("event fixtures failed");
@@ -424,10 +445,14 @@ describe("service events", () => {
     expect(item).toMatchObject({ ok: true, value: { record: { resolvedByEventId: newestId } } });
 
     const edited = await service.updateEvent(principal(ownerA), secondVehicleA, newestId, {
+      ownershipScope: "owner",
       occurredOn: "2026-04-06",
+      occurredOnLatest: null,
       odometerKm: 22_100,
+      odometerPrecision: "exact",
       performer: null,
       notes: null,
+      coverage: "none",
       workItems: [
         { description: "Synthetic service 2 corrected", scheduleId: schedule.id, performed: true },
         { description: "Synthetic extra", scheduleId: null, performed: true }
@@ -493,10 +518,14 @@ describe("expenses and action items", () => {
   it("records standalone expenses with unknown amounts, edits and deletes them with audit", async () => {
     const created = await service.createExpense(principal(ownerA), vehicleA, {
       occurredOn: "2026-03-01",
+      occurredOnLatest: null,
       category: "insurance",
       amountCents: null,
+      amountPrecision: "exact",
       description: "Synthetic insurer",
       eventId: null,
+      source: "app",
+      sourceReference: null,
       idempotencyKey: randomUUID()
     });
     expect(created).toMatchObject({
@@ -508,8 +537,10 @@ describe("expenses and action items", () => {
     expect(
       await service.updateExpense(principal(ownerA), vehicleA, id, {
         occurredOn: "2026-03-01",
+        occurredOnLatest: null,
         category: "insurance",
         amountCents: 0,
+        amountPrecision: "exact",
         description: null,
         eventId: null
       })
@@ -520,7 +551,12 @@ describe("expenses and action items", () => {
       from: null,
       to: null
     });
-    expect(history?.costs).toEqual({ recordedCents: 0, knownCount: 1, unknownCount: 0 });
+    expect(history?.costs).toEqual({
+      recordedCents: 0,
+      knownCount: 1,
+      approximateCount: 0,
+      unknownCount: 0
+    });
     expect(await service.deleteExpense(principal(ownerA), vehicleA, id)).toEqual({
       ok: true,
       value: { deletedAttachments: 0 }
@@ -594,7 +630,14 @@ describe("tenant isolation for maintenance and history", () => {
     const event = await service.createEvent(
       principal(ownerA),
       vehicleA,
-      eventInput({ expense: { category: "maintenance", amountCents: 1_234, description: null } })
+      eventInput({
+        expense: {
+          category: "maintenance",
+          amountCents: 1_234,
+          amountPrecision: "exact",
+          description: null
+        }
+      })
     );
     if (!event.ok) throw new Error("fixture failed");
     const eventId = event.value.record.id;
@@ -617,10 +660,14 @@ describe("tenant isolation for maintenance and history", () => {
     expect(await service.event(attacker, vehicleB, eventId)).toBeNull();
     expect(
       await service.updateEvent(attacker, vehicleB, eventId, {
+        ownershipScope: "owner",
         occurredOn: "2026-01-01",
+        occurredOnLatest: null,
         odometerKm: null,
+        odometerPrecision: null,
         performer: null,
         notes: null,
+        coverage: "none",
         workItems: []
       })
     ).toEqual({ ok: false, error: "not_found" });
@@ -679,10 +726,14 @@ describe("tenant isolation for maintenance and history", () => {
     expect(
       await repository.createExpense(ownerB, vehicleB, {
         occurredOn: "2026-01-01",
+        occurredOnLatest: null,
         category: "other",
         amountCents: 1,
+        amountPrecision: "exact",
         description: null,
         eventId,
+        source: "app",
+        sourceReference: null,
         idempotencyKey: randomUUID()
       })
     ).toEqual({ ok: false, error: "invalid_event" });
@@ -970,5 +1021,426 @@ describe("vehicle identity integrity", () => {
       ).rejects.toMatchObject({ decision: "locked" });
     // Another owner never sees the lock status of this owner's vehicles.
     expect(await garage.vinLockedVehicleIds(ownerB)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Milestone 5c: provenance, precision, coverage and previous-owner work
+
+/** The PostgreSQL error code (and constraint) of a rejected statement, walking `cause`. */
+async function databaseRejection(
+  work: Promise<unknown>
+): Promise<{ code?: string; constraint?: string }> {
+  try {
+    await work;
+  } catch (error) {
+    for (let current: unknown = error, depth = 0; current && depth < 4; depth += 1) {
+      if (typeof current === "object" && current !== null && "code" in current)
+        return {
+          code: String((current as { code: unknown }).code),
+          constraint:
+            "constraint" in current ? String((current as { constraint: unknown }).constraint) : ""
+        };
+      current =
+        typeof current === "object" && current !== null && "cause" in current
+          ? current.cause
+          : undefined;
+    }
+    return { code: "unknown" };
+  }
+  return {};
+}
+
+function asOwner<T>(
+  ownerId: string,
+  work: (tx: Parameters<Parameters<typeof runtime.db.transaction>[0]>[0]) => Promise<T>
+) {
+  return runtime.db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+    return work(tx);
+  });
+}
+
+describe("M5c provenance, precision and previous-owner rules", () => {
+  let m5cVehicle = "";
+  beforeAll(async () => {
+    m5cVehicle = (await garage.create(ownerA, vehicleWrite("Synthetic M5c"))).id;
+  });
+
+  const previousOwnerEvent = (overrides: Partial<ServiceEventCreateInput> = {}) =>
+    eventInput({
+      ownershipScope: "previous_owner",
+      occurredOn: "2022-04-01",
+      occurredOnLatest: "2022-04-30",
+      odometerKm: 32_000,
+      odometerPrecision: "approximate",
+      coverage: "warranty",
+      source: "bmw_service_report",
+      sourceReference: "Synthetic report 7",
+      workItems: [
+        { description: "Synthetic previous-owner job", scheduleId: null, performed: true }
+      ],
+      ...overrides
+    });
+
+  it("stores and replays the new fields idempotently and keeps provenance on edit", async () => {
+    const input = previousOwnerEvent();
+    const created = await service.createEvent(principal(ownerA), m5cVehicle, input);
+    expect(created).toMatchObject({
+      ok: true,
+      value: {
+        created: true,
+        record: {
+          ownershipScope: "previous_owner",
+          occurredOn: "2022-04-01",
+          occurredOnLatest: "2022-04-30",
+          odometerPrecision: "approximate",
+          coverage: "warranty",
+          source: "bmw_service_report",
+          sourceReference: "Synthetic report 7",
+          expenses: []
+        }
+      }
+    });
+    if (!created.ok) throw new Error("unreachable");
+    const replay = await service.createEvent(principal(ownerA), m5cVehicle, input);
+    expect(replay).toMatchObject({
+      ok: true,
+      value: { created: false, record: { id: created.value.record.id } }
+    });
+    // Edits change the editable fields and keep the provenance from creation.
+    const edited = await service.updateEvent(
+      principal(ownerA),
+      m5cVehicle,
+      created.value.record.id,
+      {
+        ownershipScope: "previous_owner",
+        occurredOn: "2022-04-10",
+        occurredOnLatest: null,
+        odometerKm: 32_100,
+        odometerPrecision: "exact",
+        performer: null,
+        notes: null,
+        coverage: "none",
+        workItems: [{ description: "Synthetic corrected job", scheduleId: null, performed: true }]
+      }
+    );
+    expect(edited).toMatchObject({
+      ok: true,
+      value: {
+        occurredOnLatest: null,
+        odometerPrecision: "exact",
+        coverage: "none",
+        source: "bmw_service_report",
+        sourceReference: "Synthetic report 7"
+      }
+    });
+  });
+
+  it("refuses expenses on previous-owner work in every create, update and link path", async () => {
+    // Create with a cost.
+    expect(
+      await service.createEvent(
+        principal(ownerA),
+        m5cVehicle,
+        previousOwnerEvent({
+          expense: {
+            category: "maintenance",
+            amountCents: 100,
+            amountPrecision: "exact",
+            description: null
+          }
+        })
+      )
+    ).toEqual({ ok: false, error: "previous_owner_costs" });
+    expect(
+      await repository.createEvent(
+        ownerA,
+        m5cVehicle,
+        previousOwnerEvent({
+          expense: {
+            category: "maintenance",
+            amountCents: 100,
+            amountPrecision: "exact",
+            description: null
+          }
+        })
+      )
+    ).toEqual({ ok: false, error: "previous_owner_costs" });
+
+    const previous = await service.createEvent(principal(ownerA), m5cVehicle, previousOwnerEvent());
+    const owner = await service.createEvent(principal(ownerA), m5cVehicle, eventInput());
+    if (!previous.ok || !owner.ok) throw new Error("fixture failed");
+    const previousId = previous.value.record.id;
+    const ownerId = owner.value.record.id;
+    const expenseInput = {
+      occurredOn: "2026-01-02",
+      occurredOnLatest: null,
+      category: "repairs" as const,
+      amountCents: 1_000,
+      amountPrecision: "exact" as const,
+      description: null,
+      source: "app" as const,
+      sourceReference: null
+    };
+    // Link a new expense to it.
+    expect(
+      await service.createExpense(principal(ownerA), m5cVehicle, {
+        ...expenseInput,
+        eventId: previousId,
+        idempotencyKey: randomUUID()
+      })
+    ).toEqual({ ok: false, error: "previous_owner_costs" });
+    // Re-link an existing expense to it.
+    const standalone = await service.createExpense(principal(ownerA), m5cVehicle, {
+      ...expenseInput,
+      eventId: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!standalone.ok) throw new Error("fixture failed");
+    expect(
+      await service.updateExpense(principal(ownerA), m5cVehicle, standalone.value.record.id, {
+        ...expenseInput,
+        eventId: previousId
+      })
+    ).toEqual({ ok: false, error: "previous_owner_costs" });
+    // An event with an expense cannot become a previous owner's.
+    const linked = await service.createExpense(principal(ownerA), m5cVehicle, {
+      ...expenseInput,
+      eventId: ownerId,
+      idempotencyKey: randomUUID()
+    });
+    expect(linked.ok).toBe(true);
+    const toPrevious = {
+      ownershipScope: "previous_owner" as const,
+      occurredOn: owner.value.record.occurredOn,
+      occurredOnLatest: null,
+      odometerKm: owner.value.record.odometerKm,
+      odometerPrecision: owner.value.record.odometerPrecision,
+      performer: null,
+      notes: null,
+      coverage: "none" as const,
+      workItems: [{ description: "Synthetic", scheduleId: null, performed: true }]
+    };
+    expect(await service.updateEvent(principal(ownerA), m5cVehicle, ownerId, toPrevious)).toEqual({
+      ok: false,
+      error: "previous_owner_costs"
+    });
+
+    // The database refuses both directions on its own (forged writes through the web role).
+    expect(
+      await databaseRejection(
+        asOwner(ownerA, (tx) =>
+          tx.insert(expenses).values({
+            ownerId: ownerA,
+            vehicleId: m5cVehicle,
+            occurredOn: "2026-01-02",
+            category: "other",
+            amountCents: 1,
+            eventId: previousId,
+            idempotencyKey: randomUUID()
+          })
+        )
+      )
+    ).toEqual({ code: "23503", constraint: "expenses_owner_event_scope_fk" });
+    expect(
+      await databaseRejection(
+        asOwner(ownerA, (tx) =>
+          tx
+            .update(serviceEvents)
+            .set({ ownershipScope: "previous_owner" })
+            .where(eq(serviceEvents.id, ownerId))
+        )
+      )
+    ).toEqual({ code: "23503", constraint: "expenses_owner_event_scope_fk" });
+    expect(
+      await databaseRejection(
+        asOwner(ownerA, (tx) =>
+          tx
+            .update(expenses)
+            .set({ eventOwnershipScope: "previous_owner" })
+            .where(eq(expenses.eventId, ownerId))
+        )
+      )
+    ).toMatchObject({ code: "23514" });
+    // Without expenses the scope may change both ways.
+    const free = await service.createEvent(principal(ownerA), m5cVehicle, eventInput());
+    if (!free.ok) throw new Error("fixture failed");
+    expect(
+      await service.updateEvent(principal(ownerA), m5cVehicle, free.value.record.id, {
+        ...toPrevious,
+        occurredOn: free.value.record.occurredOn,
+        odometerKm: free.value.record.odometerKm,
+        odometerPrecision: free.value.record.odometerPrecision
+      })
+    ).toMatchObject({ ok: true, value: { ownershipScope: "previous_owner" } });
+  });
+
+  it("enforces date ranges, precision and source references in the service and the database", async () => {
+    expect(
+      await service.createEvent(
+        principal(ownerA),
+        m5cVehicle,
+        eventInput({ occurredOn: "2026-02-10", occurredOnLatest: "2026-02-01" })
+      )
+    ).toEqual({ ok: false, error: "invalid_date_range" });
+    expect(
+      await service.createEvent(
+        principal(ownerA),
+        m5cVehicle,
+        eventInput({ odometerPrecision: null })
+      )
+    ).toEqual({ ok: false, error: "invalid_precision" });
+    expect(
+      await service.createEvent(
+        principal(ownerA),
+        m5cVehicle,
+        eventInput({ occurredOn: "2026-06-01", occurredOnLatest: "2026-06-16" })
+      )
+    ).toEqual({ ok: false, error: "future_date" });
+    expect(
+      await service.createEvent(
+        principal(ownerA),
+        m5cVehicle,
+        eventInput({ sourceReference: " padded" })
+      )
+    ).toEqual({ ok: false, error: "invalid_source_reference" });
+    expect(
+      await service.createExpense(principal(ownerA), m5cVehicle, {
+        occurredOn: "2026-01-02",
+        occurredOnLatest: null,
+        category: "other",
+        amountCents: null,
+        amountPrecision: "approximate",
+        description: null,
+        eventId: null,
+        source: "app",
+        sourceReference: null,
+        idempotencyKey: randomUUID()
+      })
+    ).toEqual({ ok: false, error: "invalid_precision" });
+
+    const insertEvent = (values: Partial<typeof serviceEvents.$inferInsert>) =>
+      databaseRejection(
+        asOwner(ownerA, (tx) =>
+          tx.insert(serviceEvents).values({
+            ownerId: ownerA,
+            vehicleId: m5cVehicle,
+            occurredOn: "2026-02-10",
+            idempotencyKey: randomUUID(),
+            ...values
+          })
+        )
+      );
+    expect(await insertEvent({ occurredOnLatest: "2026-02-01" })).toEqual({
+      code: "23514",
+      constraint: "service_events_date_range_valid"
+    });
+    expect(await insertEvent({ odometerKm: 1_000 })).toEqual({
+      code: "23514",
+      constraint: "service_events_odometer_precision_consistent"
+    });
+    expect(await insertEvent({ odometerPrecision: "exact" })).toEqual({
+      code: "23514",
+      constraint: "service_events_odometer_precision_consistent"
+    });
+    expect(await insertEvent({ sourceReference: "Synthetic\u0007bell" })).toEqual({
+      code: "23514",
+      constraint: "service_events_source_reference_valid"
+    });
+    expect(await insertEvent({ sourceReference: "x".repeat(121) })).toEqual({
+      code: "23514",
+      constraint: "service_events_source_reference_valid"
+    });
+    expect(
+      await insertEvent({ occurredOnLatest: "2026-02-10", sourceReference: "x".repeat(120) })
+    ).toEqual({});
+    const insertExpense = (values: Partial<typeof expenses.$inferInsert>) =>
+      databaseRejection(
+        asOwner(ownerA, (tx) =>
+          tx.insert(expenses).values({
+            ownerId: ownerA,
+            vehicleId: m5cVehicle,
+            occurredOn: "2026-02-10",
+            category: "other",
+            idempotencyKey: randomUUID(),
+            ...values
+          })
+        )
+      );
+    expect(await insertExpense({ amountCents: null, amountPrecision: "approximate" })).toEqual({
+      code: "23514",
+      constraint: "expenses_approximate_amount_known"
+    });
+    expect(await insertExpense({ occurredOnLatest: "2026-01-01" })).toEqual({
+      code: "23514",
+      constraint: "expenses_date_range_valid"
+    });
+    expect(await insertExpense({ sourceReference: " padded" })).toEqual({
+      code: "23514",
+      constraint: "expenses_source_reference_valid"
+    });
+  });
+
+  it("uses the earliest date of a range for due status and flags approximate anchors", async () => {
+    const vehicle = (await garage.create(ownerA, vehicleWrite("Synthetic M5c due"))).id;
+    const schedule = await createSchedule(ownerA, vehicle, 10_000, 12);
+    const event = await service.createEvent(
+      principal(ownerA),
+      vehicle,
+      eventInput({
+        occurredOn: "2025-12-01",
+        occurredOnLatest: "2025-12-31",
+        odometerKm: 40_000,
+        odometerPrecision: "approximate",
+        workItems: [{ description: "Synthetic oil", scheduleId: schedule.id, performed: true }]
+      })
+    );
+    if (!event.ok) throw new Error("fixture failed");
+    const view = await service.view(principal(ownerA), vehicle);
+    const evaluation = view?.active[0]?.evaluation;
+    expect(evaluation?.lastPerformed).toEqual({
+      source: "event",
+      eventId: event.value.record.id,
+      date: "2025-12-01",
+      dateLatest: "2025-12-31",
+      km: 40_000,
+      kmApproximate: true
+    });
+    expect(evaluation?.time).toMatchObject({ state: "known", nextDueOn: "2026-12-01" });
+    // A previous owner's linked work counts like any other performed work (no other change).
+    const history = await service.history(principal(ownerA), vehicle);
+    expect(history?.previousOwnerEvents).toEqual([]);
+  });
+
+  it("keeps previous-owner work out of the timeline, the filters and the recorded costs", async () => {
+    const vehicle = (await garage.create(ownerA, vehicleWrite("Synthetic M5c history"))).id;
+    await service.createEvent(principal(ownerA), vehicle, previousOwnerEvent());
+    await service.createEvent(
+      principal(ownerA),
+      vehicle,
+      eventInput({
+        expense: {
+          category: "maintenance",
+          amountCents: 10_000,
+          amountPrecision: "approximate",
+          description: null
+        }
+      })
+    );
+    const history = await service.history(principal(ownerA), vehicle, {
+      type: "events",
+      category: null,
+      from: "2020-01-01",
+      to: null
+    });
+    expect(history?.entries).toHaveLength(1);
+    expect(history?.previousOwnerEvents).toHaveLength(1);
+    expect(history?.costs).toEqual({
+      recordedCents: 10_000,
+      knownCount: 1,
+      approximateCount: 1,
+      unknownCount: 0
+    });
   });
 });

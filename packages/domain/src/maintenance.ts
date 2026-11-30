@@ -58,6 +58,75 @@ export function expenseCategoryLabel(key: ExpenseCategory): string {
   return EXPENSE_CATEGORIES.find((entry) => entry.key === key)?.label ?? key;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Milestone 5c: provenance, precision, ownership and coverage
+
+/** Work done during the owner's period, or before it by a previous owner (history only). */
+export const OWNERSHIP_SCOPES = ["owner", "previous_owner"] as const;
+export type OwnershipScope = (typeof OWNERSHIP_SCOPES)[number];
+
+export const RECORD_PRECISIONS = ["exact", "approximate"] as const;
+export type RecordPrecision = (typeof RECORD_PRECISIONS)[number];
+
+/** Who paid for the work: covered work creates no €0 expense. */
+export const COVERAGES = ["none", "warranty", "insurance"] as const;
+export type Coverage = (typeof COVERAGES)[number];
+
+/** Where a record came from; `app` = entered in MBoard. Forms always create `app`. */
+export const RECORD_SOURCES = [
+  "app",
+  "invoice",
+  "bmw_service_report",
+  "bank_record",
+  "owner_record"
+] as const;
+export type RecordSource = (typeof RECORD_SOURCES)[number];
+/** Sources an import may declare (never `app`). */
+export const IMPORT_RECORD_SOURCES = [
+  "invoice",
+  "bmw_service_report",
+  "bank_record",
+  "owner_record"
+] as const;
+
+export const SOURCE_REFERENCE_MAX_LENGTH = 120;
+
+const SOURCE_LABELS: Record<RecordSource, string> = {
+  app: "Entered in MBoard",
+  invoice: "Invoice",
+  bmw_service_report: "BMW service report",
+  bank_record: "Bank record",
+  owner_record: "Owner's record"
+};
+
+export function recordSourceLabel(source: RecordSource): string {
+  return SOURCE_LABELS[source];
+}
+
+/** "Source: Invoice · Inchcape invoice 381025767" or "Source: Entered in MBoard". */
+export function sourceLine(source: RecordSource, reference: string | null): string {
+  return `Source: ${recordSourceLabel(source)}${reference ? ` · ${reference}` : ""}`;
+}
+
+/** "Covered by warranty" / "Covered by insurance"; `null` for work paid normally. */
+export function coverageLabel(coverage: Coverage): string | null {
+  return coverage === "warranty"
+    ? "Covered by warranty"
+    : coverage === "insurance"
+      ? "Covered by insurance"
+      : null;
+}
+
+/** Source references are short, trimmed and free of control characters (like the DB CHECK). */
+export function isValidSourceReference(value: string): boolean {
+  return (
+    value.length >= 1 &&
+    [...value].length <= SOURCE_REFERENCE_MAX_LENGTH &&
+    value === value.trim() &&
+    !/[\u0000-\u001f\u007f-\u009f]/.test(value)
+  );
+}
+
 export const ACTION_ITEM_KINDS = ["issue", "task"] as const;
 export const ACTION_ITEM_STATUSES = ["open", "in_progress", "completed"] as const;
 export const ACTION_ITEM_PRIORITIES = ["low", "medium", "high"] as const;
@@ -136,6 +205,22 @@ export function compareCalendarDates(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/**
+ * A record's date: `occurredOn` is the earliest possible day, `latest` the latest possible day
+ * (null = exact). A range is valid when both are calendar dates and latest is not earlier.
+ */
+export function isValidDateRange(occurredOn: string, latest: string | null): boolean {
+  if (!isCalendarDate(occurredOn)) return false;
+  return (
+    latest === null || (isCalendarDate(latest) && compareCalendarDates(latest, occurredOn) >= 0)
+  );
+}
+
+/** True when the record's day is not known exactly (a range of more than one day). */
+export function isDateRange(occurredOn: string, latest: string | null): boolean {
+  return latest !== null && latest !== occurredOn;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Due status
 
@@ -149,18 +234,51 @@ export type ScheduleIntervals = {
   baselineKm: number | null;
 };
 
-/** A work item as read for due-status purposes, with its completed event's date and odometer. */
+/**
+ * A work item as read for due-status purposes, with its completed event's date and odometer.
+ * `occurredOn` is the earliest possible date and drives all date arithmetic (M5c).
+ */
 export type ScheduleWorkItem = {
   scheduleId: string | null;
   performed: boolean;
   eventId: string;
   occurredOn: string;
+  occurredOnLatest: string | null;
   odometerKm: number | null;
+  odometerPrecision: RecordPrecision | null;
 };
 
+/**
+ * The anchor of the next due date/km. An event anchor with a date range or an approximate
+ * odometer is approximate in that dimension; the presentation marks it with "≈".
+ */
 export type LastPerformed =
-  | { source: "baseline"; eventId: null; date: string | null; km: number | null }
-  | { source: "event"; eventId: string; date: string; km: number | null };
+  | {
+      source: "baseline";
+      eventId: null;
+      date: string | null;
+      dateLatest: null;
+      km: number | null;
+      kmApproximate: false;
+    }
+  | {
+      source: "event";
+      eventId: string;
+      date: string;
+      dateLatest: string | null;
+      km: number | null;
+      kmApproximate: boolean;
+    };
+
+/** The anchor's date is a range (its earliest day is used for date arithmetic). */
+export function lastPerformedDateApproximate(last: LastPerformed | null): boolean {
+  return last !== null && last.date !== null && isDateRange(last.date, last.dateLatest);
+}
+
+/** The anchor's km is an approximate odometer reading. */
+export function lastPerformedKmApproximate(last: LastPerformed | null): boolean {
+  return last !== null && last.km !== null && last.kmApproximate;
+}
 
 export type DueLevel = "overdue" | "due" | "approaching" | "ok";
 export type DueStatus = DueLevel | "unknown";
@@ -237,7 +355,14 @@ export function lastPerformed(
     null
   );
   const eventAnchor: LastPerformed | null = newest
-    ? { source: "event", eventId: newest.eventId, date: newest.occurredOn, km: newest.odometerKm }
+    ? {
+        source: "event",
+        eventId: newest.eventId,
+        date: newest.occurredOn,
+        dateLatest: newest.occurredOnLatest,
+        km: newest.odometerKm,
+        kmApproximate: newest.odometerKm !== null && newest.odometerPrecision === "approximate"
+      }
     : null;
   const hasBaseline = schedule.baselineOn !== null || schedule.baselineKm !== null;
   if (!hasBaseline) return eventAnchor;
@@ -245,7 +370,9 @@ export function lastPerformed(
     source: "baseline",
     eventId: null,
     date: schedule.baselineOn,
-    km: schedule.baselineKm
+    dateLatest: null,
+    km: schedule.baselineKm,
+    kmApproximate: false
   };
   if (!eventAnchor) return baseline;
   if (baseline.date !== null) {
@@ -416,12 +543,19 @@ export type ExpenseRecord = {
   id: string;
   ownerId: string;
   vehicleId: string;
+  /** Earliest possible date; sorting and filters use it. */
   occurredOn: string;
+  /** Latest possible date; `null` = `occurredOn` is exact. */
+  occurredOnLatest: string | null;
   category: ExpenseCategory;
   /** `null` = unknown amount, never zero. */
   amountCents: number | null;
+  /** `approximate` requires a known amount. */
+  amountPrecision: RecordPrecision;
   description: string | null;
   eventId: string | null;
+  source: RecordSource;
+  sourceReference: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -430,11 +564,21 @@ export type ServiceEventRecord = {
   id: string;
   ownerId: string;
   vehicleId: string;
+  /** Owner-period work, or a previous owner's (history only, never with expenses). */
+  ownershipScope: OwnershipScope;
+  /** Earliest possible date; sorting, filters and due status use it. */
   occurredOn: string;
+  /** Latest possible date; `null` = `occurredOn` is exact. */
+  occurredOnLatest: string | null;
   /** Stored on the event only; never inserted into odometer history. */
   odometerKm: number | null;
+  /** Set exactly when `odometerKm` is set. */
+  odometerPrecision: RecordPrecision | null;
   performer: string | null;
   notes: string | null;
+  coverage: Coverage;
+  source: RecordSource;
+  sourceReference: string | null;
   createdAt: Date;
   updatedAt: Date;
   workItems: WorkItemRecord[];
@@ -459,15 +603,21 @@ export type ActionItemRecord = {
   updatedAt: Date;
 };
 
-/** Recorded costs: the sum of known amounts plus a count of entries whose amount is unknown. */
+/**
+ * Recorded costs: the sum of known amounts plus a count of entries whose amount is unknown.
+ * `approximateCount` is how many of the known amounts are approximate (the sum is then "≈").
+ */
 export type RecordedCostSummary = {
   recordedCents: number;
   knownCount: number;
+  approximateCount: number;
   unknownCount: number;
 };
 
 export function summarizeRecordedCosts(
-  expenses: ReadonlyArray<Pick<ExpenseRecord, "amountCents">>
+  expenses: ReadonlyArray<
+    Pick<ExpenseRecord, "amountCents"> & Partial<Pick<ExpenseRecord, "amountPrecision">>
+  >
 ): RecordedCostSummary {
   return expenses.reduce<RecordedCostSummary>(
     (summary, expense) =>
@@ -476,9 +626,11 @@ export function summarizeRecordedCosts(
         : {
             ...summary,
             recordedCents: summary.recordedCents + expense.amountCents,
-            knownCount: summary.knownCount + 1
+            knownCount: summary.knownCount + 1,
+            approximateCount:
+              summary.approximateCount + (expense.amountPrecision === "approximate" ? 1 : 0)
           },
-    { recordedCents: 0, knownCount: 0, unknownCount: 0 }
+    { recordedCents: 0, knownCount: 0, approximateCount: 0, unknownCount: 0 }
   );
 }
 
@@ -501,9 +653,15 @@ export type HistoryEntry =
   | { kind: "expense"; key: string; occurredOn: string; expense: ExpenseRecord };
 
 export type HistoryView = {
+  /** The owner-period timeline (filters apply); previous-owner events never appear here. */
   entries: HistoryEntry[];
-  /** Costs of the expenses visible under the current filter. */
+  /** Costs of the owner expenses visible under the current filter. */
   costs: RecordedCostSummary;
+  /**
+   * Known jobs of previous owners, newest first. Unaffected by the filters and never counted in
+   * costs (they carry no expenses); shown in their own collapsed section.
+   */
+  previousOwnerEvents: ServiceEventRecord[];
 };
 
 function withinRange(date: string, filter: HistoryFilter): boolean {
@@ -515,6 +673,7 @@ function withinRange(date: string, filter: HistoryFilter): boolean {
 /**
  * One timeline of service events and standalone expenses, newest first. Linked expenses appear
  * inside their event, never as separate entries, so each payment is counted exactly once.
+ * Previous-owner events are kept out of the timeline, the filters and the costs (M5c).
  */
 export function buildHistory(input: {
   events: readonly ServiceEventRecord[];
@@ -524,8 +683,17 @@ export function buildHistory(input: {
   const { filter } = input;
   const entries: HistoryEntry[] = [];
   const countedExpenses: ExpenseRecord[] = [];
+  const previousOwnerEvents = input.events
+    .filter((event) => event.ownershipScope === "previous_owner")
+    .sort(
+      (a, b) =>
+        compareCalendarDates(b.occurredOn, a.occurredOn) ||
+        (b.odometerKm ?? -1) - (a.odometerKm ?? -1) ||
+        b.createdAt.getTime() - a.createdAt.getTime()
+    );
   if (filter.type !== "expenses")
     for (const event of input.events) {
+      if (event.ownershipScope === "previous_owner") continue;
       if (!withinRange(event.occurredOn, filter)) continue;
       const matching =
         filter.category === null
@@ -561,7 +729,7 @@ export function buildHistory(input: {
       createdAt(b) - createdAt(a) ||
       (a.key < b.key ? 1 : a.key > b.key ? -1 : 0)
   );
-  return { entries, costs: summarizeRecordedCosts(countedExpenses) };
+  return { entries, costs: summarizeRecordedCosts(countedExpenses), previousOwnerEvents };
 }
 
 // ---------------------------------------------------------------------------------------------

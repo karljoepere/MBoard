@@ -239,6 +239,12 @@ async function seedMaintenanceFixtures() {
     });
     if (!schedule.ok) throw new Error("Synthetic schedule could not be created.");
     const event = await maintenance.createEvent(ownerId, vehicle.id, {
+      ownershipScope: "owner",
+      occurredOnLatest: null,
+      odometerPrecision: "exact",
+      coverage: "none",
+      source: "app",
+      sourceReference: null,
       occurredOn: "2026-02-14",
       odometerKm: 63_100,
       performer: "Synthetic Garage",
@@ -251,7 +257,12 @@ async function seedMaintenanceFixtures() {
         }
       ],
       idempotencyKey: randomUUID(),
-      expense: { category: "maintenance", amountCents: 9_500, description: "Synthetic invoice" }
+      expense: {
+        category: "maintenance",
+        amountCents: 9_500,
+        amountPrecision: "exact",
+        description: "Synthetic invoice"
+      }
     });
     if (!event.ok) throw new Error("Synthetic service event could not be created.");
     if (account.fixture === "victim") {
@@ -295,13 +306,24 @@ async function seedAttachmentFixtures() {
       model: "Synthetic M5b car"
     });
     const event = await maintenance.createEvent(ownerId, vehicle.id, {
+      ownershipScope: "owner",
+      occurredOnLatest: null,
+      odometerPrecision: "exact",
+      coverage: "none",
+      source: "app",
+      sourceReference: null,
       occurredOn: "2026-03-14",
       odometerKm: 63_500,
       performer: "Synthetic Garage",
       notes: null,
       workItems: [{ description: "Synthetic oil service", scheduleId: null, performed: true }],
       idempotencyKey: randomUUID(),
-      expense: { category: "maintenance", amountCents: 12_000, description: "Synthetic payment" }
+      expense: {
+        category: "maintenance",
+        amountCents: 12_000,
+        amountPrecision: "exact",
+        description: "Synthetic payment"
+      }
     });
     if (!event.ok) throw new Error("Synthetic attachment event could not be created.");
     const item = await maintenance.createActionItem(ownerId, vehicle.id, {
@@ -316,6 +338,129 @@ async function seedAttachmentFixtures() {
       idempotencyKey: randomUUID()
     });
     if (!item.ok) throw new Error("Synthetic attachment action item could not be created.");
+  }
+}
+
+type ProvenanceFixture = "history" | "forms";
+const provenanceAccounts = (["desktop", "tablet", "mobile"] as const).flatMap((project) =>
+  (["history", "forms"] as const).map((fixture: ProvenanceFixture) => ({
+    email: `e2e-m5c-${fixture}-${project}@example.invalid`,
+    fixture
+  }))
+);
+
+/**
+ * Synthetic Milestone 5c fixtures: previous-owner jobs, date ranges, approximate odometers and
+ * amounts, coverage and imported-style provenance ("history"), and an empty vehicle for the
+ * new form fields ("forms"). All values are invented for the tests.
+ */
+async function seedProvenanceFixtures() {
+  const garage = new GarageRepository(database.db);
+  const odometer = new OdometerRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  const exactEvent = {
+    ownershipScope: "owner",
+    occurredOnLatest: null,
+    odometerPrecision: "exact",
+    coverage: "none",
+    source: "app",
+    sourceReference: null,
+    notes: null,
+    expense: null
+  } as const;
+  for (const account of provenanceAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const vehicle = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M5c car"
+    });
+    await odometer.addManual({
+      ownerId,
+      vehicleId: vehicle.id,
+      km: 64_000,
+      measuredAt: new Date("2026-01-10T10:00:00Z")
+    });
+    if (account.fixture !== "history") continue;
+    const schedule = await maintenance.createSchedule(ownerId, vehicle.id, {
+      type: { kind: "catalogue", key: "engine_oil_filter" },
+      intervalKm: 10_000,
+      intervalMonths: 12,
+      notes: null,
+      baselineOn: null,
+      baselineKm: null
+    });
+    if (!schedule.ok) throw new Error("Synthetic M5c schedule could not be created.");
+    const events = [
+      {
+        ...exactEvent,
+        ownershipScope: "previous_owner",
+        occurredOn: "2019-05-14",
+        odometerKm: 21_000,
+        performer: "Synthetic Dealer",
+        source: "bmw_service_report",
+        workItems: [{ description: "Synthetic inspection", scheduleId: null, performed: true }]
+      },
+      {
+        ...exactEvent,
+        ownershipScope: "previous_owner",
+        occurredOn: "2020-06-01",
+        occurredOnLatest: "2020-06-30",
+        odometerKm: 32_000,
+        odometerPrecision: "approximate",
+        performer: "Synthetic Dealer",
+        coverage: "warranty",
+        source: "bmw_service_report",
+        workItems: [{ description: "Synthetic warranty repair", scheduleId: null, performed: true }]
+      },
+      {
+        ...exactEvent,
+        occurredOn: "2025-12-01",
+        occurredOnLatest: "2025-12-31",
+        odometerKm: 61_500,
+        odometerPrecision: "approximate",
+        performer: "Synthetic Workshop",
+        source: "invoice",
+        sourceReference: "Synthetic invoice 1001",
+        workItems: [
+          { description: "Synthetic oil service", scheduleId: schedule.value.id, performed: true }
+        ],
+        expense: {
+          category: "maintenance",
+          amountCents: 104_000,
+          amountPrecision: "approximate",
+          description: "Synthetic service payment"
+        }
+      },
+      {
+        ...exactEvent,
+        occurredOn: "2026-02-10",
+        odometerKm: 63_000,
+        performer: "Synthetic Glass",
+        coverage: "insurance",
+        workItems: [{ description: "Synthetic windscreen", scheduleId: null, performed: true }]
+      }
+    ] as const;
+    for (const event of events) {
+      const created = await maintenance.createEvent(ownerId, vehicle.id, {
+        ...event,
+        workItems: [...event.workItems],
+        idempotencyKey: randomUUID()
+      });
+      if (!created.ok) throw new Error("Synthetic M5c event could not be created.");
+    }
+    const expense = await maintenance.createExpense(ownerId, vehicle.id, {
+      occurredOn: "2025-03-01",
+      occurredOnLatest: "2025-05-31",
+      category: "wheels_tires",
+      amountCents: 80_000,
+      amountPrecision: "exact",
+      description: "Synthetic tyre set",
+      eventId: null,
+      source: "owner_record",
+      sourceReference: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!expense.ok) throw new Error("Synthetic M5c expense could not be created.");
   }
 }
 
@@ -356,6 +501,7 @@ async function main() {
     await seedOverviewFixtures();
     await seedMaintenanceFixtures();
     await seedAttachmentFixtures();
+    await seedProvenanceFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

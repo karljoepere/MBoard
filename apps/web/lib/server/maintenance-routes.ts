@@ -34,6 +34,21 @@ const MAINTENANCE_ERRORS: Record<MaintenanceErrorCode, { status: number; message
     status: 409,
     message:
       "Deleting this record deletes attached files that are not attached anywhere else. Confirm that they should be deleted."
+  },
+  invalid_date_range: {
+    status: 400,
+    message: "The latest possible date cannot be before the earliest date."
+  },
+  invalid_precision: {
+    status: 400,
+    message:
+      "Odometer precision needs an odometer value, and an approximate amount needs an amount."
+  },
+  invalid_source_reference: { status: 400, message: "The source reference is not valid." },
+  previous_owner_costs: {
+    status: 409,
+    message:
+      "Work done by a previous owner cannot carry costs. Expenses cannot be linked to it, and an event with expenses cannot be marked as a previous owner's."
   }
 };
 

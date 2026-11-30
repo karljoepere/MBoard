@@ -112,6 +112,8 @@ export default async function MaintenancePage() {
   if (!view || !files) return null;
   const context = logContextFromView(view);
   const choices = eventChoices(events);
+  // Recent service is the owner's own work; previous owners' jobs stay in History (M5c).
+  const ownerEvents = events.filter((event) => event.ownershipScope === "owner");
   const labels = new Map(events.map((event) => [event.id, eventChoiceLabel(event)]));
   const rows = items.map((item) => ({
     id: item.id,
@@ -214,13 +216,13 @@ export default async function MaintenancePage() {
         </Card>
       </section>
 
-      {events.length > 0 ? (
+      {ownerEvents.length > 0 ? (
         <section aria-labelledby="recent-service-heading" className="mt-8">
           <h2 id="recent-service-heading" className="mb-3 text-lg font-semibold">
             Recent service
           </h2>
           <ul className="divide-y divide-border rounded-xl border border-border">
-            {events.slice(0, 3).map((event) => (
+            {ownerEvents.slice(0, 3).map((event) => (
               <li key={event.id}>
                 <Link
                   className="flex min-h-11 items-center px-3 text-sm text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

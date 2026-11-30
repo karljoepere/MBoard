@@ -2,8 +2,13 @@ import {
   ACTION_ITEM_KINDS,
   ACTION_ITEM_PRIORITIES,
   ACTION_ITEM_STATUSES,
+  APP_PROVENANCE,
+  COVERAGES,
   EXPENSE_CATEGORY_KEYS,
   MAINTENANCE_CATALOGUE_KEYS,
+  OWNERSHIP_SCOPES,
+  RECORD_PRECISIONS,
+  compareCalendarDates,
   isCalendarDate,
   type HistoryFilter
 } from "@mboard/domain";
@@ -56,6 +61,20 @@ export const scheduleUpdateSchema = z
   .strict()
   .refine(intervalRequired, intervalMessage);
 
+const precision = z.enum(RECORD_PRECISIONS);
+
+/** Latest possible date not before the earliest; a range is optional (M5c). */
+const dateRangeValid = (value: {
+  occurredOn: string;
+  occurredOnLatest?: string | null | undefined;
+}) =>
+  value.occurredOnLatest == null ||
+  compareCalendarDates(value.occurredOnLatest, value.occurredOn) >= 0;
+const dateRangeMessage = {
+  message: "The latest possible date cannot be before the earliest date.",
+  path: ["occurredOnLatest"]
+};
+
 const workItemSchema = z
   .object({
     description: z.string().trim().min(1).max(300),
@@ -72,22 +91,84 @@ const eventFields = {
   workItems: z.array(workItemSchema).min(1).max(50)
 };
 
-export const serviceEventUpdateSchema = z.object(eventFields).strict();
+const odometerPrecisionValid = (value: {
+  odometerKm: number | null;
+  odometerPrecision?: string | null | undefined;
+}) =>
+  value.odometerPrecision === undefined ||
+  (value.odometerKm === null) === (value.odometerPrecision === null);
+const odometerPrecisionMessage = {
+  message: "Odometer precision is required with an odometer value and only then.",
+  path: ["odometerPrecision"]
+};
 
+/**
+ * PATCH replaces every editable field (M5c fields included, so nothing is silently reset).
+ * Provenance (`source`, `sourceReference`) is never accepted: it is kept from creation.
+ */
+export const serviceEventUpdateSchema = z
+  .object({
+    ...eventFields,
+    ownershipScope: z.enum(OWNERSHIP_SCOPES),
+    occurredOnLatest: calendarDate.nullable(),
+    odometerPrecision: precision.nullable(),
+    coverage: z.enum(COVERAGES)
+  })
+  .strict()
+  .refine(dateRangeValid, dateRangeMessage)
+  .refine(odometerPrecisionValid, odometerPrecisionMessage);
+
+const eventExpenseSchema = z
+  .object({
+    category: z.enum(EXPENSE_CATEGORY_KEYS),
+    amountCents: cents.nullable(),
+    amountPrecision: precision.optional(),
+    description: optionalText(200)
+  })
+  .strict()
+  .refine((value) => value.amountPrecision !== "approximate" || value.amountCents !== null, {
+    message: "An approximate amount needs a value.",
+    path: ["amountPrecision"]
+  });
+
+/**
+ * POST accepts the M5a body unchanged: the M5c fields are optional and default to an owner-period,
+ * exact-day, paid-normally event (odometer precision `exact` when an odometer is given). Records
+ * created through the API are always `source: app`.
+ */
 export const serviceEventCreateSchema = z
   .object({
     ...eventFields,
+    ownershipScope: z.enum(OWNERSHIP_SCOPES).optional(),
+    occurredOnLatest: calendarDate.nullable().optional(),
+    odometerPrecision: precision.nullable().optional(),
+    coverage: z.enum(COVERAGES).optional(),
     idempotencyKey,
-    expense: z
-      .object({
-        category: z.enum(EXPENSE_CATEGORY_KEYS),
-        amountCents: cents.nullable(),
-        description: optionalText(200)
-      })
-      .strict()
-      .nullable()
+    expense: eventExpenseSchema.nullable()
   })
-  .strict();
+  .strict()
+  .refine(dateRangeValid, dateRangeMessage)
+  .refine(odometerPrecisionValid, odometerPrecisionMessage)
+  .refine((value) => value.ownershipScope !== "previous_owner" || value.expense === null, {
+    message: "Work done by a previous owner cannot carry a cost.",
+    path: ["expense"]
+  })
+  .transform(({ expense, ...value }) => ({
+    ...value,
+    ownershipScope: value.ownershipScope ?? "owner",
+    occurredOnLatest: value.occurredOnLatest ?? null,
+    odometerPrecision:
+      value.odometerPrecision === undefined
+        ? value.odometerKm === null
+          ? null
+          : ("exact" as const)
+        : value.odometerPrecision,
+    coverage: value.coverage ?? "none",
+    ...APP_PROVENANCE,
+    expense: expense
+      ? { ...expense, amountPrecision: expense.amountPrecision ?? ("exact" as const) }
+      : null
+  }));
 
 const expenseFields = {
   occurredOn: calendarDate,
@@ -97,8 +178,43 @@ const expenseFields = {
   eventId: z.uuid().nullable()
 };
 
-export const expenseUpdateSchema = z.object(expenseFields).strict();
-export const expenseCreateSchema = z.object({ ...expenseFields, idempotencyKey }).strict();
+const approximateAmountValid = (value: {
+  amountCents: number | null;
+  amountPrecision?: string | undefined;
+}) => value.amountPrecision !== "approximate" || value.amountCents !== null;
+const approximateAmountMessage = {
+  message: "An approximate amount needs a value.",
+  path: ["amountPrecision"]
+};
+
+/** PATCH replaces every editable field; provenance is kept from creation. */
+export const expenseUpdateSchema = z
+  .object({
+    ...expenseFields,
+    occurredOnLatest: calendarDate.nullable(),
+    amountPrecision: precision
+  })
+  .strict()
+  .refine(dateRangeValid, dateRangeMessage)
+  .refine(approximateAmountValid, approximateAmountMessage);
+
+/** POST accepts the M5a body unchanged (exact day, exact amount by default; `source: app`). */
+export const expenseCreateSchema = z
+  .object({
+    ...expenseFields,
+    occurredOnLatest: calendarDate.nullable().optional(),
+    amountPrecision: precision.optional(),
+    idempotencyKey
+  })
+  .strict()
+  .refine(dateRangeValid, dateRangeMessage)
+  .refine(approximateAmountValid, approximateAmountMessage)
+  .transform((value) => ({
+    ...value,
+    occurredOnLatest: value.occurredOnLatest ?? null,
+    amountPrecision: value.amountPrecision ?? ("exact" as const),
+    ...APP_PROVENANCE
+  }));
 
 const actionItemFields = {
   kind: z.enum(ACTION_ITEM_KINDS),

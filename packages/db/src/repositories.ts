@@ -40,6 +40,24 @@ export class IdentityRepository {
     return user ?? null;
   }
 
+  /**
+   * The admitted user with this email (case-insensitive), as a principal; `null` for an unknown or
+   * not admitted email. Used by owner-run CLIs such as the M5c history importer.
+   */
+  async principalByEmail(email: string): Promise<ApplicationPrincipal | null> {
+    const [user] = await this.db
+      .select({ userId: users.id, role: users.role, email: users.email })
+      .from(users)
+      .where(
+        and(
+          sql`lower(${users.email}) = ${email.trim().toLowerCase()}`,
+          eq(users.applicationAccessEnabled, true)
+        )
+      )
+      .limit(1);
+    return user ?? null;
+  }
+
   async isEmailAdmitted(email: string): Promise<boolean> {
     const [user] = await this.db
       .select({ id: users.id })
