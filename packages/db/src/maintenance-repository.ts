@@ -138,13 +138,30 @@ function toExpenseRecord(row: ExpenseRow): ExpenseRecord {
     ownerId: row.ownerId,
     vehicleId: row.vehicleId,
     occurredOn: row.occurredOn,
+    occurredOnLatest: row.occurredOnLatest,
     category: row.category,
     amountCents: row.amountCents,
+    amountPrecision: row.amountPrecision,
     description: row.description,
     eventId: row.eventId,
+    source: row.source,
+    sourceReference: row.sourceReference,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   };
+}
+
+/** Safe audit wording for a record's provenance and precision (categories only, no free text). */
+function provenanceAuditSuffix(input: {
+  source: string;
+  ownershipScope?: string;
+  approximate?: boolean;
+}): string {
+  return [
+    input.ownershipScope === "previous_owner" ? " Previous-owner record." : "",
+    input.source !== "app" ? ` Source: ${input.source.replaceAll("_", " ")}.` : "",
+    input.approximate ? " Contains approximate values." : ""
+  ].join("");
 }
 
 type ActionItemRow = typeof actionItems.$inferSelect;
@@ -197,6 +214,9 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         scheduleUniqueIndexes.has(details.constraint)
       )
         return { ok: false, error: "duplicate_active_schedule" };
+      // An expense on a previous-owner event, or an event with expenses becoming one (M5c).
+      if (details.code === "23503" && details.constraint === "expenses_owner_event_scope_fk")
+        return { ok: false, error: "previous_owner_costs" };
       if (
         details.code === "23505" &&
         (details.constraint === "service_events_owner_idempotency_unique" ||
@@ -284,7 +304,9 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
           performed: serviceEventWorkItems.performed,
           eventId: serviceEvents.id,
           occurredOn: serviceEvents.occurredOn,
-          odometerKm: serviceEvents.odometerKm
+          occurredOnLatest: serviceEvents.occurredOnLatest,
+          odometerKm: serviceEvents.odometerKm,
+          odometerPrecision: serviceEvents.odometerPrecision
         })
         .from(serviceEventWorkItems)
         .innerJoin(
@@ -563,10 +585,16 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       id: row.id,
       ownerId: row.ownerId,
       vehicleId: row.vehicleId,
+      ownershipScope: row.ownershipScope,
       occurredOn: row.occurredOn,
+      occurredOnLatest: row.occurredOnLatest,
       odometerKm: row.odometerKm,
+      odometerPrecision: row.odometerPrecision,
       performer: row.performer,
       notes: row.notes,
+      coverage: row.coverage,
+      source: row.source,
+      sourceReference: row.sourceReference,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       workItems: workRows
@@ -598,6 +626,40 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       await ownerContext(tx, ownerId);
       const [event] = await this.eventsIn(tx, ownerId, vehicleId, eventId);
       return event ?? null;
+    });
+  }
+
+  async findEventByIdempotencyKey(
+    ownerId: string,
+    idempotencyKey: string
+  ): Promise<ServiceEventRecord | null> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      const [row] = await tx
+        .select({ id: serviceEvents.id, vehicleId: serviceEvents.vehicleId })
+        .from(serviceEvents)
+        .where(
+          and(eq(serviceEvents.ownerId, ownerId), eq(serviceEvents.idempotencyKey, idempotencyKey))
+        )
+        .limit(1);
+      if (!row) return null;
+      const [event] = await this.eventsIn(tx, ownerId, row.vehicleId, row.id);
+      return event ?? null;
+    });
+  }
+
+  async findExpenseByIdempotencyKey(
+    ownerId: string,
+    idempotencyKey: string
+  ): Promise<ExpenseRecord | null> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      const [row] = await tx
+        .select()
+        .from(expenses)
+        .where(and(eq(expenses.ownerId, ownerId), eq(expenses.idempotencyKey, idempotencyKey)))
+        .limit(1);
+      return row ? toExpenseRecord(row) : null;
     });
   }
 
@@ -670,15 +732,23 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         return { ok: false, error: "not_found" };
       if (!(await this.schedulesBelong(tx, ownerId, vehicleId, input.workItems)))
         return { ok: false, error: "invalid_schedule" };
+      if (input.expense && input.ownershipScope === "previous_owner")
+        return { ok: false, error: "previous_owner_costs" };
       const [event] = await tx
         .insert(serviceEvents)
         .values({
           ownerId,
           vehicleId,
+          ownershipScope: input.ownershipScope,
           occurredOn: input.occurredOn,
+          occurredOnLatest: input.occurredOnLatest,
           odometerKm: input.odometerKm,
+          odometerPrecision: input.odometerPrecision,
           performer: input.performer,
           notes: input.notes,
+          coverage: input.coverage,
+          source: input.source,
+          sourceReference: input.sourceReference,
           idempotencyKey: input.idempotencyKey
         })
         .returning({ id: serviceEvents.id });
@@ -691,10 +761,14 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
             ownerId,
             vehicleId,
             occurredOn: input.occurredOn,
+            occurredOnLatest: input.occurredOnLatest,
             category: input.expense.category,
             amountCents: input.expense.amountCents,
+            amountPrecision: input.expense.amountPrecision,
             description: input.expense.description,
             eventId: event.id,
+            source: input.source,
+            sourceReference: input.sourceReference,
             idempotencyKey: input.idempotencyKey
           })
           .returning({ id: expenses.id });
@@ -705,10 +779,15 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
           action: "expense.created",
           entityType: "expense",
           entityId: expense.id,
-          safeSummary:
+          safeSummary: `${
             input.expense.amountCents === null
               ? "Owner recorded an expense with an unknown amount for a service event."
               : "Owner recorded an expense for a service event."
+          }${provenanceAuditSuffix({
+            source: input.source,
+            approximate:
+              input.expense.amountPrecision === "approximate" || input.occurredOnLatest !== null
+          })}`
         });
       }
       const linked = input.workItems.filter((item) => item.performed && item.scheduleId).length;
@@ -718,7 +797,14 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         action: "service_event.created",
         entityType: "service_event",
         entityId: event.id,
-        safeSummary: `Owner recorded a service event with ${plural(input.workItems.length, "work item")} (${linked} performed against schedules).`
+        safeSummary: `Owner recorded a service event with ${plural(input.workItems.length, "work item")} (${linked} performed against schedules).${provenanceAuditSuffix(
+          {
+            source: input.source,
+            ownershipScope: input.ownershipScope,
+            approximate:
+              input.occurredOnLatest !== null || input.odometerPrecision === "approximate"
+          }
+        )}`
       });
       const [record] = await this.eventsIn(tx, ownerId, vehicleId, event.id);
       if (!record) throw new Error("Created event could not be read back.");
@@ -739,13 +825,32 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         return { ok: false, error: "not_found" };
       if (!(await this.schedulesBelong(tx, ownerId, vehicleId, input.workItems)))
         return { ok: false, error: "invalid_schedule" };
+      if (input.ownershipScope === "previous_owner") {
+        // Expenses lock their event row through the scope FK; the event row is locked above.
+        const [linked] = await tx
+          .select({ id: expenses.id })
+          .from(expenses)
+          .where(
+            and(
+              eq(expenses.ownerId, ownerId),
+              eq(expenses.vehicleId, vehicleId),
+              eq(expenses.eventId, eventId)
+            )
+          )
+          .limit(1);
+        if (linked) return { ok: false, error: "previous_owner_costs" };
+      }
       await tx
         .update(serviceEvents)
         .set({
+          ownershipScope: input.ownershipScope,
           occurredOn: input.occurredOn,
+          occurredOnLatest: input.occurredOnLatest,
           odometerKm: input.odometerKm,
+          odometerPrecision: input.odometerPrecision,
           performer: input.performer,
           notes: input.notes,
+          coverage: input.coverage,
           updatedAt: new Date()
         })
         .where(
@@ -771,7 +876,9 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         action: "service_event.updated",
         entityType: "service_event",
         entityId: eventId,
-        safeSummary: `Owner edited a service event (${plural(input.workItems.length, "work item")}).`
+        safeSummary: `Owner edited a service event (${plural(input.workItems.length, "work item")}).${provenanceAuditSuffix(
+          { source: "app", ownershipScope: input.ownershipScope }
+        )}`
       });
       const [record] = await this.eventsIn(tx, ownerId, vehicleId, eventId);
       if (!record) throw new Error("Updated event could not be read back.");
@@ -884,6 +991,30 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
   // ------------------------------------------------------------------------------------------
   // Expenses
 
+  /** Error for linking an expense to this event: missing, or a previous owner's work. */
+  private async expenseEventError(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    eventId: string | null
+  ): Promise<"invalid_event" | "previous_owner_costs" | null> {
+    if (eventId === null) return null;
+    const [row] = await tx
+      .select({ scope: serviceEvents.ownershipScope })
+      .from(serviceEvents)
+      .where(
+        and(
+          eq(serviceEvents.ownerId, ownerId),
+          eq(serviceEvents.vehicleId, vehicleId),
+          eq(serviceEvents.id, eventId)
+        )
+      )
+      .for("share")
+      .limit(1);
+    if (!row) return "invalid_event";
+    return row.scope === "previous_owner" ? "previous_owner_costs" : null;
+  }
+
   private async eventBelongs(
     tx: Transaction,
     ownerId: string,
@@ -938,18 +1069,22 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       }
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
         return { ok: false, error: "not_found" };
-      if (!(await this.eventBelongs(tx, ownerId, vehicleId, input.eventId)))
-        return { ok: false, error: "invalid_event" };
+      const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
+      if (eventError) return { ok: false, error: eventError };
       const [row] = await tx
         .insert(expenses)
         .values({
           ownerId,
           vehicleId,
           occurredOn: input.occurredOn,
+          occurredOnLatest: input.occurredOnLatest,
           category: input.category,
           amountCents: input.amountCents,
+          amountPrecision: input.amountPrecision,
           description: input.description,
           eventId: input.eventId,
+          source: input.source,
+          sourceReference: input.sourceReference,
           idempotencyKey: input.idempotencyKey
         })
         .returning();
@@ -960,7 +1095,12 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         action: "expense.created",
         entityType: "expense",
         entityId: row.id,
-        safeSummary: `Owner recorded ${input.eventId ? "an event-linked" : "a standalone"} expense${input.amountCents === null ? " with an unknown amount" : ""}.`
+        safeSummary: `Owner recorded ${input.eventId ? "an event-linked" : "a standalone"} expense${input.amountCents === null ? " with an unknown amount" : ""}.${provenanceAuditSuffix(
+          {
+            source: input.source,
+            approximate: input.amountPrecision === "approximate" || input.occurredOnLatest !== null
+          }
+        )}`
       });
       return { ok: true, value: { record: toExpenseRecord(row), created: true } };
     });
@@ -988,8 +1128,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         .for("update")
         .limit(1);
       if (!existing) return { ok: false, error: "not_found" };
-      if (!(await this.eventBelongs(tx, ownerId, vehicleId, input.eventId)))
-        return { ok: false, error: "invalid_event" };
+      const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
+      if (eventError) return { ok: false, error: eventError };
       const [row] = await tx
         .update(expenses)
         .set({ ...input, updatedAt: new Date() })
@@ -1004,6 +1144,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       if (!row) throw new Error("Expense update did not return a row.");
       const changes = [
         existing.amountCents !== input.amountCents ? "amount" : null,
+        existing.amountPrecision !== input.amountPrecision ? "amount precision" : null,
+        existing.occurredOnLatest !== input.occurredOnLatest ? "date range" : null,
         existing.category !== input.category ? "category" : null,
         existing.occurredOn !== input.occurredOn ? "date" : null,
         existing.eventId !== input.eventId

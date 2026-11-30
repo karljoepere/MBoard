@@ -1,10 +1,14 @@
-import type {
-  DueEvaluation,
-  DueStatus,
-  HistoryFilter,
-  LastPerformed,
-  RecordedCostSummary,
-  ScheduleIntervals
+import {
+  isDateRange,
+  lastPerformedDateApproximate,
+  lastPerformedKmApproximate,
+  type DueEvaluation,
+  type DueStatus,
+  type HistoryFilter,
+  type LastPerformed,
+  type RecordPrecision,
+  type RecordedCostSummary,
+  type ScheduleIntervals
 } from "@mboard/domain";
 
 const integer = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
@@ -28,6 +32,74 @@ export function formatEuroCents(cents: number | null): string {
 export function formatCalendarDate(value: string): string {
   const date = new Date(`${value}T00:00:00Z`);
   return Number.isNaN(date.getTime()) ? value : calendarFormatter.format(date);
+}
+
+/** Marks an approximate value; exact values are shown unchanged. */
+export const APPROXIMATE_MARK = "≈";
+
+/** Odometer for display: "61,500 km" or, when approximate, "≈61,500 km". */
+export function formatKmWithPrecision(km: number, precision: RecordPrecision | null): string {
+  return `${precision === "approximate" ? APPROXIMATE_MARK : ""}${formatKm(km)}`;
+}
+
+/** Amount for display: "€1,040.00", "≈€1,040.00" when approximate, or "Amount unknown". */
+export function formatEuroCentsWithPrecision(
+  cents: number | null,
+  precision: RecordPrecision
+): string {
+  if (cents === null) return formatEuroCents(null);
+  return `${precision === "approximate" ? APPROXIMATE_MARK : ""}${formatEuroCents(cents)}`;
+}
+
+const monthFormatter = new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "UTC" });
+const dayMonthFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC"
+});
+
+type DateParts = { year: number; month: number; day: number; utc: Date };
+
+function dateParts(value: string): DateParts | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const utc = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(utc.getTime())) return null;
+  return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]), utc };
+}
+
+function lastDayOfMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * A record's date (earliest possible day plus an optional latest possible day): an exact day
+ * "6 Nov 2024"; a whole calendar month "Dec 2024"; a whole calendar year "2025"; whole months
+ * "Mar–May 2025" or "Dec 2024–Feb 2025"; whole years "2023–2024"; otherwise a day range such
+ * as "10–20 Mar 2025", "28 Mar–3 Apr 2025" or "28 Dec 2024–3 Jan 2025".
+ */
+export function formatDateRange(occurredOn: string, latest: string | null): string {
+  if (!isDateRange(occurredOn, latest) || latest === null) return formatCalendarDate(occurredOn);
+  const start = dateParts(occurredOn);
+  const end = dateParts(latest);
+  if (!start || !end) return `${occurredOn}–${latest}`;
+  const month = (parts: DateParts) => monthFormatter.format(parts.utc);
+  const dayMonth = (parts: DateParts) => dayMonthFormatter.format(parts.utc);
+  const wholeMonths = start.day === 1 && end.day === lastDayOfMonth(end.year, end.month);
+  if (wholeMonths) {
+    if (start.month === 1 && end.month === 12)
+      return start.year === end.year ? String(start.year) : `${start.year}–${end.year}`;
+    if (start.year === end.year)
+      return start.month === end.month
+        ? `${month(start)} ${start.year}`
+        : `${month(start)}–${month(end)} ${start.year}`;
+    return `${month(start)} ${start.year}–${month(end)} ${end.year}`;
+  }
+  if (start.year === end.year)
+    return start.month === end.month
+      ? `${start.day}–${end.day} ${month(start)} ${start.year}`
+      : `${dayMonth(start)}–${dayMonth(end)} ${start.year}`;
+  return `${dayMonth(start)} ${start.year}–${dayMonth(end)} ${end.year}`;
 }
 
 export function dueStatusLabel(status: DueStatus): string {
@@ -57,36 +129,42 @@ export function intervalText(schedule: Pick<ScheduleIntervals, "intervalKm" | "i
   return `Every ${parts.join(" or ")}`;
 }
 
-/** One line per configured dimension: next due plus remaining or overdue amount. */
+/**
+ * One line per configured dimension: next due plus remaining or overdue amount. When the last
+ * performed work has an approximate odometer (or a date range), that dimension's next due and
+ * remaining values are marked "≈" (M5c); date arithmetic uses the earliest possible date.
+ */
 export function dueDetailLines(evaluation: DueEvaluation): string[] {
   const lines: string[] = [];
   const { distance, time } = evaluation;
+  const km = lastPerformedKmApproximate(evaluation.lastPerformed) ? APPROXIMATE_MARK : "";
+  const day = lastPerformedDateApproximate(evaluation.lastPerformed) ? APPROXIMATE_MARK : "";
   if (distance.state === "known")
     lines.push(
-      `Next at ${formatKm(distance.nextDueKm)} · ${
+      `Next at ${km}${formatKm(distance.nextDueKm)} · ${
         distance.remainingKm < 0
-          ? `${formatKm(-distance.remainingKm)} overdue`
+          ? `${km}${formatKm(-distance.remainingKm)} overdue`
           : distance.remainingKm === 0
-            ? "due now"
-            : `${formatKm(distance.remainingKm)} remaining`
+            ? `${km ? "≈" : ""}due now`
+            : `${km}${formatKm(distance.remainingKm)} remaining`
       }`
     );
   else if (distance.state === "unknown")
     lines.push(
       distance.reason === "no_current_odometer"
-        ? `Next at ${formatKm(distance.nextDueKm)} · current odometer unknown`
+        ? `Next at ${km}${formatKm(distance.nextDueKm)} · current odometer unknown`
         : distance.reason === "odometer_older_than_last_service"
           ? "Distance unknown — the latest odometer reading is older than the last service"
           : "Distance: no baseline km — set a baseline or log the work"
     );
   if (time.state === "known")
     lines.push(
-      `Next by ${formatCalendarDate(time.nextDueOn)} · ${
+      `Next by ${day}${formatCalendarDate(time.nextDueOn)} · ${
         time.remainingDays < 0
-          ? `${plural(-time.remainingDays, "day")} overdue`
+          ? `${day}${plural(-time.remainingDays, "day")} overdue`
           : time.remainingDays === 0
-            ? "due today"
-            : `${plural(time.remainingDays, "day")} remaining`
+            ? `${day ? "≈" : ""}due today`
+            : `${day}${plural(time.remainingDays, "day")} remaining`
       }`
     );
   else if (time.state === "unknown")
@@ -94,11 +172,21 @@ export function dueDetailLines(evaluation: DueEvaluation): string[] {
   return lines;
 }
 
+/**
+ * "31 Jan 2026 at 20,000 km · service event"; an event with a date range shows the range with
+ * "≈" ("≈Dec 2024") and an approximate odometer "≈61,500 km" (M5c).
+ */
 export function lastPerformedText(last: LastPerformed | null): string {
   if (!last) return "Never recorded";
   const parts = [
-    last.date !== null ? formatCalendarDate(last.date) : null,
-    last.km !== null ? formatKm(last.km) : null
+    last.date !== null
+      ? lastPerformedDateApproximate(last)
+        ? `${APPROXIMATE_MARK}${formatDateRange(last.date, last.dateLatest)}`
+        : formatCalendarDate(last.date)
+      : null,
+    last.km !== null
+      ? `${lastPerformedKmApproximate(last) ? APPROXIMATE_MARK : ""}${formatKm(last.km)}`
+      : null
   ].filter((part): part is string => part !== null);
   const when = parts.length ? parts.join(" at ") : "date and km unknown";
   return last.source === "baseline" ? `${when} · user-entered baseline` : `${when} · service event`;
@@ -119,17 +207,29 @@ function entries(count: number): string {
 
 /**
  * Recorded (never "total ownership") costs for the current view, with unknown amounts counted.
- * Without any known amount there is no sum to show, so it never reads "€0.00".
+ * Without any known amount there is no sum to show, so it never reads "€0.00". When any included
+ * amount is approximate the sum is prefixed "≈" and the count is stated, for example
+ * "Recorded costs: ≈€1,250.00 across 6 entries · 2 approximate".
  */
 export function recordedCostsLine(costs: RecordedCostSummary): string {
   if (costs.knownCount === 0)
     return costs.unknownCount > 0
       ? `No recorded amounts · ${entries(costs.unknownCount)} with unknown amount`
       : "No recorded amounts";
-  const recorded = `Recorded costs: ${formatEuroCents(costs.recordedCents)} across ${entries(costs.knownCount)}`;
+  const approximate = costs.approximateCount > 0;
+  const recorded = `Recorded costs: ${approximate ? APPROXIMATE_MARK : ""}${formatEuroCents(
+    costs.recordedCents
+  )} across ${entries(costs.knownCount)}${
+    approximate ? ` · ${integer.format(costs.approximateCount)} approximate` : ""
+  }`;
   return costs.unknownCount > 0
     ? `${recorded} · ${entries(costs.unknownCount)} with unknown amount`
     : recorded;
+}
+
+/** The collapsed History section heading, for example "Previous owners · 11 known jobs". */
+export function previousOwnersHeading(count: number): string {
+  return `Previous owners · ${integer.format(count)} known ${count === 1 ? "job" : "jobs"}`;
 }
 
 /** Number of History filters that differ from the default (all types, categories and dates). */
@@ -150,9 +250,10 @@ export function historyFiltersLabel(activeCount: number): string {
 /** Label for choosing an existing service event, for example "2 May 2026 · Oil service +1". */
 export function eventChoiceLabel(event: {
   occurredOn: string;
+  occurredOnLatest?: string | null;
   workItems: ReadonlyArray<{ description: string }>;
 }): string {
   const [first, ...rest] = event.workItems;
   const summary = first ? first.description : "Service event";
-  return `${formatCalendarDate(event.occurredOn)} · ${summary}${rest.length ? ` +${rest.length}` : ""}`;
+  return `${formatDateRange(event.occurredOn, event.occurredOnLatest ?? null)} · ${summary}${rest.length ? ` +${rest.length}` : ""}`;
 }

@@ -4,6 +4,8 @@ import {
   compareCalendarDates,
   compareDueUrgency,
   evaluateDueStatus,
+  isValidDateRange,
+  isValidSourceReference,
   localCalendarDate,
   maintenanceTypeName,
   performedWorkForSchedule,
@@ -13,6 +15,7 @@ import {
   type ActionItemPriority,
   type ActionItemRecord,
   type ActionItemStatus,
+  type Coverage,
   type ExpenseCategory,
   type ExpenseRecord,
   type HistoryEntry,
@@ -21,6 +24,9 @@ import {
   type MaintenanceCatalogueKey,
   type MaintenanceScheduleRecord,
   type OverviewMaintenanceSection,
+  type OwnershipScope,
+  type RecordPrecision,
+  type RecordSource,
   type ScheduleStatusView,
   type ScheduleWorkItem,
   type ServiceEventRecord
@@ -55,35 +61,58 @@ export type WorkItemInput = {
   performed: boolean;
 };
 
+/** Where a new record came from (M5c). Forms always create `app`; only the importer differs. */
+export type RecordProvenance = {
+  source: RecordSource;
+  /** Short reference such as an invoice number (≤ 120 characters); never edited in forms. */
+  sourceReference: string | null;
+};
+
+export const APP_PROVENANCE: RecordProvenance = { source: "app", sourceReference: null };
+
+/** Editable event fields. Provenance is set at creation and kept by edits. */
 export type ServiceEventFields = {
+  ownershipScope: OwnershipScope;
   occurredOn: string;
+  /** Latest possible date when the exact day is unknown; `null` = exact. */
+  occurredOnLatest: string | null;
   odometerKm: number | null;
+  /** Required exactly when `odometerKm` is set. */
+  odometerPrecision: RecordPrecision | null;
   performer: string | null;
   notes: string | null;
+  coverage: Coverage;
   workItems: WorkItemInput[];
 };
 
 export type EventExpenseInput = {
   category: ExpenseCategory;
   amountCents: number | null;
+  amountPrecision: RecordPrecision;
   description: string | null;
 };
 
-export type ServiceEventCreateInput = ServiceEventFields & {
-  idempotencyKey: string;
-  /** At most one payment recorded with the event; `null` records no expense. */
-  expense: EventExpenseInput | null;
-};
+export type ServiceEventCreateInput = ServiceEventFields &
+  RecordProvenance & {
+    idempotencyKey: string;
+    /**
+     * At most one payment recorded with the event; `null` records no expense. It takes the
+     * event's dates and provenance. A previous-owner event accepts none.
+     */
+    expense: EventExpenseInput | null;
+  };
 
 export type ExpenseFields = {
   occurredOn: string;
+  occurredOnLatest: string | null;
   category: ExpenseCategory;
   amountCents: number | null;
+  amountPrecision: RecordPrecision;
   description: string | null;
   eventId: string | null;
 };
 
-export type ExpenseCreateInput = ExpenseFields & { idempotencyKey: string };
+export type ExpenseCreateInput = ExpenseFields & RecordProvenance & { idempotencyKey: string };
 
 export type ActionItemFields = {
   kind: ActionItemKind;
@@ -107,7 +136,14 @@ export type MaintenanceErrorCode =
   | "duplicate_active_schedule"
   | "idempotency_conflict"
   | "linked_expenses_confirmation_required"
-  | "attachment_deletion_confirmation_required";
+  | "attachment_deletion_confirmation_required"
+  /** Latest possible date earlier than the earliest (M5c). */
+  | "invalid_date_range"
+  /** Odometer precision without km (or km without precision), or an approximate unknown amount. */
+  | "invalid_precision"
+  | "invalid_source_reference"
+  /** Previous-owner work never carries expenses (M5c, D1). */
+  | "previous_owner_costs";
 
 export type MaintenanceResult<T> =
   { ok: true; value: T } | { ok: false; error: MaintenanceErrorCode };
@@ -149,6 +185,16 @@ export interface MaintenanceRepositoryPort {
     input: ScheduleUpdateInput
   ): Promise<MaintenanceResult<MaintenanceScheduleRecord>>;
   listEvents(ownerId: string, vehicleId: string): Promise<ServiceEventRecord[]>;
+  /** The owner's event with this idempotency key in any of their vehicles (read-only). */
+  findEventByIdempotencyKey(
+    ownerId: string,
+    idempotencyKey: string
+  ): Promise<ServiceEventRecord | null>;
+  /** The owner's expense with this idempotency key in any of their vehicles (read-only). */
+  findExpenseByIdempotencyKey(
+    ownerId: string,
+    idempotencyKey: string
+  ): Promise<ExpenseRecord | null>;
   findEvent(
     ownerId: string,
     vehicleId: string,
@@ -231,6 +277,47 @@ export type OverviewMaintenanceSummary = {
 
 const notFound = { ok: false, error: "not_found" } as const;
 const futureDate = { ok: false, error: "future_date" } as const;
+
+/** Field rules shared by forms and the importer; the database CHECKs enforce them again. */
+export function eventFieldsError(
+  input: ServiceEventFields & Partial<RecordProvenance>
+): MaintenanceErrorCode | null {
+  if (!isValidDateRange(input.occurredOn, input.occurredOnLatest)) return "invalid_date_range";
+  if ((input.odometerKm === null) !== (input.odometerPrecision === null))
+    return "invalid_precision";
+  if (input.sourceReference != null && !isValidSourceReference(input.sourceReference))
+    return "invalid_source_reference";
+  return null;
+}
+
+export function expenseFieldsError(
+  input: Pick<
+    ExpenseFields,
+    "occurredOn" | "occurredOnLatest" | "amountCents" | "amountPrecision"
+  > &
+    Partial<RecordProvenance>
+): MaintenanceErrorCode | null {
+  if (!isValidDateRange(input.occurredOn, input.occurredOnLatest)) return "invalid_date_range";
+  if (input.amountPrecision === "approximate" && input.amountCents === null)
+    return "invalid_precision";
+  if (input.sourceReference != null && !isValidSourceReference(input.sourceReference))
+    return "invalid_source_reference";
+  return null;
+}
+
+function eventCreateError(input: ServiceEventCreateInput): MaintenanceErrorCode | null {
+  const fields = eventFieldsError(input);
+  if (fields) return fields;
+  if (input.expense && input.ownershipScope === "previous_owner") return "previous_owner_costs";
+  if (input.expense)
+    return expenseFieldsError({
+      occurredOn: input.occurredOn,
+      occurredOnLatest: input.occurredOnLatest,
+      amountCents: input.expense.amountCents,
+      amountPrecision: input.expense.amountPrecision
+    });
+  return null;
+}
 
 export class MaintenanceService {
   constructor(
@@ -350,7 +437,9 @@ export class MaintenanceService {
     input: ServiceEventCreateInput
   ): Promise<MaintenanceResult<CreatedResult<ServiceEventRecord>>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    const invalid = eventCreateError(input);
+    if (invalid) return { ok: false, error: invalid };
+    if (!this.notInFuture(input.occurredOn, input.occurredOnLatest)) return futureDate;
     return this.repository.createEvent(principal.userId, vehicleId, input);
   }
 
@@ -361,7 +450,9 @@ export class MaintenanceService {
     input: ServiceEventFields
   ): Promise<MaintenanceResult<ServiceEventRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    const invalid = eventFieldsError(input);
+    if (invalid) return { ok: false, error: invalid };
+    if (!this.notInFuture(input.occurredOn, input.occurredOnLatest)) return futureDate;
     return this.repository.updateEvent(principal.userId, vehicleId, eventId, input);
   }
 
@@ -384,6 +475,36 @@ export class MaintenanceService {
     );
   }
 
+  /**
+   * The owner's event with this idempotency key, only when it belongs to `vehicleId`; a key used
+   * by another vehicle is reported as `conflict` (read-only; used by the history importer).
+   */
+  async eventByIdempotencyKey(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    idempotencyKey: string
+  ): Promise<ServiceEventRecord | "conflict" | null> {
+    if (!(await this.ownedVehicle(principal, vehicleId, false))) return null;
+    const event = await this.repository.findEventByIdempotencyKey(principal.userId, idempotencyKey);
+    if (!event) return null;
+    return event.vehicleId === vehicleId ? event : "conflict";
+  }
+
+  /** Like `eventByIdempotencyKey`, for expenses. */
+  async expenseByIdempotencyKey(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    idempotencyKey: string
+  ): Promise<ExpenseRecord | "conflict" | null> {
+    if (!(await this.ownedVehicle(principal, vehicleId, false))) return null;
+    const expense = await this.repository.findExpenseByIdempotencyKey(
+      principal.userId,
+      idempotencyKey
+    );
+    if (!expense) return null;
+    return expense.vehicleId === vehicleId ? expense : "conflict";
+  }
+
   async expenses(principal: ApplicationPrincipal, vehicleId: string): Promise<ExpenseRecord[]> {
     if (!(await this.ownedVehicle(principal, vehicleId, false))) return [];
     return this.repository.listExpenses(principal.userId, vehicleId);
@@ -395,7 +516,9 @@ export class MaintenanceService {
     input: ExpenseCreateInput
   ): Promise<MaintenanceResult<CreatedResult<ExpenseRecord>>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    const invalid = expenseFieldsError(input);
+    if (invalid) return { ok: false, error: invalid };
+    if (!this.notInFuture(input.occurredOn, input.occurredOnLatest)) return futureDate;
     return this.repository.createExpense(principal.userId, vehicleId, input);
   }
 
@@ -406,7 +529,9 @@ export class MaintenanceService {
     input: ExpenseFields
   ): Promise<MaintenanceResult<ExpenseRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    if (!this.notInFuture(input.occurredOn)) return futureDate;
+    const invalid = expenseFieldsError(input);
+    if (invalid) return { ok: false, error: invalid };
+    if (!this.notInFuture(input.occurredOn, input.occurredOnLatest)) return futureDate;
     return this.repository.updateExpense(principal.userId, vehicleId, expenseId, input);
   }
 

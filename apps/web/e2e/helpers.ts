@@ -12,6 +12,8 @@ export function accountEmail(
     | "m5b-messages"
     | "m5b-quota"
     | "m5b-victim"
+    | "m5c-forms"
+    | "m5c-history"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"

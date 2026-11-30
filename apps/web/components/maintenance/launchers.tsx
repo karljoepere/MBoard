@@ -143,11 +143,13 @@ export function LogMaintenanceLauncher({
 export function EditEventLauncher({
   context,
   eventId,
-  initial
+  initial,
+  linkedExpenseCount
 }: {
   context: LogMaintenanceContext;
   eventId: string;
   initial: ServiceEventDraft;
+  linkedExpenseCount: number;
 }) {
   return (
     <Launcher
@@ -160,7 +162,7 @@ export function EditEventLauncher({
       {(onSaved) => (
         <LogMaintenanceForm
           context={context}
-          mode={{ kind: "edit", eventId, initial }}
+          mode={{ kind: "edit", eventId, initial, linkedExpenseCount }}
           onSaved={(message) => onSaved(message)}
         />
       )}

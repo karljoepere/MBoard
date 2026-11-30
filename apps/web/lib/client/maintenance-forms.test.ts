@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   actionItemBody,
   eventCreateBody,
+  eventDetailsSet,
   expenseBody,
+  expenseDetailsSet,
   parseEuroInput,
   scheduleCreateBody,
   scheduleFieldsBody,
@@ -16,10 +18,15 @@ import {
 import { VIN_LOCKED_UI_MESSAGE, vehicleUpdateOutcome } from "./vehicle-update";
 
 const draft = (overrides: Partial<ServiceEventDraft> = {}): ServiceEventDraft => ({
+  previousOwner: false,
   occurredOn: "2026-05-02",
+  dateApproximate: false,
+  occurredOnLatest: "",
   odometerKm: " 41200 ",
+  odometerApproximate: false,
   performer: "  ",
   notes: "",
+  coverage: "none",
   workItems: [
     { key: "a", description: " Oil and filter ", scheduleId: "s-oil", performed: true },
     { key: "b", description: "", scheduleId: "", performed: true },
@@ -46,10 +53,14 @@ describe("service event request shaping", () => {
     expect(serviceEventBody(draft())).toEqual({
       ok: true,
       value: {
+        ownershipScope: "owner",
         occurredOn: "2026-05-02",
+        occurredOnLatest: null,
         odometerKm: 41_200,
+        odometerPrecision: "exact",
         performer: null,
         notes: null,
+        coverage: "none",
         workItems: [
           { description: "Oil and filter", scheduleId: "s-oil", performed: true },
           { description: "Plugs inspected", scheduleId: "s-plugs", performed: false }
@@ -58,7 +69,7 @@ describe("service event request shaping", () => {
     });
     expect(serviceEventBody(draft({ odometerKm: "" }))).toMatchObject({
       ok: true,
-      value: { odometerKm: null }
+      value: { odometerKm: null, odometerPrecision: null }
     });
   });
 
@@ -77,24 +88,49 @@ describe("service event request shaping", () => {
     expect(
       eventCreateBody(
         draft(),
-        { record: false, category: "maintenance", amount: "1", description: "" },
+        {
+          record: false,
+          category: "maintenance",
+          amount: "1",
+          amountApproximate: false,
+          description: ""
+        },
         key
       )
     ).toMatchObject({ ok: true, value: { idempotencyKey: key, expense: null } });
     expect(
       eventCreateBody(
         draft(),
-        { record: true, category: "repairs", amount: "", description: " Shop " },
+        {
+          record: true,
+          category: "repairs",
+          amount: "",
+          amountApproximate: false,
+          description: " Shop "
+        },
         key
       )
     ).toMatchObject({
       ok: true,
-      value: { expense: { category: "repairs", amountCents: null, description: "Shop" } }
+      value: {
+        expense: {
+          category: "repairs",
+          amountCents: null,
+          amountPrecision: "exact",
+          description: "Shop"
+        }
+      }
     });
     expect(
       eventCreateBody(
         draft(),
-        { record: true, category: "maintenance", amount: "x", description: "" },
+        {
+          record: true,
+          category: "maintenance",
+          amount: "x",
+          amountApproximate: false,
+          description: ""
+        },
         key
       ).ok
     ).toBe(false);
@@ -124,8 +160,11 @@ describe("expense, schedule and action item request shaping", () => {
     expect(
       expenseBody({
         occurredOn: "2026-03-01",
+        dateApproximate: false,
+        occurredOnLatest: "",
         category: "insurance",
         amount: "",
+        amountApproximate: false,
         description: "",
         eventId: ""
       })
@@ -133,8 +172,10 @@ describe("expense, schedule and action item request shaping", () => {
       ok: true,
       value: {
         occurredOn: "2026-03-01",
+        occurredOnLatest: null,
         category: "insurance",
         amountCents: null,
+        amountPrecision: "exact",
         description: null,
         eventId: null
       }
@@ -142,8 +183,11 @@ describe("expense, schedule and action item request shaping", () => {
     expect(
       expenseBody({
         occurredOn: "2026-03-01",
+        dateApproximate: false,
+        occurredOnLatest: "",
         category: "repairs",
         amount: "10",
+        amountApproximate: false,
         description: "",
         eventId: "e1"
       })
@@ -292,5 +336,106 @@ describe("vehicle update VIN outcomes", () => {
     expect(VIN_LOCKED_UI_MESSAGE).toBe(
       "This VIN was verified by BMW. To track a different car, add it as a new vehicle."
     );
+  });
+});
+
+describe("M5c form shaping", () => {
+  const key = "00000000-0000-4000-8000-000000000009";
+  const cost = {
+    record: true,
+    category: "maintenance" as const,
+    amount: "1040",
+    amountApproximate: true,
+    description: ""
+  };
+
+  it("shapes approximate dates, odometers, coverage and amounts", () => {
+    expect(
+      eventCreateBody(
+        draft({
+          dateApproximate: true,
+          occurredOn: "2024-12-01",
+          occurredOnLatest: "2024-12-31",
+          odometerApproximate: true,
+          coverage: "warranty"
+        }),
+        cost,
+        key
+      )
+    ).toMatchObject({
+      ok: true,
+      value: {
+        ownershipScope: "owner",
+        occurredOn: "2024-12-01",
+        occurredOnLatest: "2024-12-31",
+        odometerKm: 41_200,
+        odometerPrecision: "approximate",
+        coverage: "warranty",
+        expense: { amountCents: 104_000, amountPrecision: "approximate" }
+      }
+    });
+    // Without "Approximate date" a stale latest date is never sent.
+    expect(serviceEventBody(draft({ occurredOnLatest: "2026-06-01" }))).toMatchObject({
+      ok: true,
+      value: { occurredOnLatest: null }
+    });
+  });
+
+  it("requires the values an approximation needs", () => {
+    expect(serviceEventBody(draft({ dateApproximate: true, occurredOnLatest: "" }))).toEqual({
+      ok: false,
+      message: "Enter the latest possible date, or clear Approximate date."
+    });
+    expect(
+      serviceEventBody(draft({ dateApproximate: true, occurredOnLatest: "2026-05-01" }))
+    ).toEqual({
+      ok: false,
+      message: "The latest possible date cannot be before the earliest date."
+    });
+    expect(serviceEventBody(draft({ odometerApproximate: true, odometerKm: "" }))).toEqual({
+      ok: false,
+      message: "Enter the approximate odometer reading, or clear Approximate odometer."
+    });
+    expect(eventCreateBody(draft(), { ...cost, amount: "" }, key)).toEqual({
+      ok: false,
+      message: "Enter the approximate amount, or clear Approximate amount."
+    });
+  });
+
+  it("never sends a cost for a previous owner's work", () => {
+    expect(eventCreateBody(draft({ previousOwner: true }), cost, key)).toMatchObject({
+      ok: true,
+      value: { ownershipScope: "previous_owner", expense: null }
+    });
+  });
+
+  it("opens More details only when one of its fields is set", () => {
+    expect(eventDetailsSet(draft())).toBe(false);
+    expect(eventDetailsSet(draft({ coverage: "insurance" }))).toBe(true);
+    expect(eventDetailsSet(draft({ previousOwner: true }))).toBe(true);
+    const expense = {
+      occurredOn: "2026-03-01",
+      dateApproximate: false,
+      occurredOnLatest: "",
+      category: "other" as const,
+      amount: "10",
+      amountApproximate: false,
+      description: "",
+      eventId: ""
+    };
+    expect(expenseDetailsSet(expense)).toBe(false);
+    expect(expenseDetailsSet({ ...expense, amountApproximate: true })).toBe(true);
+    expect(
+      expenseBody({
+        ...expense,
+        dateApproximate: true,
+        occurredOn: "2025-03-01",
+        occurredOnLatest: "2025-05-31",
+        amountApproximate: true
+      })
+    ).toMatchObject({
+      ok: true,
+      value: { occurredOnLatest: "2025-05-31", amountCents: 1_000, amountPrecision: "approximate" }
+    });
   });
 });

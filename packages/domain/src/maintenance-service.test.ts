@@ -78,10 +78,16 @@ function setup(found: VehicleRecord | null) {
 }
 
 const event: ServiceEventCreateInput = {
+  ownershipScope: "owner",
   occurredOn: "2026-06-15",
+  occurredOnLatest: null,
   odometerKm: null,
+  odometerPrecision: null,
   performer: null,
   notes: null,
+  coverage: "none",
+  source: "app",
+  sourceReference: null,
   workItems: [{ description: "Synthetic work", scheduleId: null, performed: true }],
   idempotencyKey: "00000000-0000-4000-8000-000000000001",
   expense: null
@@ -138,10 +144,14 @@ describe("MaintenanceService ownership", () => {
     expect(
       await service.createExpense(principal, "vehicle-a", {
         occurredOn: "2026-06-16",
+        occurredOnLatest: null,
         category: "other",
         amountCents: null,
+        amountPrecision: "exact",
         description: null,
         eventId: null,
+        source: "app",
+        sourceReference: null,
         idempotencyKey: event.idempotencyKey
       })
     ).toEqual({ ok: false, error: "future_date" });
@@ -231,5 +241,92 @@ describe("MaintenanceService attachment cleanup", () => {
       false
     );
     expect(removed).toHaveLength(2);
+  });
+});
+
+describe("MaintenanceService M5c field rules", () => {
+  it("rejects invalid ranges, precision, source references and previous-owner costs before the repository", async () => {
+    const { service, spies } = setup(vehicle());
+    const cases: Array<[Partial<ServiceEventCreateInput>, string]> = [
+      [{ occurredOn: "2026-06-10", occurredOnLatest: "2026-06-01" }, "invalid_date_range"],
+      [{ odometerKm: 1_000, odometerPrecision: null }, "invalid_precision"],
+      [{ odometerKm: null, odometerPrecision: "exact" }, "invalid_precision"],
+      [{ sourceReference: "x".repeat(121) }, "invalid_source_reference"],
+      [
+        {
+          ownershipScope: "previous_owner",
+          expense: {
+            category: "maintenance",
+            amountCents: 100,
+            amountPrecision: "exact",
+            description: null
+          }
+        },
+        "previous_owner_costs"
+      ],
+      [
+        {
+          expense: {
+            category: "maintenance",
+            amountCents: null,
+            amountPrecision: "approximate",
+            description: null
+          }
+        },
+        "invalid_precision"
+      ],
+      // The latest possible date may not be in the future either (Tallinn today 2026-06-15).
+      [{ occurredOn: "2026-06-01", occurredOnLatest: "2026-06-16" }, "future_date"]
+    ];
+    for (const [overrides, error] of cases)
+      expect(await service.createEvent(principal, "vehicle-a", { ...event, ...overrides })).toEqual(
+        {
+          ok: false,
+          error
+        }
+      );
+    expect(
+      await service.createExpense(principal, "vehicle-a", {
+        occurredOn: "2026-06-01",
+        occurredOnLatest: "2026-05-01",
+        category: "other",
+        amountCents: 1,
+        amountPrecision: "exact",
+        description: null,
+        eventId: null,
+        source: "app",
+        sourceReference: null,
+        idempotencyKey: event.idempotencyKey
+      })
+    ).toEqual({ ok: false, error: "invalid_date_range" });
+    expect(
+      await service.updateExpense(principal, "vehicle-a", "expense-a", {
+        occurredOn: "2026-06-01",
+        occurredOnLatest: null,
+        category: "other",
+        amountCents: null,
+        amountPrecision: "approximate",
+        description: null,
+        eventId: null
+      })
+    ).toEqual({ ok: false, error: "invalid_precision" });
+    expect(spies.createEvent).not.toHaveBeenCalled();
+    expect(spies.createExpense).not.toHaveBeenCalled();
+    expect(spies.updateExpense).not.toHaveBeenCalled();
+  });
+
+  it("looks up idempotency keys only within the principal's vehicle", async () => {
+    const { service, spies } = setup(vehicle());
+    spies.findEventByIdempotencyKey?.mockResolvedValueOnce({ id: "e1", vehicleId: "vehicle-b" });
+    expect(await service.eventByIdempotencyKey(principal, "vehicle-a", "key")).toBe("conflict");
+    spies.findEventByIdempotencyKey?.mockResolvedValueOnce({ id: "e1", vehicleId: "vehicle-a" });
+    expect(await service.eventByIdempotencyKey(principal, "vehicle-a", "key")).toEqual({
+      id: "e1",
+      vehicleId: "vehicle-a"
+    });
+    expect(spies.findEventByIdempotencyKey).toHaveBeenLastCalledWith("owner-a", "key");
+    const foreign = setup(null);
+    expect(await foreign.service.expenseByIdempotencyKey(principal, "vehicle-a", "key")).toBeNull();
+    expect(foreign.spies.findExpenseByIdempotencyKey).not.toHaveBeenCalled();
   });
 });

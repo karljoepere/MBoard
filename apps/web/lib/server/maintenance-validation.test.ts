@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   actionItemCreateSchema,
   expenseCreateSchema,
+  expenseUpdateSchema,
   parseHistoryFilter,
   scheduleCreateSchema,
-  serviceEventCreateSchema
+  serviceEventCreateSchema,
+  serviceEventUpdateSchema
 } from "./maintenance-validation";
 import { parseVehicleUpdate } from "./validation";
 
@@ -129,5 +131,123 @@ describe("maintenance request validation", () => {
     ).toBe(true);
     expect(() => parseVehicleUpdate({ ...vehicle, confirmVinCorrection: "yes" })).toThrow();
     expect(() => parseVehicleUpdate({ ...vehicle, ownerId: key })).toThrow();
+  });
+});
+
+describe("M5c request validation", () => {
+  const event = {
+    occurredOn: "2026-05-02",
+    odometerKm: 41_200,
+    performer: null,
+    notes: null,
+    workItems: [{ description: "Synthetic", scheduleId: null, performed: true }],
+    idempotencyKey: key,
+    expense: { category: "maintenance", amountCents: 100, description: null }
+  };
+
+  it("keeps M5a create bodies valid with owner, exact and app defaults", () => {
+    expect(serviceEventCreateSchema.parse(event)).toEqual({
+      ...event,
+      ownershipScope: "owner",
+      occurredOnLatest: null,
+      odometerPrecision: "exact",
+      coverage: "none",
+      source: "app",
+      sourceReference: null,
+      expense: { ...event.expense, amountPrecision: "exact" }
+    });
+    expect(serviceEventCreateSchema.parse({ ...event, odometerKm: null })).toMatchObject({
+      odometerPrecision: null
+    });
+    expect(
+      expenseCreateSchema.parse({
+        occurredOn: "2026-05-02",
+        category: "other",
+        amountCents: null,
+        description: null,
+        eventId: null,
+        idempotencyKey: key
+      })
+    ).toMatchObject({
+      occurredOnLatest: null,
+      amountPrecision: "exact",
+      source: "app",
+      sourceReference: null
+    });
+  });
+
+  it("accepts the new fields and rejects inconsistent ones", () => {
+    expect(
+      serviceEventCreateSchema.parse({
+        ...event,
+        expense: null,
+        ownershipScope: "previous_owner",
+        occurredOnLatest: "2026-05-31",
+        odometerPrecision: "approximate",
+        coverage: "warranty"
+      })
+    ).toMatchObject({
+      ownershipScope: "previous_owner",
+      occurredOnLatest: "2026-05-31",
+      odometerPrecision: "approximate",
+      coverage: "warranty",
+      source: "app"
+    });
+    const rejected = [
+      { ...event, ownershipScope: "previous_owner" },
+      { ...event, occurredOnLatest: "2026-05-01" },
+      { ...event, odometerPrecision: null },
+      { ...event, odometerKm: null, odometerPrecision: "exact" },
+      { ...event, coverage: "manufacturer" },
+      {
+        ...event,
+        expense: { ...event.expense, amountCents: null, amountPrecision: "approximate" }
+      },
+      // Provenance is never accepted from the browser.
+      { ...event, source: "invoice" },
+      { ...event, sourceReference: "Synthetic" }
+    ];
+    for (const body of rejected)
+      expect(serviceEventCreateSchema.safeParse(body).success).toBe(false);
+  });
+
+  it("requires every editable M5c field on PATCH so nothing is silently reset", () => {
+    const update = {
+      ownershipScope: "owner",
+      occurredOn: "2026-05-02",
+      occurredOnLatest: null,
+      odometerKm: 41_200,
+      odometerPrecision: "approximate",
+      performer: null,
+      notes: null,
+      coverage: "insurance",
+      workItems: [{ description: "Synthetic", scheduleId: null, performed: true }]
+    };
+    expect(serviceEventUpdateSchema.parse(update)).toMatchObject({ coverage: "insurance" });
+    for (const field of ["ownershipScope", "occurredOnLatest", "odometerPrecision", "coverage"]) {
+      const { [field]: _omitted, ...rest } = update as Record<string, unknown>;
+      void _omitted;
+      expect(serviceEventUpdateSchema.safeParse(rest).success).toBe(false);
+    }
+    expect(serviceEventUpdateSchema.safeParse({ ...update, source: "invoice" }).success).toBe(
+      false
+    );
+    const expense = {
+      occurredOn: "2026-05-02",
+      occurredOnLatest: null,
+      category: "other",
+      amountCents: 100,
+      amountPrecision: "approximate",
+      description: null,
+      eventId: null
+    };
+    expect(expenseUpdateSchema.parse(expense)).toMatchObject({ amountPrecision: "approximate" });
+    expect(expenseUpdateSchema.safeParse({ ...expense, amountPrecision: undefined }).success).toBe(
+      false
+    );
+    expect(expenseUpdateSchema.safeParse({ ...expense, amountCents: null }).success).toBe(false);
+    expect(
+      expenseUpdateSchema.safeParse({ ...expense, occurredOnLatest: "2026-05-01" }).success
+    ).toBe(false);
   });
 });

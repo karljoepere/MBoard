@@ -108,6 +108,12 @@ let quotaVehicle = "";
 
 async function createEvent(ownerId: string, vehicleId: string, withExpense = false) {
   const result = await maintenanceRepository.createEvent(ownerId, vehicleId, {
+    ownershipScope: "owner",
+    occurredOnLatest: null,
+    odometerPrecision: null,
+    coverage: "none",
+    source: "app",
+    sourceReference: null,
     occurredOn: "2026-05-02",
     odometerKm: null,
     performer: null,
@@ -115,7 +121,12 @@ async function createEvent(ownerId: string, vehicleId: string, withExpense = fal
     workItems: [{ description: "Synthetic work", scheduleId: null, performed: true }],
     idempotencyKey: randomUUID(),
     expense: withExpense
-      ? { category: "maintenance", amountCents: 1000, description: "Synthetic payment" }
+      ? {
+          category: "maintenance",
+          amountCents: 1000,
+          amountPrecision: "exact",
+          description: "Synthetic payment"
+        }
       : null
   });
   if (!result.ok) throw new Error("Synthetic event could not be created.");
@@ -141,10 +152,14 @@ async function createActionItem(ownerId: string, vehicleId: string) {
 async function createStandaloneExpense(ownerId: string, vehicleId: string) {
   const result = await maintenanceRepository.createExpense(ownerId, vehicleId, {
     occurredOn: "2026-05-03",
+    occurredOnLatest: null,
     category: "other",
     amountCents: null,
+    amountPrecision: "exact",
     description: null,
     eventId: null,
+    source: "app",
+    sourceReference: null,
     idempotencyKey: randomUUID()
   });
   if (!result.ok) throw new Error("Synthetic expense could not be created.");
