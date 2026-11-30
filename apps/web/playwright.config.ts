@@ -22,6 +22,10 @@ process.env.BETTER_AUTH_URL = testBaseUrl;
 // be exercised with small synthetic files.
 process.env.MBOARD_STORAGE_DIR = join(tmpdir(), "mboard-e2e-storage");
 process.env.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES = String(3 * 1024 * 1024);
+// Better Auth's sign-in limiter has no trusted client IP in tests, so every test shares one bucket
+// whose window restarts with each request; a full run makes roughly 100 sign-ins. The test-only
+// override (honoured only with APP_ENV=test) leaves ample headroom.
+process.env.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX = "1000";
 
 export default defineConfig({
   expect: { timeout: process.env.CI ? 15_000 : 5_000 },
@@ -56,10 +60,10 @@ export default defineConfig({
     },
     {
       // The tablet width exercises only the Overview (M4), maintenance/history (M5a), attachment
-      // (M5b) and history provenance (M5c) suites; the shell, security and workflow suites keep
-      // their established desktop/mobile accounts.
+      // (M5b), history provenance (M5c) and UI polish (M5d) suites; the shell, security and
+      // workflow suites keep their established desktop/mobile accounts.
       name: "tablet",
-      testMatch: /(overview|maintenance|attachments|history-provenance)\.spec\.ts$/,
+      testMatch: /(overview|maintenance|attachments|history-provenance|ui-polish)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         browserName: "chromium",

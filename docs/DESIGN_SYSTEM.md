@@ -9,10 +9,38 @@ Premium Automotive × Professional SaaS × BMW M. Dark first. Clean, dense but r
 | border | #292E38 |
 | accent | #67B9EC |
 | primary | #2855A9 |
-| red / overdue | #DE303B |
+| red / overdue / error text (`danger`, M5d) | #F4646E |
+| strong red fill (`danger-strong`, M5d) | #DE303B |
 | primary text (proposed) | #F4F4F5 |
 | muted (proposed) | #A1A5AF |
 | success (proposed) | #54B98A |
 | warning (proposed) | #D5A351 |
 
 Use neutral grays and restrained blue accents; red for overdue/errors; no status by color alone. Typography: system/Inter-like sans, tabular numerals, 14–16px body, 24–32px page title, 12–14px metadata; 8px spacing rhythm, ~12px card radii. Proposed values; verify contrast (WCAG AA), focus and keyboard accessibility. Touch targets ≥44px. Desktop sidebar ~220px; responsive content grid; mobile bottom bar and safe areas. Desktop split panels for record lists/details; mobile opens full detail. Use sticky navigation where useful, no unnecessary animation; honor reduced motion. Charts have text/empty-state alternative; distinct unknown/zero. Skeleton only for pending loading. Dark MVP; light/system later, keep theme tokens. Same original station logos in both themes; use permitted transparent assets, fallback colored CK/N/T/O/A, other generic fuel icon. Use actual vehicle image if permitted via provider; custom cover override; no generated image as factual record. Photo previews optional, only uploaded real media. Avoid excessive repeated hero banners if content density suffers.
+
+## Priority badge tokens (M5d)
+
+Action-item priority is shown as a small pill badge that always carries its text ("High", "Medium", "Low", with a screen-reader prefix "Priority:"), so colour is never the only signal. The same `PriorityBadge` component is used on Maintenance and in the Overview "Open action items" card. Text colours are CSS tokens in `apps/web/app/globals.css` (`--priority-*`, exposed to Tailwind as `priority-*`); the badge uses a 50 % border and a 10 % background tint of the same colour (low: the neutral border and a 4 % white tint).
+
+| Token | Hex | On background `#0D0F13` | On surface `#171A21` | On raised `#1C2028` | On its own tint over surface |
+|---|---|---|---|---|---|
+| priority-high (red) | #F87171 | 6.93:1 | 6.29:1 | 5.90:1 | 5.47:1 |
+| priority-medium (amber, = warning) | #D5A351 | 8.39:1 | 7.62:1 | 7.14:1 | 6.42:1 |
+| priority-low (neutral grey, = muted) | #A1A5AF | 7.78:1 | 7.06:1 | 6.62:1 | 5.98:1 |
+
+All meet WCAG AA (4.5:1) for 12 px text; `action-item-presentation.test.ts` recomputes these ratios from `globals.css`. The high-priority red (#F87171) and the overdue/error `danger` red (#F4646E, below) are separate tokens with similar AA-safe tints.
+
+## Overdue and error red (M5d follow-up)
+
+The original red #DE303B reaches only 3.81:1 on the card surface, below WCAG AA for small text. It is now split into two tokens in `globals.css`:
+
+| Token | Hex | Used for | Contrast |
+|---|---|---|---|
+| `danger` | #F4646E | All red **text and outlines**: overdue status badges, error and alert messages, field errors | 6.30:1 on background, 5.84:1 on the card (`surface/80`), 5.72:1 on surface, 5.36:1 on raised dialogs, 4.70:1 on its own 10 % tint |
+| `danger-strong` | #DE303B | **Solid fills** only: the destructive confirm button (white text 4.57:1), the overdue progress bar, the brand stripe and the Overview hero stripe | unchanged appearance |
+
+Rule: `text-danger`/`border-danger` for text and outlines, `bg-danger-strong` for fills; `design-tokens.test.ts` recomputes the ratios from `globals.css` and fails on a `bg-danger` fill or `text-danger-strong` text in `app/` or `components/`.
+
+## Interaction cursor (M5d follow-up)
+
+One base-layer rule in `globals.css` gives enabled buttons and button-like controls the pointer cursor app-wide: `button` and `[role="button"]` unless `disabled` or `aria-disabled="true"`, `input` buttons and `summary` disclosures. Disabled controls keep their own cursor (the default, or `cursor-not-allowed` where a component sets it); utilities still override the base layer. Links keep the browser's pointer.

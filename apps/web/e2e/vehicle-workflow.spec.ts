@@ -9,10 +9,17 @@ test("login, empty garage onboarding, vehicle creation, and manual odometer work
   await expect(page.getByRole("heading", { name: "Your garage is empty" })).toBeVisible();
   await page.getByRole("link", { name: "Add your first vehicle" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  // M5d: an honest empty garage with the Add vehicle form collapsed behind its button.
+  await expect(page.getByTestId("garage-empty")).toContainText("No vehicles yet");
+  const add = page.getByRole("button", { name: "Add vehicle", exact: true });
+  await expect(add).toHaveAttribute("aria-expanded", "false");
+  await add.click();
+  await expect(page.getByLabel("Model *", { exact: true })).toBeFocused();
   await page.getByLabel("Model *", { exact: true }).fill("M2");
   await page.getByLabel("Chassis / generation").fill("F87");
-  await page.getByRole("button", { name: "Add vehicle" }).click();
+  await page.getByRole("button", { name: "Save new vehicle" }).click();
   await expect(page.getByRole("heading", { name: "M2" })).toBeVisible();
+  await expect(add).toHaveAttribute("aria-expanded", "false");
   await page.getByLabel("Kilometres").fill("12345");
   await page.getByLabel("Measured at").fill("2026-11-26T12:30");
   await page.getByRole("button", { name: "Add reading" }).click();

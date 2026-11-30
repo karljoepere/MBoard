@@ -1,20 +1,27 @@
 import type { LucideIcon } from "lucide-react";
 
+import { StampedText } from "@/components/measurement-time";
 import { Card } from "@/components/ui/card";
+import type { MeasurementStamp } from "@/lib/time-format";
 
 export function MetricCard({
   accessibleDetail,
   detail,
+  detailStamp,
   icon: Icon,
   label,
   subline,
+  sublineStamp,
   value
 }: {
   accessibleDetail?: string;
   detail: string;
+  /** Renders the trailing age of `detail` as <time> with the exact time as its tooltip. */
+  detailStamp?: MeasurementStamp | undefined;
   icon: LucideIcon;
   label: string;
   subline?: string | null;
+  sublineStamp?: MeasurementStamp | null;
   value: string;
 }) {
   return (
@@ -29,16 +36,20 @@ export function MetricCard({
         {value}
       </p>
       {subline ? (
-        <p className="mt-0.5 text-xs font-medium leading-4 text-foreground/90">{subline}</p>
+        <p className="mt-0.5 text-xs font-medium leading-4 text-foreground/90">
+          <StampedText text={subline} stamp={sublineStamp} announceExact />
+        </p>
       ) : null}
       <p className="mt-0.5 break-words text-[11px] leading-4 text-muted">
         {accessibleDetail ? (
           <>
-            <span aria-hidden="true">{detail}</span>
+            <span aria-hidden="true">
+              <StampedText text={detail} stamp={detailStamp} />
+            </span>
             <span className="sr-only">{accessibleDetail}</span>
           </>
         ) : (
-          detail
+          <StampedText text={detail} stamp={detailStamp} announceExact />
         )}
       </p>
     </Card>

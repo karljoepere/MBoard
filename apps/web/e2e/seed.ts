@@ -37,10 +37,14 @@ const accounts = [
   { email: "e2e-odometer-mobile@example.invalid", vehicle: true, bmwReading: true }
 ] as const;
 
-type OverviewFixture = "empty" | "manual" | "mock" | "disconnected";
+type OverviewFixture = "empty" | "manual" | "mock" | "disconnected" | "m5d";
 const overviewAccounts = (["desktop", "tablet", "mobile"] as const).flatMap((project) =>
-  (["empty", "manual", "mock", "disconnected"] as const).map((fixture: OverviewFixture) => ({
-    email: `e2e-overview-${fixture}-${project}@example.invalid`,
+  (["empty", "manual", "mock", "disconnected", "m5d"] as const).map((fixture: OverviewFixture) => ({
+    // The M5d account covers every M5d page with one sign-in per project (see seedM5dRecords).
+    email:
+      fixture === "m5d"
+        ? `e2e-m5d-${project}@example.invalid`
+        : `e2e-overview-${fixture}-${project}@example.invalid`,
     fixture
   }))
 );
@@ -111,12 +115,16 @@ async function seedOverviewFixtures() {
   for (const account of overviewAccounts) {
     const ownerId = await createVerifiedUser(account.email);
     if (account.fixture === "empty") continue;
+    // M5d garage order: an earlier (first-selected) car, so the selected one must be moved up.
+    if (account.fixture === "m5d")
+      await garage.create(ownerId, { ...syntheticVehicle, model: "Synthetic other car" });
     const vehicle = await garage.create(ownerId, {
       ...syntheticVehicle,
-      model: "Synthetic M2",
+      model: account.fixture === "m5d" ? "Synthetic M5d car" : "Synthetic M2",
       engine: "S55",
       fuelTankLiters: account.fixture === "manual" ? null : "52.00"
     });
+    if (account.fixture === "m5d") await seedM5dRecords(ownerId, vehicle.id);
     await odometer.addManual({
       ownerId,
       vehicleId: vehicle.id,
@@ -464,6 +472,202 @@ async function seedProvenanceFixtures() {
   }
 }
 
+/** A long synthetic note so the History detail pane overflows and scrolls on its own. */
+const LONG_NOTES = Array.from(
+  { length: 30 },
+  (_, line) => `Synthetic note line ${line + 1} for the scroll test.`
+).join("\n");
+
+/**
+ * Synthetic Milestone 5d records on the mock-connected "Synthetic M5d car" (battery card), so one
+ * account per project covers History, Maintenance, Overview and My Garage with a single sign-in
+ * (Better Auth's shared sign-in limiter caps a whole E2E run at about 100 sign-ins). History: 27
+ * owner entries over 2024–2026 (20 per page, "Show more" loads 7) with performers, a same-day tie
+ * between an event and an expense, a very long title, a long note and two previous owners' jobs.
+ * Action items of every priority, status and deadline kind; one schedule; and a garage with an
+ * earlier "Synthetic other car" and an archived car. All values are invented for the tests.
+ */
+async function seedM5dRecords(ownerId: string, vehicleId: string) {
+  const garage = new GarageRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  if (!(await garage.select(ownerId, vehicleId)))
+    throw new Error("Synthetic M5d vehicle could not be selected.");
+  const archived = await garage.create(ownerId, {
+    ...syntheticVehicle,
+    model: "Synthetic archived car"
+  });
+  if (!(await garage.archive(ownerId, archived.id)))
+    throw new Error("Synthetic M5d archive failed.");
+  const schedule = await maintenance.createSchedule(ownerId, vehicleId, {
+    type: { kind: "catalogue", key: "brake_fluid" },
+    intervalKm: null,
+    intervalMonths: 24,
+    notes: null,
+    baselineOn: "2026-01-15",
+    baselineKm: null
+  });
+  if (!schedule.ok) throw new Error("Synthetic M5d schedule could not be created.");
+
+  const baseEvent = {
+    ownershipScope: "owner",
+    occurredOnLatest: null,
+    odometerPrecision: "exact",
+    coverage: "none",
+    source: "app",
+    sourceReference: null,
+    notes: null,
+    expense: null
+  } as const;
+  // History: 15 events and 12 standalone expenses (27 owner entries) over 2024–2026.
+  const monthDay = (index: number) =>
+    `${String((index % 11) + 1).padStart(2, "0")}-${String((index % 27) + 1).padStart(2, "0")}`;
+  for (let index = 0; index < 15; index += 1) {
+    const year = index < 6 ? 2026 : index < 11 ? 2025 : 2024;
+    const created = await maintenance.createEvent(ownerId, vehicleId, {
+      ...baseEvent,
+      occurredOn: index === 0 ? "2026-10-20" : `${year}-${monthDay(index)}`,
+      odometerKm: 68_500 - index * 1_000,
+      performer: index % 5 === 4 ? null : "Synthetic Kungla",
+      notes: index === 1 ? LONG_NOTES : null,
+      workItems: [
+        {
+          description:
+            index === 2
+              ? "Synthetic very long work description that keeps going to show that a History row title is clamped to two lines while the full text stays in the detail view and the accessible name"
+              : `Synthetic service ${index + 1}`,
+          scheduleId: null,
+          performed: true
+        }
+      ],
+      idempotencyKey: randomUUID(),
+      expense:
+        index % 3 === 0
+          ? {
+              category: "maintenance",
+              amountCents: 44_800,
+              amountPrecision: "exact",
+              description: null
+            }
+          : null
+    });
+    if (!created.ok) throw new Error("Synthetic M5d event could not be created.");
+  }
+  for (let index = 0; index < 12; index += 1) {
+    const year = index < 4 ? 2026 : index < 9 ? 2025 : 2024;
+    const created = await maintenance.createExpense(ownerId, vehicleId, {
+      occurredOn: index === 0 ? "2026-10-20" : `${year}-${monthDay(index + 3)}`,
+      occurredOnLatest: null,
+      category: index % 2 === 0 ? "insurance" : "detailing",
+      amountCents: index === 5 ? null : 2_000 + index * 100,
+      amountPrecision: "exact",
+      description: `Synthetic expense ${index + 1}`,
+      eventId: null,
+      source: "app",
+      sourceReference: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!created.ok) throw new Error("Synthetic M5d expense could not be created.");
+  }
+  for (const occurredOn of ["2019-05-14", "2020-06-01"]) {
+    const created = await maintenance.createEvent(ownerId, vehicleId, {
+      ...baseEvent,
+      ownershipScope: "previous_owner",
+      occurredOn,
+      odometerKm: 20_000,
+      performer: "Synthetic Dealer",
+      workItems: [
+        { description: "Synthetic earlier inspection", scheduleId: null, performed: true }
+      ],
+      idempotencyKey: randomUUID()
+    });
+    if (!created.ok) throw new Error("Synthetic M5d previous-owner event could not be created.");
+  }
+
+  const items = [
+    {
+      kind: "issue",
+      title: "Synthetic low scratch",
+      priority: "low",
+      status: "open",
+      deadlineOn: null
+    },
+    {
+      kind: "issue",
+      title: "Synthetic medium rattle",
+      priority: "medium",
+      status: "in_progress",
+      deadlineOn: null
+    },
+    {
+      kind: "issue",
+      title: "Synthetic high brake squeal",
+      priority: "high",
+      status: "open",
+      deadlineOn: "2026-12-10"
+    },
+    {
+      kind: "task",
+      title: "Synthetic medium older wash",
+      priority: "medium",
+      status: "open",
+      deadlineOn: null
+    },
+    {
+      kind: "task",
+      title: "Synthetic medium newer wax",
+      priority: "medium",
+      status: "open",
+      deadlineOn: null
+    },
+    {
+      kind: "task",
+      title: "Synthetic medium tyre booking",
+      priority: "medium",
+      status: "open",
+      deadlineOn: "2027-01-10"
+    },
+    {
+      kind: "task",
+      title: "Synthetic high inspection booking",
+      priority: "high",
+      status: "open",
+      deadlineOn: "2026-12-05"
+    },
+    {
+      kind: "task",
+      title: "Synthetic completed polish",
+      priority: "high",
+      status: "completed",
+      deadlineOn: null
+    }
+  ] as const;
+  for (const item of items) {
+    const created = await maintenance.createActionItem(ownerId, vehicleId, {
+      ...item,
+      estimatedCostCents: item.title.includes("brake") ? 12_000 : null,
+      notes: item.title.includes("brake") ? "Synthetic note: squeal when cold." : null,
+      resolvedByEventId: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!created.ok) throw new Error("Synthetic M5d action item could not be created.");
+    // Distinct creation instants keep "newest first" deterministic.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+const m5dOtherAccounts = (["desktop", "tablet", "mobile"] as const).map((project) => ({
+  email: `e2e-m5d-other-${project}@example.invalid`
+}));
+
+/** A second synthetic M5d owner with one empty vehicle, for the paginated API tenant check. */
+async function seedUiPolishFixtures() {
+  const garage = new GarageRepository(database.db);
+  for (const account of m5dOtherAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    await garage.create(ownerId, { ...syntheticVehicle, model: "Synthetic other owner car" });
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -502,6 +706,7 @@ async function main() {
     await seedMaintenanceFixtures();
     await seedAttachmentFixtures();
     await seedProvenanceFixtures();
+    await seedUiPolishFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

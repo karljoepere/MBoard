@@ -721,15 +721,114 @@ export function buildHistory(input: {
       });
       countedExpenses.push(expense);
     }
-  const createdAt = (entry: HistoryEntry) =>
-    (entry.kind === "event" ? entry.event.createdAt : entry.expense.createdAt).getTime();
-  entries.sort(
-    (a, b) =>
-      compareCalendarDates(b.occurredOn, a.occurredOn) ||
-      createdAt(b) - createdAt(a) ||
-      (a.key < b.key ? 1 : a.key > b.key ? -1 : 0)
-  );
+  entries.sort((a, b) => compareHistorySortKeys(historySortKey(a), historySortKey(b)));
   return { entries, costs: summarizeRecordedCosts(countedExpenses), previousOwnerEvents };
+}
+
+// ---------------------------------------------------------------------------------------------
+// History pagination (M5d): keyset pages over the composed, filtered timeline
+
+/** Entries per History page; the API accepts at most `HISTORY_PAGE_MAX`. */
+export const HISTORY_PAGE_SIZE = 20;
+export const HISTORY_PAGE_MAX = 100;
+
+/**
+ * The timeline's total order, shared by events and standalone expenses: newest `occurredOn`
+ * (the earliest possible date) first, then the most recently created record, then the entry key
+ * (descending) as the deterministic tie-breaker for records created at the same instant.
+ */
+export type HistorySortKey = { occurredOn: string; createdAtMs: number; key: string };
+
+export function historySortKey(entry: HistoryEntry): HistorySortKey {
+  const createdAt = entry.kind === "event" ? entry.event.createdAt : entry.expense.createdAt;
+  return { occurredOn: entry.occurredOn, createdAtMs: createdAt.getTime(), key: entry.key };
+}
+
+/** Negative when `a` comes before `b` in the timeline (newest first). */
+export function compareHistorySortKeys(a: HistorySortKey, b: HistorySortKey): number {
+  return (
+    compareCalendarDates(b.occurredOn, a.occurredOn) ||
+    b.createdAtMs - a.createdAtMs ||
+    (a.key < b.key ? 1 : a.key > b.key ? -1 : 0)
+  );
+}
+
+const CURSOR_VERSION = "h1";
+const CURSOR_PATTERN =
+  /^h1_(\d{4}-\d{2}-\d{2})_(\d{1,15})_(event|expense)_([0-9A-Za-z][0-9A-Za-z-]{0,63})$/;
+
+/**
+ * An opaque, URL-safe keyset cursor: the sort key of the last entry already shown. It carries no
+ * owner or vehicle; the server always composes the caller's own timeline before applying it, so a
+ * forged cursor can only move the position inside the caller's own records.
+ */
+export function encodeHistoryCursor(key: HistorySortKey): string {
+  const [kind, id] = key.key.split(":", 2);
+  return `${CURSOR_VERSION}_${key.occurredOn}_${key.createdAtMs}_${kind}_${id}`;
+}
+
+/** The sort key inside a cursor, or `null` when the cursor is malformed. */
+export function decodeHistoryCursor(cursor: string): HistorySortKey | null {
+  const match = CURSOR_PATTERN.exec(cursor);
+  if (!match) return null;
+  const [, occurredOn, createdAtText, kind, id] = match;
+  if (!occurredOn || !createdAtText || !kind || !id || !isCalendarDate(occurredOn)) return null;
+  const createdAtMs = Number(createdAtText);
+  if (!Number.isSafeInteger(createdAtMs)) return null;
+  return { occurredOn, createdAtMs, key: `${kind}:${id}` };
+}
+
+export type HistoryPage = {
+  entries: HistoryEntry[];
+  /** Cursor for the next page, or `null` when this page reaches the end of the timeline. */
+  nextCursor: string | null;
+};
+
+/**
+ * One keyset page of an already sorted timeline: the first `limit` entries strictly after
+ * `after` (or from the start). Because the position is a sort key rather than an offset, records
+ * added or removed elsewhere in the timeline never shift a page into duplicates or gaps.
+ */
+export function paginateHistory(
+  sorted: readonly HistoryEntry[],
+  after: HistorySortKey | null,
+  limit: number
+): HistoryPage {
+  const start =
+    after === null
+      ? 0
+      : sorted.findIndex((entry) => compareHistorySortKeys(historySortKey(entry), after) > 0);
+  if (start === -1) return { entries: [], nextCursor: null };
+  const entries = sorted.slice(start, start + limit);
+  const last = entries.at(-1);
+  const more = start + entries.length < sorted.length;
+  return {
+    entries,
+    nextCursor: more && last ? encodeHistoryCursor(historySortKey(last)) : null
+  };
+}
+
+/**
+ * A short fingerprint of the filtered timeline (keys, dates, edits and linked expenses). The
+ * History list compares it after a refresh to tell whether pages it loaded earlier are stale.
+ */
+export function historyVersion(entries: readonly HistoryEntry[]): string {
+  let hash = 0x811c9dc5;
+  const add = (text: string) => {
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+  };
+  for (const entry of entries) {
+    add(`${entry.key}|${entry.occurredOn}|`);
+    if (entry.kind === "event") {
+      add(`${entry.event.updatedAt.getTime()}|`);
+      for (const expense of entry.event.expenses)
+        add(`${expense.id}@${expense.updatedAt.getTime()}|`);
+    } else add(`${entry.expense.updatedAt.getTime()}|`);
+  }
+  return `${entries.length.toString(36)}-${hash.toString(36)}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -755,6 +854,22 @@ export function selectOverviewMaintenance(
 
 const PRIORITY_RANK: Record<ActionItemPriority, number> = { high: 0, medium: 1, low: 2 };
 
+type ActionItemOrderFields = Pick<ActionItemRecord, "priority" | "deadlineOn" | "createdAt">;
+
+/** Priority high → medium → low, then the nearest deadline first with no deadline last. */
+function comparePriorityThenDeadline(a: ActionItemOrderFields, b: ActionItemOrderFields): number {
+  return (
+    PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
+    (a.deadlineOn === b.deadlineOn
+      ? 0
+      : a.deadlineOn === null
+        ? 1
+        : b.deadlineOn === null
+          ? -1
+          : compareCalendarDates(a.deadlineOn, b.deadlineOn))
+  );
+}
+
 /** Open and in-progress items by priority, then nearest deadline (none last), then age. */
 export function selectOpenActionItems(
   items: readonly ActionItemRecord[],
@@ -763,16 +878,19 @@ export function selectOpenActionItems(
   return items
     .filter((item) => item.status !== "completed")
     .sort(
-      (a, b) =>
-        PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
-        (a.deadlineOn === b.deadlineOn
-          ? 0
-          : a.deadlineOn === null
-            ? 1
-            : b.deadlineOn === null
-              ? -1
-              : compareCalendarDates(a.deadlineOn, b.deadlineOn)) ||
-        a.createdAt.getTime() - b.createdAt.getTime()
+      (a, b) => comparePriorityThenDeadline(a, b) || a.createdAt.getTime() - b.createdAt.getTime()
     )
     .slice(0, limit);
+}
+
+/**
+ * The Maintenance action-item order (M5d): priority high → medium → low, then the nearest
+ * deadline (none last), then the newest item first.
+ */
+export function compareActionItems<T extends ActionItemOrderFields>(a: T, b: T): number {
+  return comparePriorityThenDeadline(a, b) || b.createdAt.getTime() - a.createdAt.getTime();
+}
+
+export function sortActionItems<T extends ActionItemOrderFields>(items: readonly T[]): T[] {
+  return [...items].sort(compareActionItems);
 }

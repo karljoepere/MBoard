@@ -55,10 +55,11 @@ test("History keeps previous owners' jobs in a collapsed section and shows range
   const entries = timeline.getByTestId("history-entry");
   await expect(entries).toHaveCount(3);
   await expect(entries.nth(0)).toContainText("10 Feb 2026");
-  await expect(entries.nth(0)).toContainText("Service event · 63,000 km · Covered by insurance");
+  // M5d: the meta line leads with the performer (workshop) when one is recorded.
+  await expect(entries.nth(0)).toContainText("Synthetic Glass · 63,000 km · Covered by insurance");
   await expect(entries.nth(0)).not.toContainText("No cost recorded");
   await expect(entries.nth(1)).toContainText("Dec 2025");
-  await expect(entries.nth(1)).toContainText("Service event · ≈61,500 km · ≈€1,040.00");
+  await expect(entries.nth(1)).toContainText("Synthetic Workshop · ≈61,500 km · ≈€1,040.00");
   await expect(entries.nth(2)).toContainText("Mar–May 2025");
   await expect(entries.nth(2)).toContainText("Expense · Wheels & Tires · €800.00");
   await expect(timeline).not.toContainText("Synthetic inspection");

@@ -7,6 +7,7 @@ import {
   OverviewHistoryCard,
   OverviewMaintenanceCard
 } from "@/components/maintenance/overview-sections";
+import { StampedText } from "@/components/measurement-time";
 import { MetricCard } from "@/components/metric-card";
 import { OverviewAutoRefresh } from "@/components/overview-auto-refresh";
 import { OverviewHero } from "@/components/overview-hero";
@@ -18,14 +19,16 @@ import {
   connectionStatusLine,
   formatQuantity,
   fuelPercentageLine,
+  fuelPercentageStamp,
   modeBadgeLabel,
   overviewSubtitle,
   presentField,
-  shouldAutoRefresh
+  shouldAutoRefresh,
+  stampedDetail
 } from "@/lib/overview-presentation";
 import { requirePrincipal } from "@/lib/server/session";
 import { maintenanceService, overviewService } from "@/lib/server/services";
-import { formatAbsoluteTime, formatAge } from "@/lib/time-format";
+import type { MeasurementStamp } from "@/lib/time-format";
 
 function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
   const reading = model.odometer;
@@ -33,16 +36,20 @@ function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }
     return (
       <MetricCard icon={Gauge} label="Odometer" value="Unknown" detail="No reading recorded" />
     );
-  const source = odometerProvenanceLabel(reading.provenance);
-  const age = formatAge(reading.measuredAt, now);
-  const absolute = formatAbsoluteTime(reading.measuredAt);
+  const detail = stampedDetail(
+    odometerProvenanceLabel(reading.provenance),
+    "reading",
+    reading.measuredAt,
+    now
+  );
   return (
     <MetricCard
       icon={Gauge}
       label="Odometer"
       value={formatQuantity(reading.km, "km", 0)}
-      detail={`${source} · ${age} · ${absolute}`}
-      accessibleDetail={`${source} reading, ${age}, at ${absolute} Tallinn time`}
+      detail={detail.detail}
+      detailStamp={detail.stamp}
+      accessibleDetail={detail.accessibleDetail}
     />
   );
 }
@@ -51,6 +58,7 @@ type BatteryValue = {
   label: string;
   value: string;
   detail: string;
+  stamp?: MeasurementStamp | undefined;
   accessibleDetail: string;
   note?: string;
 };
@@ -95,7 +103,9 @@ function BatteryCard({ model, now }: { model: OverviewVehicleModel; now: Date })
             <dd className="font-semibold">{entry.value}</dd>
             <dd className="break-words text-[11px] text-muted">
               {entry.note ? `${entry.note} · ` : null}
-              <span aria-hidden="true">{entry.detail}</span>
+              <span aria-hidden="true">
+                <StampedText text={entry.detail} stamp={entry.stamp} />
+              </span>
               <span className="sr-only">{entry.accessibleDetail}</span>
             </dd>
           </div>
@@ -212,7 +222,9 @@ export default async function OverviewPage() {
               label="Fuel"
               value={fuel.value}
               subline={fuelPercentageLine(model.telemetry.fuelPercentage, now)}
+              sublineStamp={fuelPercentageStamp(model.telemetry.fuelPercentage, now)}
               detail={fuel.detail}
+              detailStamp={fuel.stamp}
               accessibleDetail={fuel.accessibleDetail}
             />
             <MetricCard
@@ -220,6 +232,7 @@ export default async function OverviewPage() {
               label="Range"
               value={range.value}
               detail={range.detail}
+              detailStamp={range.stamp}
               accessibleDetail={range.accessibleDetail}
             />
           </>
@@ -227,15 +240,17 @@ export default async function OverviewPage() {
       </div>
       {/*
        * One secondary grid: two columns from the desktop breakpoint (1024 px), one on phones and
-       * tablets. Cards render only with content. Cards sharing a desktop row stretch to equal
-       * height (content stays top-aligned); in one column each keeps its natural height. The grid
-       * itself is hidden when no card renders.
+       * tablets. Order (M5d): Maintenance, Open action items, Recent history, 12 V battery, so
+       * Maintenance and Open action items share the first desktop row. Cards render only with
+       * content. Cards sharing a desktop row stretch to equal height (content stays top-aligned);
+       * in one column each keeps its natural height. The grid itself is hidden when no card
+       * renders.
        */}
       <div data-testid="overview-secondary" className="mt-3 grid gap-3 empty:hidden lg:grid-cols-2">
         {maintenance ? <OverviewMaintenanceCard summary={maintenance} /> : null}
-        {connected ? <BatteryCard model={model} now={now} /> : null}
         {maintenance ? <OverviewActionItemsCard summary={maintenance} /> : null}
         {maintenance ? <OverviewHistoryCard summary={maintenance} /> : null}
+        {connected ? <BatteryCard model={model} now={now} /> : null}
       </div>
     </>
   );

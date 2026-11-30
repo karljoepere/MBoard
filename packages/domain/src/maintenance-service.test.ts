@@ -330,3 +330,124 @@ describe("MaintenanceService M5c field rules", () => {
     expect(foreign.spies.findExpenseByIdempotencyKey).not.toHaveBeenCalled();
   });
 });
+
+describe("MaintenanceService History pages (M5d)", () => {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const record = (n: number, occurredOn: string) => ({
+    ownerId: "owner-a",
+    vehicleId: "vehicle-a",
+    occurredOn,
+    occurredOnLatest: null,
+    source: "app" as const,
+    sourceReference: null,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)),
+    updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n))
+  });
+  const ownerEvent = (n: number, occurredOn: string, ownershipScope = "owner") => ({
+    ...record(n, occurredOn),
+    id: id(n),
+    ownershipScope,
+    odometerKm: null,
+    odometerPrecision: null,
+    performer: null,
+    notes: null,
+    coverage: "none",
+    workItems: [],
+    expenses: []
+  });
+  const standalone = (n: number, occurredOn: string, amountCents: number | null) => ({
+    ...record(n, occurredOn),
+    id: id(n),
+    category: "maintenance",
+    amountCents,
+    amountPrecision: "exact",
+    description: null,
+    eventId: null
+  });
+
+  function seeded() {
+    const context = setup(vehicle());
+    const events = [
+      ...Array.from({ length: 22 }, (_, n) => ownerEvent(n + 1, `2025-0${(n % 9) + 1}-10`)),
+      ownerEvent(90, "2019-05-14", "previous_owner")
+    ];
+    const expenses = Array.from({ length: 5 }, (_, n) =>
+      standalone(n + 50, "2026-02-01", n === 0 ? null : 1_000)
+    );
+    context.spies.listEvents?.mockResolvedValue(events);
+    context.spies.listExpenses?.mockResolvedValue(expenses);
+    return context;
+  }
+
+  it("returns one page while the costs, count and version describe the whole filtered set", async () => {
+    const { service, spies } = seeded();
+    const first = await service.historyPage(
+      principal,
+      "vehicle-a",
+      { type: "all", category: null, from: null, to: null },
+      { after: null, limit: 20 }
+    );
+    expect(spies.listEvents).toHaveBeenCalledWith("owner-a", "vehicle-a");
+    expect(first?.entries).toHaveLength(20);
+    expect(first?.totalCount).toBe(27);
+    expect(first?.costs).toEqual({
+      recordedCents: 4_000,
+      knownCount: 4,
+      approximateCount: 0,
+      unknownCount: 1
+    });
+    expect(first?.nextCursor).toMatch(/^h1_/);
+    expect(first?.previousOwnerEvents.map((event) => event.id)).toEqual([id(90)]);
+    expect(first?.entries.some((entry) => entry.key === `event:${id(90)}`)).toBe(false);
+    expect(first?.selected).toBeNull();
+  });
+
+  it("resolves a deep-linked entry beyond the first page and a previous owner's job", async () => {
+    const { service } = seeded();
+    const filter = { type: "all", category: null, from: null, to: null } as const;
+    const page = { after: null, limit: 20 };
+    const all = await service.historyPage(principal, "vehicle-a", filter, {
+      after: null,
+      limit: 100
+    });
+    const last = all?.entries.at(-1);
+    if (!last) throw new Error("fixture");
+    const deep = await service.historyPage(principal, "vehicle-a", filter, page, last.key);
+    expect(deep?.entries.some((entry) => entry.key === last.key)).toBe(false);
+    expect(deep?.selected?.key).toBe(last.key);
+    const previous = await service.historyPage(
+      principal,
+      "vehicle-a",
+      filter,
+      page,
+      `event:${id(90)}`
+    );
+    expect(previous?.selected).toMatchObject({ kind: "event", key: `event:${id(90)}` });
+    expect(
+      (await service.historyPage(principal, "vehicle-a", filter, page, "event:unknown"))?.selected
+    ).toBeNull();
+    // A selection the filter excludes is not resolved from the timeline.
+    const expensesOnly = await service.historyPage(
+      principal,
+      "vehicle-a",
+      { ...filter, type: "expenses" },
+      page,
+      last.key
+    );
+    expect(expensesOnly?.selected).toBeNull();
+  });
+
+  it("treats a foreign vehicle as nonexistent without reading its records", async () => {
+    const { service, spies } = setup(vehicle({ ownerId: "owner-b" }));
+    expect(
+      await service.historyPage(
+        principal,
+        "vehicle-a",
+        { type: "all", category: null, from: null, to: null },
+        { after: null, limit: 20 }
+      )
+    ).toBeNull();
+    expect(spies.listEvents).not.toHaveBeenCalled();
+    expect(spies.listExpenses).not.toHaveBeenCalled();
+  });
+});

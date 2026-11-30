@@ -344,12 +344,18 @@ test("creates, filters and closes action items with a resolving event", async ({
     await expect(dialog).toBeHidden();
   }
   await expect(items).toHaveCount(2);
-  await panel.getByLabel("Type").selectOption("issue");
-  await expect(items).toHaveCount(1);
-  await expect(items.first()).toContainText("Issue · Open · High priority");
-  await expect(items.first()).toContainText("Estimated €120.00 (not an expense)");
+  // M5d: issues and tasks are separate lists (columns from 1024 px, a switch below); the
+  // former Type filter is gone. Each item is a compact row that expands in place.
+  await expect(panel.getByLabel("Type")).toHaveCount(0);
+  const issues = panel.getByTestId("action-column-issue").getByTestId("action-item");
+  await expect(issues).toHaveCount(1);
+  await expect(issues.first()).toContainText("Synthetic brake squeal");
+  await expect(issues.first().getByTestId("priority-badge")).toHaveText("Priority: High");
+  await expect(panel.getByTestId("action-column-task").getByTestId("action-item")).toHaveCount(1);
+  await issues.first().getByTestId("action-item-toggle").click();
+  await expect(issues.first()).toContainText("Estimated €120.00 (not an expense)");
 
-  await items.first().getByRole("button", { name: "Close" }).click();
+  await issues.first().getByRole("button", { name: "Close" }).click();
   const close = page.getByRole("dialog", { name: "Edit action item" });
   await expect(close.getByLabel("Status")).toHaveValue("completed");
   await close
@@ -357,10 +363,17 @@ test("creates, filters and closes action items with a resolving event", async ({
     .selectOption({ label: "14 Feb 2026 · Synthetic brake fluid flush" });
   await close.getByRole("button", { name: "Save action item" }).click();
   await expect(close).toBeHidden();
-  await expect(panel).toContainText("No action items match these filters.");
+  await expect(panel.getByTestId("action-column-issue")).toContainText(
+    "No issues match this status."
+  );
   await panel.getByLabel("Status").selectOption("completed");
   await expect(items).toHaveCount(1);
-  await expect(items.first()).toContainText(
+  const completed = items.first().getByTestId("action-item-toggle");
+  await expect(completed).toContainText("Completed");
+  // The row stays expanded across the refresh after closing it; expand it otherwise.
+  if ((await completed.getAttribute("aria-expanded")) !== "true") await completed.click();
+  await expect(items.first().getByTestId("action-item-details")).toBeVisible();
+  await expect(items.first().getByTestId("action-item-details")).toContainText(
     "Resolved by 14 Feb 2026 · Synthetic brake fluid flush"
   );
   await expect(page.getByTestId("history-costs")).toHaveCount(0);

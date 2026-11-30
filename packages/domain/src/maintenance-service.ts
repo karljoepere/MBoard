@@ -4,10 +4,12 @@ import {
   compareCalendarDates,
   compareDueUrgency,
   evaluateDueStatus,
+  historyVersion,
   isValidDateRange,
   isValidSourceReference,
   localCalendarDate,
   maintenanceTypeName,
+  paginateHistory,
   performedWorkForSchedule,
   selectOpenActionItems,
   selectOverviewMaintenance,
@@ -20,7 +22,9 @@ import {
   type ExpenseRecord,
   type HistoryEntry,
   type HistoryFilter,
+  type HistorySortKey,
   type HistoryView,
+  type RecordedCostSummary,
   type MaintenanceCatalogueKey,
   type MaintenanceScheduleRecord,
   type OverviewMaintenanceSection,
@@ -267,6 +271,22 @@ export type MaintenanceView = {
   today: string;
   active: ScheduleStatusView[];
   inactive: ScheduleStatusView[];
+};
+
+/** One History page plus the facts about the whole filtered timeline (M5d). */
+export type HistoryPageView = {
+  /** This page of the filtered owner timeline, in timeline order. */
+  entries: HistoryEntry[];
+  nextCursor: string | null;
+  /** Entries in the whole filtered timeline (not just this page). */
+  totalCount: number;
+  /** Recorded costs of the whole filtered timeline. */
+  costs: RecordedCostSummary;
+  /** Fingerprint of the whole filtered timeline; see `historyVersion`. */
+  version: string;
+  previousOwnerEvents: ServiceEventRecord[];
+  /** The deep-linked entry, when requested and found. */
+  selected: HistoryEntry | null;
 };
 
 export type OverviewMaintenanceSummary = {
@@ -611,6 +631,50 @@ export class MaintenanceService {
       standaloneExpenses: expenses.filter((expense) => expense.eventId === null),
       filter
     });
+  }
+
+  /**
+   * One keyset page of the owner timeline under `filter` (M5d). The full filtered timeline is
+   * composed first, so the order, the filters and the recorded costs are exactly those of
+   * `history`; the costs, count and version always describe the whole filtered set, never just
+   * the page. `selectKey` resolves a deep-linked entry wherever it sits: in the filtered timeline
+   * (loaded or not) or among previous owners' jobs. A foreign or unknown vehicle returns `null`.
+   */
+  async historyPage(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    filter: HistoryFilter,
+    page: { after: HistorySortKey | null; limit: number },
+    selectKey: string | null = null
+  ): Promise<HistoryPageView | null> {
+    const history = await this.history(principal, vehicleId, filter);
+    if (!history) return null;
+    const { entries, nextCursor } = paginateHistory(history.entries, page.after, page.limit);
+    const selectedEvent =
+      selectKey === null
+        ? undefined
+        : history.previousOwnerEvents.find((event) => `event:${event.id}` === selectKey);
+    const selected: HistoryEntry | null =
+      selectKey === null
+        ? null
+        : (history.entries.find((entry) => entry.key === selectKey) ??
+          (selectedEvent
+            ? {
+                kind: "event",
+                key: selectKey,
+                occurredOn: selectedEvent.occurredOn,
+                event: selectedEvent
+              }
+            : null));
+    return {
+      entries,
+      nextCursor,
+      totalCount: history.entries.length,
+      costs: history.costs,
+      version: historyVersion(history.entries),
+      previousOwnerEvents: history.previousOwnerEvents,
+      selected
+    };
   }
 
   /** Overview sections, each shown only when canonical data supports it. */

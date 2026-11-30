@@ -1,7 +1,8 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import { odometerRequestBody } from "@/lib/client/odometer-submission";
+import { useHydrated } from "@/lib/client/use-hydrated";
 import { vehicleUpdateOutcome, VIN_LOCKED_UI_MESSAGE } from "@/lib/client/vehicle-update";
 
 type Vehicle = {
@@ -245,6 +247,104 @@ function VehicleFields({
   );
 }
 
+/**
+ * "Add vehicle" (M5d): a disclosure button that opens the add form inline, below the owner's
+ * vehicles. Closed by default and after a successful add. Opening moves focus to the first field;
+ * Cancel or Escape closes it and returns focus to the button. With an empty garage the button is
+ * the page's primary action.
+ */
+function AddVehicleSection({
+  prominent,
+  pending,
+  onSubmit
+}: {
+  prominent: boolean;
+  pending: boolean;
+  onSubmit: (payload: ReturnType<typeof vehiclePayload>) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const toggled = useRef<"open" | "close" | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const formId = useId();
+  // Until hydration a click could not open the form, so the button is not yet operable.
+  const hydrated = useHydrated();
+
+  useEffect(() => {
+    const action = toggled.current;
+    toggled.current = null;
+    if (action === "open" && open)
+      formRef.current?.querySelector<HTMLInputElement>('input[name="model"]')?.focus();
+    if (action === "close" && !open) buttonRef.current?.focus();
+  }, [open]);
+
+  function close() {
+    toggled.current = "close";
+    setOpen(false);
+  }
+
+  return (
+    <section aria-label="Add vehicle" data-testid="add-vehicle">
+      <Button
+        ref={buttonRef}
+        type="button"
+        variant={prominent ? "default" : "outline"}
+        className="w-full md:w-auto"
+        aria-expanded={open}
+        aria-controls={formId}
+        disabled={!hydrated}
+        onClick={() => {
+          toggled.current = open ? "close" : "open";
+          setOpen((current) => !current);
+        }}
+      >
+        <Plus className="size-4" aria-hidden="true" />
+        Add vehicle
+      </Button>
+      <Card id={formId} hidden={!open} className="mt-3">
+        <CardHeader>
+          <div>
+            <h3 className="text-lg font-semibold">New vehicle</h3>
+            <p className="mt-1 text-sm text-muted">
+              Model is required. Other unknown values stay unknown.
+            </p>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form
+            ref={formRef}
+            aria-label="New vehicle"
+            className="space-y-4"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              close();
+            }}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const formElement = event.currentTarget;
+              if (await onSubmit(vehiclePayload(new FormData(formElement)))) {
+                formElement.reset();
+                close();
+              }
+            }}
+          >
+            <VehicleFields />
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={pending}>
+                Save new vehicle
+              </Button>
+              <Button type="button" variant="outline" onClick={close}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
+
 export function GarageManager({
   vehicles,
   selectedId,
@@ -314,36 +414,208 @@ export function GarageManager({
     return true;
   }
 
-  return (
-    <div className="space-y-4">
-      <Card>
+  function renderVehicle(vehicle: Vehicle) {
+    const archived = vehicle.archivedAt !== null;
+    return (
+      <Card key={vehicle.id} className={archived ? "opacity-75" : undefined}>
         <CardHeader>
           <div>
-            <h2 className="text-lg font-semibold">Add vehicle</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-lg font-semibold">{vehicle.model}</h3>
+              {selectedId === vehicle.id ? (
+                <span className="rounded-full border border-accent/30 px-2 py-1 text-xs text-accent">
+                  Selected
+                </span>
+              ) : null}
+              {archived ? (
+                <span className="rounded-full border border-border px-2 py-1 text-xs text-muted">
+                  Archived
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 text-sm text-muted">
-              Model is required. Other unknown values stay unknown.
+              {[vehicle.chassis, vehicle.modelYear, vehicle.engine].filter(Boolean).join(" · ") ||
+                "Identity details not recorded"}
             </p>
           </div>
         </CardHeader>
-        <CardContent>
-          <form
-            className="space-y-4"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              const formElement = event.currentTarget;
-              if (
-                await mutate("/api/v1/vehicles", "POST", vehiclePayload(new FormData(formElement)))
-              )
-                formElement.reset();
-            }}
-          >
-            <VehicleFields />
-            <Button type="submit" disabled={pending}>
-              Add vehicle
-            </Button>
-          </form>
+        <CardContent className="space-y-5">
+          {!archived ? (
+            <div className="flex flex-wrap gap-2">
+              {selectedId !== vehicle.id ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => mutate(`/api/v1/vehicles/${vehicle.id}/select`, "POST")}
+                >
+                  Select vehicle
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => {
+                  if (window.confirm("Archive this vehicle? History will be preserved."))
+                    void mutate(`/api/v1/vehicles/${vehicle.id}`, "DELETE");
+                }}
+              >
+                Archive
+              </Button>
+            </div>
+          ) : null}
+          {!archived ? (
+            <details>
+              <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-accent">
+                Edit vehicle information
+              </summary>
+              <form
+                className="space-y-4 pt-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveVehicle(
+                    vehicle.id,
+                    vehiclePayload(new FormData(event.currentTarget)),
+                    false
+                  );
+                }}
+              >
+                <VehicleFields
+                  vehicle={vehicle}
+                  vinLocked={vehicle.vinLocked}
+                  idPrefix={`vehicle-${vehicle.id}`}
+                />
+                <Button type="submit" disabled={pending}>
+                  Save vehicle
+                </Button>
+              </form>
+            </details>
+          ) : null}
+          {!archived ? (
+            <section>
+              <h4 className="font-semibold">Manual odometer</h4>
+              <form
+                className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const formElement = event.currentTarget;
+                  const form = new FormData(formElement);
+                  const body = odometerRequestBody(
+                    String(form.get("km") ?? ""),
+                    String(form.get("measuredAt") ?? "")
+                  );
+                  if (!body) {
+                    setMessage(undefined);
+                    setError("The change could not be saved. Check the fields and try again.");
+                    return;
+                  }
+                  if (
+                    await mutate(`/api/v1/vehicles/${vehicle.id}/odometer-readings`, "POST", body)
+                  )
+                    formElement.reset();
+                }}
+              >
+                <label className="text-sm font-medium">
+                  Kilometres
+                  <input
+                    className={fieldClassName}
+                    name="km"
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                  />
+                </label>
+                <label className="text-sm font-medium">
+                  Measured at
+                  <input
+                    className={fieldClassName}
+                    name="measuredAt"
+                    type="datetime-local"
+                    required
+                  />
+                </label>
+                <Button className="self-end" type="submit" disabled={pending}>
+                  Add reading
+                </Button>
+              </form>
+            </section>
+          ) : null}
+          <section>
+            <h4 className="font-semibold">Odometer history</h4>
+            {(readings[vehicle.id] ?? []).length === 0 ? (
+              <p className="mt-2 text-sm text-muted">No readings recorded.</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-border rounded-xl border border-border">
+                {(readings[vehicle.id] ?? []).map((reading) => (
+                  <li
+                    key={reading.id}
+                    className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"
+                  >
+                    <span>{new Intl.NumberFormat("en-GB").format(reading.km)} km</span>
+                    <span className="text-muted">
+                      {new Intl.DateTimeFormat("en-GB", {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                        timeZone: "Europe/Tallinn"
+                      }).format(new Date(reading.measuredAt))}
+                    </span>
+                    <span className="text-muted">
+                      {odometerProvenanceLabel(reading.provenance)}
+                    </span>
+                    {reading.reviewStatus === "needs_review" ? (
+                      <span className="text-warning">Needs chronological review</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </CardContent>
       </Card>
+    );
+  }
+
+  // The selected vehicle first, then the other active vehicles, then archived ones (M5d).
+  const ordered = [...vehicles].sort(
+    (a, b) =>
+      Number(b.id === selectedId) - Number(a.id === selectedId) ||
+      Number(a.archivedAt !== null) - Number(b.archivedAt !== null)
+  );
+  const active = ordered.filter((vehicle) => vehicle.archivedAt === null);
+  const archived = ordered.filter((vehicle) => vehicle.archivedAt !== null);
+
+  return (
+    <div className="space-y-4">
+      {vehicles.length === 0 ? (
+        <Card data-testid="garage-empty">
+          <CardHeader>
+            <div>
+              <h3 className="text-lg font-semibold">No vehicles yet</h3>
+              <p className="mt-1 text-sm text-muted">
+                Add your car to start tracking it. Only the model is required; anything you do not
+                know yet stays unknown. BMW connectivity is not required.
+              </p>
+            </div>
+          </CardHeader>
+        </Card>
+      ) : null}
+      {active.map(renderVehicle)}
+      <AddVehicleSection
+        prominent={vehicles.length === 0}
+        pending={pending}
+        onSubmit={(payload) => mutate("/api/v1/vehicles", "POST", payload)}
+      />
+      <div aria-live="polite">
+        {message ? <p className="text-sm text-accent">{message}</p> : null}
+        {error ? (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+      </div>
+      {archived.map(renderVehicle)}
       <Sheet
         open={vinCorrection !== null}
         onOpenChange={(open) => (open ? undefined : setVinCorrection(null))}
@@ -388,186 +660,6 @@ export function GarageManager({
           </div>
         </SheetContent>
       </Sheet>
-      <div aria-live="polite">
-        {message ? <p className="text-sm text-accent">{message}</p> : null}
-        {error ? (
-          <p role="alert" className="text-sm text-danger">
-            {error}
-          </p>
-        ) : null}
-      </div>
-      {vehicles.length === 0 ? (
-        <Card>
-          <CardContent className="p-5 text-sm text-muted">No vehicles have been added.</CardContent>
-        </Card>
-      ) : null}
-      {vehicles.map((vehicle) => {
-        const archived = vehicle.archivedAt !== null;
-        return (
-          <Card key={vehicle.id} className={archived ? "opacity-75" : undefined}>
-            <CardHeader>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-lg font-semibold">{vehicle.model}</h3>
-                  {selectedId === vehicle.id ? (
-                    <span className="rounded-full border border-accent/30 px-2 py-1 text-xs text-accent">
-                      Selected
-                    </span>
-                  ) : null}
-                  {archived ? (
-                    <span className="rounded-full border border-border px-2 py-1 text-xs text-muted">
-                      Archived
-                    </span>
-                  ) : null}
-                </div>
-                <p className="mt-1 text-sm text-muted">
-                  {[vehicle.chassis, vehicle.modelYear, vehicle.engine]
-                    .filter(Boolean)
-                    .join(" · ") || "Identity details not recorded"}
-                </p>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              {!archived ? (
-                <div className="flex flex-wrap gap-2">
-                  {selectedId !== vehicle.id ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => mutate(`/api/v1/vehicles/${vehicle.id}/select`, "POST")}
-                    >
-                      Select vehicle
-                    </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() => {
-                      if (window.confirm("Archive this vehicle? History will be preserved."))
-                        void mutate(`/api/v1/vehicles/${vehicle.id}`, "DELETE");
-                    }}
-                  >
-                    Archive
-                  </Button>
-                </div>
-              ) : null}
-              {!archived ? (
-                <details>
-                  <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-accent">
-                    Edit vehicle information
-                  </summary>
-                  <form
-                    className="space-y-4 pt-3"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void saveVehicle(
-                        vehicle.id,
-                        vehiclePayload(new FormData(event.currentTarget)),
-                        false
-                      );
-                    }}
-                  >
-                    <VehicleFields
-                      vehicle={vehicle}
-                      vinLocked={vehicle.vinLocked}
-                      idPrefix={`vehicle-${vehicle.id}`}
-                    />
-                    <Button type="submit" disabled={pending}>
-                      Save vehicle
-                    </Button>
-                  </form>
-                </details>
-              ) : null}
-              {!archived ? (
-                <section>
-                  <h4 className="font-semibold">Manual odometer</h4>
-                  <form
-                    className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
-                    onSubmit={async (event) => {
-                      event.preventDefault();
-                      const formElement = event.currentTarget;
-                      const form = new FormData(formElement);
-                      const body = odometerRequestBody(
-                        String(form.get("km") ?? ""),
-                        String(form.get("measuredAt") ?? "")
-                      );
-                      if (!body) {
-                        setMessage(undefined);
-                        setError("The change could not be saved. Check the fields and try again.");
-                        return;
-                      }
-                      if (
-                        await mutate(
-                          `/api/v1/vehicles/${vehicle.id}/odometer-readings`,
-                          "POST",
-                          body
-                        )
-                      )
-                        formElement.reset();
-                    }}
-                  >
-                    <label className="text-sm font-medium">
-                      Kilometres
-                      <input
-                        className={fieldClassName}
-                        name="km"
-                        type="number"
-                        min="0"
-                        step="1"
-                        required
-                      />
-                    </label>
-                    <label className="text-sm font-medium">
-                      Measured at
-                      <input
-                        className={fieldClassName}
-                        name="measuredAt"
-                        type="datetime-local"
-                        required
-                      />
-                    </label>
-                    <Button className="self-end" type="submit" disabled={pending}>
-                      Add reading
-                    </Button>
-                  </form>
-                </section>
-              ) : null}
-              <section>
-                <h4 className="font-semibold">Odometer history</h4>
-                {(readings[vehicle.id] ?? []).length === 0 ? (
-                  <p className="mt-2 text-sm text-muted">No readings recorded.</p>
-                ) : (
-                  <ul className="mt-2 divide-y divide-border rounded-xl border border-border">
-                    {(readings[vehicle.id] ?? []).map((reading) => (
-                      <li
-                        key={reading.id}
-                        className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"
-                      >
-                        <span>{new Intl.NumberFormat("en-GB").format(reading.km)} km</span>
-                        <span className="text-muted">
-                          {new Intl.DateTimeFormat("en-GB", {
-                            dateStyle: "medium",
-                            timeStyle: "short",
-                            timeZone: "Europe/Tallinn"
-                          }).format(new Date(reading.measuredAt))}
-                        </span>
-                        <span className="text-muted">
-                          {odometerProvenanceLabel(reading.provenance)}
-                        </span>
-                        {reading.reviewStatus === "needs_review" ? (
-                          <span className="text-warning">Needs chronological review</span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </CardContent>
-          </Card>
-        );
-      })}
     </div>
   );
 }

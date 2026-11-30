@@ -6,7 +6,7 @@ import * as databaseSchema from "@mboard/db";
 
 import { database } from "./server/database";
 import { deliverActionEmail } from "./server/email";
-import { getServerEnvironment } from "./server/env";
+import { getServerEnvironment, signInRateLimitMax } from "./server/env";
 
 const environment = getServerEnvironment();
 const identities = new IdentityRepository(database.db);
@@ -90,7 +90,7 @@ export const auth = betterAuth({
     customRules: {
       "/request-password-reset": { max: 3, window: 60 },
       "/send-verification-email": { max: 3, window: 60 },
-      "/sign-in/email": { max: 100, window: 60 }
+      "/sign-in/email": { max: signInRateLimitMax(environment), window: 60 }
     },
     enabled: true,
     max: 100,

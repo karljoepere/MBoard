@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { Brand } from "@/components/brand";
+import { BrandHomeLink } from "@/components/brand";
 import { AccountStatus } from "@/components/account-status";
 import { navigationIcons } from "@/components/icon-map";
 import { isNavigationItemActive, navigationItems } from "@/lib/navigation";
@@ -23,7 +23,7 @@ export function Sidebar({
 
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[232px] flex-col border-r border-border/70 bg-sidebar px-3 py-6 md:flex">
-      <Brand className="px-3" />
+      <BrandHomeLink className="self-start px-3" />
       <div className="mt-5 px-3">
         <VehicleSelector vehicles={vehicles} selectedId={selectedId} />
       </div>
