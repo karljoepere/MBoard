@@ -7,6 +7,7 @@ import {
   filesRemovedByDeleting,
   isLinkedTo,
   localCalendarDate,
+  targetAcceptsKind,
   type AttachmentRecord,
   type AttachmentTarget,
   type VehicleAttachments
@@ -51,7 +52,12 @@ export function attachmentPanel(
   return {
     target,
     attachments: attachmentsFor(data.attachments, target).map(item),
-    available: data.attachments.filter((record) => !isLinkedTo(record, target)).map(item),
+    // Image-only targets (tire-set photos) are offered existing images only.
+    available: data.attachments
+      .filter(
+        (record) => !isLinkedTo(record, target) && targetAcceptsKind(target.kind, record.kind)
+      )
+      .map(item),
     usage: data.usage
   };
 }

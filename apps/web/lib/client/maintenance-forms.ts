@@ -245,10 +245,12 @@ export type ExpenseDraft = {
   description: string;
   /** `""` = standalone. */
   eventId: string;
+  /** M6: `""` = no tire set. */
+  tireSetId: string;
 };
 
 export function expenseDetailsSet(draft: ExpenseDraft): boolean {
-  return draft.dateApproximate || draft.amountApproximate;
+  return draft.dateApproximate || draft.amountApproximate || draft.tireSetId !== "";
 }
 
 export function expenseBody(draft: ExpenseDraft): Parsed<{
@@ -259,6 +261,7 @@ export function expenseBody(draft: ExpenseDraft): Parsed<{
   amountPrecision: RecordPrecision;
   description: string | null;
   eventId: string | null;
+  tireSetId: string | null;
 }> {
   if (!DATE_PATTERN.test(draft.occurredOn))
     return {
@@ -279,7 +282,8 @@ export function expenseBody(draft: ExpenseDraft): Parsed<{
       category: draft.category,
       ...amount.value,
       description: optionalText(draft.description),
-      eventId: draft.eventId === "" ? null : draft.eventId
+      eventId: draft.eventId === "" ? null : draft.eventId,
+      tireSetId: draft.tireSetId === "" ? null : draft.tireSetId
     }
   };
 }

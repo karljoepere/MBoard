@@ -134,38 +134,49 @@ export function intervalText(schedule: Pick<ScheduleIntervals, "intervalKm" | "i
  * performed work has an approximate odometer (or a date range), that dimension's next due and
  * remaining values are marked "≈" (M5c); date arithmetic uses the earliest possible date.
  */
-export function dueDetailLines(evaluation: DueEvaluation): string[] {
+export function dueDetailLines(
+  evaluation: DueEvaluation,
+  /**
+   * "dot": "Next at 65,000 km · 1,000 km remaining" (Maintenance). "brackets": "Next at
+   * 65,000 km (1,000 km remaining)" for the Overview cards, which use no " · " separators (M6).
+   */
+  style: "dot" | "brackets" = "dot"
+): string[] {
   const lines: string[] = [];
+  const join = (main: string, detail: string) =>
+    style === "dot" ? `${main} · ${detail}` : `${main} (${detail})`;
   const { distance, time } = evaluation;
   const km = lastPerformedKmApproximate(evaluation.lastPerformed) ? APPROXIMATE_MARK : "";
   const day = lastPerformedDateApproximate(evaluation.lastPerformed) ? APPROXIMATE_MARK : "";
   if (distance.state === "known")
     lines.push(
-      `Next at ${km}${formatKm(distance.nextDueKm)} · ${
+      join(
+        `Next at ${km}${formatKm(distance.nextDueKm)}`,
         distance.remainingKm < 0
           ? `${km}${formatKm(-distance.remainingKm)} overdue`
           : distance.remainingKm === 0
             ? `${km ? "≈" : ""}due now`
             : `${km}${formatKm(distance.remainingKm)} remaining`
-      }`
+      )
     );
   else if (distance.state === "unknown")
     lines.push(
       distance.reason === "no_current_odometer"
-        ? `Next at ${km}${formatKm(distance.nextDueKm)} · current odometer unknown`
+        ? join(`Next at ${km}${formatKm(distance.nextDueKm)}`, "current odometer unknown")
         : distance.reason === "odometer_older_than_last_service"
           ? "Distance unknown — the latest odometer reading is older than the last service"
           : "Distance: no baseline km — set a baseline or log the work"
     );
   if (time.state === "known")
     lines.push(
-      `Next by ${day}${formatCalendarDate(time.nextDueOn)} · ${
+      join(
+        `Next by ${day}${formatCalendarDate(time.nextDueOn)}`,
         time.remainingDays < 0
           ? `${day}${plural(-time.remainingDays, "day")} overdue`
           : time.remainingDays === 0
             ? `${day ? "≈" : ""}due today`
             : `${day}${plural(time.remainingDays, "day")} remaining`
-      }`
+      )
     );
   else if (time.state === "unknown")
     lines.push("Time: no baseline date — set a baseline or log the work");

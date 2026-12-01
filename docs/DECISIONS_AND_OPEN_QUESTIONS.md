@@ -2,14 +2,14 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
-Current phase: M0–M5c are approved and merged; the current `main` baseline is `9bd7a28965f21a6664abeac966d6f1451df626b5` (M5a through PR #7, M5b through PR #8, M5c through PR #9). Milestone 5d — UI polish is implemented on `feat/m5d-ui-polish` and awaits owner review.
+Current phase: M0–M5d are approved and merged; the current `main` baseline is `c827c6f80fe03a1ee285f7c4d4fed2ada7776edf` (M5a through PR #7, M5b through PR #8, M5c through PR #9, M5d through PR #10). Milestone 6 — Wheels & Tires is implemented on `feat/m6-wheels-tires` and awaits owner review.
 
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.
 - English dark-first responsive web/PWA, MBoard branding; eleven routes, no Diagnostics. Overview no duplicated timeline; Action Items = Issue or Task in Maintenance. Mobile + menu.
 - Custom editable distance/time intervals OR, CBS informational. Email approaching/due and optional overdue, no fuel/fault spam. Use actual timestamps and sources. Canonical events/costs shared across all views.
 - History: left timeline/right details, cost and attachments first; optional photos last. Recorded and estimated expenses distinguished, no lifetime ownership claim. Parts derived only from recorded work, not inventory.
-- Unlimited tire sets including track, one active full set; mileage/usage periods only, no tread/pressure/temp or separate wheel register. Modifications flexible fields, no weight estimates or Stage 0. No guessed power or current configuration duplicate.
+- Unlimited tire sets including track, one set on the car at a time; mileage/usage periods only, no tread/pressure/temp. Wheels are a separate record since M6 (owner decision 1 Dec 2026, ADR-018); distance follows the tires. Modifications flexible fields, no weight estimates or Stage 0. No guessed power or current configuration duplicate.
 - Fuel: five main Estonian chains + Other; same original logo across themes and initials fallback. Preferred grade separate from fuel type, default gasoline M 98, compatible alternatives allowed. Auto refuel candidates only; manual record wins; dedup and ambiguous review.
 - Track: user supplies optional lap times and reports, no live GPS, no assumed timing data, circuit aliases, setup snapshot. Actual track distance subset of tire mileage. Factory: Overview/Option Codes/Build Sheet only.
 - Gallery single page, 500MB photos/user, 20MB input, max 2560px optimized WebP, no video blobs, URL links + supported thumbnail/fallback. Documents separate 250MB initial proposal; adjust after measuring. Guest links scoped and revocable, no sensitive default access. Invite-only admin and manual-first friends.
@@ -24,7 +24,7 @@ Current phase: M0–M5c are approved and merged; the current `main` baseline is 
 | BMW refresh/token TTL, quota, topic/account, REST container and image endpoint | 3 | owner-only authorization, container detail/reuse, REST, MQTT and one automatic refresh/resubscription passed locally; failure paths, remote revocation and hosted use remain gated |
 | Four optional approved BMW descriptors | 3+ | battery replacement descriptor name independently documented; CBS and short/long weekly-distance wire semantics remain candidates pending authoritative/live verification; do not request them live yet |
 | Invoice/AIR import, dates, ownership and missing costs | 5+ | private draft only; check originals, user notes and duplicates; no guessed fields |
-| Actual tire usage periods | 6 | user confirms installation dates/km; current set is known, baseline not |
+| Actual tire usage periods | 6 | resolved by M6: the owner enters the real sets, wheels and periods by hand (month precision and unknown km allowed); nothing is seeded |
 | Fuel price provider / logo rights | 7 | verify API access, attribution, freshness, terms and permitted assets; fallback if unavailable |
 | Circuit maps | 9 | find rights-cleared/authorized SVG or user uploads; fallback flag icon; no generated inaccurate geometry |
 | Complete factory codes and BMW vehicle image rights | 10 | source verification, no paid VIN decoder solely for this purpose |
@@ -83,6 +83,38 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Year headings.** Grouped by the year of the earliest possible date; real `h2` headings, sticky per year group; no scroll indicator.
 - **Action items.** Issues and Tasks are separate lists (two columns from 1024 px, a switch below); the Type filter is removed. Maintenance order is priority → deadline (none last) → newest first. The Overview "Open action items" card keeps its existing selection (priority → deadline → oldest first; unchanged) and uses the same priority badge. Compact rows also show "Completed" when the status filter lists completed items, so completed and open items stay distinguishable under "All".
 - **Priority badge tokens.** `priority-high` #F87171, `priority-medium` #D5A351, `priority-low` #A1A5AF; text always shown; WCAG AA verified (DESIGN_SYSTEM).
-- **Overview order.** Maintenance, Open action items, Recent history, 12 V battery. **Open:** the battery card's eventual Overview placement is revisited after M8 (Statistics), when the remaining Overview sections are known.
+- **Overview order.** Maintenance, Open action items, Recent history, 12 V battery. ~~**Open:** the battery card's eventual Overview placement is revisited after M8 (Statistics), when the remaining Overview sections are known.~~ **Closed by the M6 follow-up (1 Dec 2026):** the 12 V battery is the fourth primary card; see the M6 follow-up decisions.
 - **My Garage.** Closes the garage layout review (see "Deferred Settings polish"). Inline add form rather than a dialog, matching the page's inline editing.
 - **Follow-ups (owner-approved).** Test-only sign-in rate-limit override (honoured only with APP_ENV=test; client IPs stay untrusted). The overdue/error red is split into an AA-safe text token `danger` (#F4646E) and an unchanged fill token `danger-strong` (#DE303B). Enabled buttons get the pointer cursor through one base rule. The logo links to Overview. Measurement ages refine the M4 rule: relative only while newer than seven days, the Tallinn date from seven days, the exact time in a `<time>` tooltip and screen-reader text; the disconnected status line is unchanged.
+
+## Milestone 6 decisions (owner-approved, 1 Dec 2026)
+
+- **Model (replaces "no separate wheel registry").** Wheel sets and tire sets are separate records; distance follows the tire set. Usage periods carry a wheel-set snapshot, month or exact dates and optional exact/approximate km. Status is derived (On car, Stored, Archived). Delete only never-used records, otherwise archive. See ADR-018.
+- **Types.** Summer, Winter – friction, Winter – studded, All-season, Track, Other; no UHP or further subtypes and no DOT field (DOT and similar details go in notes). Icons: Sun, Snowflake (both winter types), SunSnow, Flag; Other has none.
+- **Distance states.** Exact, approximate (≈), lower bound (≥, "Earlier use not recorded") and unknown; never zero for unknown. An open period without a newer reading counts 0 ("No reading since the swap"); a reading below the open start is a surfaced conflict.
+- **Overlap enforcement.** Service-level check under a per-vehicle advisory lock plus the one-open-period partial unique index; no exclusion constraint because `btree_gist` is not installed. Month dates compare by earliest/latest day.
+- **Switch.** One transaction with an optional fitting-cost expense (Wheels & Tires, linked to the incoming set, dated the switch); idempotent; stale state returns a conflict; odometer chronology conflicts need a confirmed review; no odometer observation is created. "Change wheels" for the mounted set keeps its distance running.
+- **Expenses.** Any expense may link to a tire set ("Tire set" in More details); the set detail totals its linked expenses from the canonical rows. PATCH requires `tireSetId` like the other editable fields.
+- **Photos** on tire sets only (M5b attachments); no wheel photos.
+- **Overview primary cards** are Odometer, Fuel (fuel and range merged) and Current tire setup (revises M4). The Overview cards use no " · " separators.
+- **Same-day swaps.** A set mounted and switched again on the same day is valid; the km chronology orders periods by which can precede the other (found and fixed during M6 E2E).
+
+### Deferred (recorded, not scheduled)
+
+- Track-only distance as a subset of tire distance (track days milestone).
+- A studded-tire season reminder (M11 notifications).
+- Tire swaps as entries in the History timeline (today the fitting cost appears as an expense only).
+- A disk clean-up chore: a `pnpm clean` script and Playwright artifacts kept on failure only.
+- The remaining " · " separators outside the Overview cards, for the owner to decide while testing: attachment rows and the upload usage line (`attachments-section.tsx`); BMW connection details in Settings (`bmw-cardata-settings.tsx`); the My Garage identity line (`garage-manager.tsx`); action-item row facts and expanded details (`action-items-panel.tsx`); the Log maintenance review cost line and odometer hint (`log-maintenance-form.tsx`); the collapsed "More details" summary (`more-details.tsx`); previous-owner rows and "Previous owners · N known jobs" (`previous-owners-section.tsx`, `maintenance-presentation.ts`); the "partial" status suffix (`schedule-status.tsx`); History detail labels, work items and linked expenses and History row meta (`history/page.tsx`, `history-presentation.ts`); the Maintenance odometer line, next-due lines, last-performed text and recorded-costs line (`maintenance/page.tsx`, `maintenance-presentation.ts`); event choice labels (`eventChoiceLabel`); the Overview connection status line below the hero (`overview-presentation.ts`, not a card); and the browser tab title template "%s · MBoard" (`app/layout.tsx`).
+
+## Milestone 6 follow-up decisions (owner UI feedback, 1 Dec 2026)
+
+- **12 V battery placement closed.** The battery is the fourth Overview primary card (Odometer, Fuel, Current tire setup, 12 V battery; each only with data, so manual vehicles never get it). This closes the M5d item "battery placement revisited after M8". The secondary grid is Next service | Open action items, then Recent history at the full width; later milestones (M7 fuel summary, M8 costs) add their cards to this grid.
+- **Primary grid breakpoints.** One column below 768 px, 2 × 2 from 768 px, four across from 1280 px (about 240 px per card); at 1024 px four columns would leave about 180 px per card, so 2 × 2 continues up to 1280 px.
+- **Source and age on one line.** "BMW (2 d ago)", "Manual (3 d ago)", "BMW (21 Nov 2026)"; the M5d age rules, the exact time in the `<time>` tooltip and the screen-reader text are unchanged. Secondary age lines follow the same pattern ("Percentage (3 h ago)", "Range (3 h ago)", "State of charge (5 h ago)").
+- **Subtitle and metadata.** The Overview subtitle is "Your car at a glance" in every mode (the mode badge and value labels carry provenance, the status line any disconnect). The vehicle card shows the known model metadata on one line, "F87 · 2020 · S55" — the dots are allowed in this dense metadata line.
+- **Tire icon.** A custom Lucide-grid tire-and-rim icon replaces `Disc3` for the Overview card, the Wheels & Tires navigation item and its page header.
+- **Archive with wheels.** Archiving a stored set can archive its current wheels in the same transaction ("Also archive the {wheels} wheels", unticked by default; `POST …/archive` with `{ alsoArchiveWheels: true }`, `meta.wheelsArchived`). "Used by" lists archived sets as "(archived)"; wheels referenced only by archived sets can be archived (unchanged rule, now visible).
+- **Tire-set photos are images only** (JPEG, PNG, WebP), enforced server-side on upload and on linking an existing file (`415 image_required`); PDFs stay allowed on every M5b target.
+- **Forms.** "Same front and rear" sits above the axle fields; example placeholders that look like real values were replaced by hints.
+- **M10 (recorded, not scheduled): vehicle image on the Overview vehicle card.** An image of the owner's car on the right side of the vehicle card, like the MyBMW app, in the owner's real colour. Use a BMW-provided image only if CarData offers one and its terms allow storing it — this needs verification and a separately approved live request; otherwise the owner's own photo through the gallery.

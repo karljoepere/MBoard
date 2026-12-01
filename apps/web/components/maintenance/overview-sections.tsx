@@ -1,5 +1,4 @@
-import type { HistoryEntry, OverviewMaintenanceSummary, ScheduleStatusView } from "@mboard/domain";
-import { expenseCategoryLabel } from "@mboard/domain";
+import type { OverviewMaintenanceSummary, ScheduleStatusView } from "@mboard/domain";
 import { ClipboardList, History, Wrench } from "lucide-react";
 import Link from "next/link";
 
@@ -7,11 +6,9 @@ import { PriorityBadge } from "@/components/maintenance/priority-badge";
 import { DueStatusBadge } from "@/components/maintenance/schedule-status";
 import { Card } from "@/components/ui/card";
 import { ACTION_ITEM_KIND_LABEL } from "@/lib/action-item-presentation";
-import {
-  dueDetailLines,
-  formatCalendarDate,
-  formatEuroCents
-} from "@/lib/maintenance-presentation";
+import { recentHistoryLine } from "@/lib/history-presentation";
+import { dueDetailLines, formatCalendarDate } from "@/lib/maintenance-presentation";
+import { cn } from "@/lib/utils";
 
 const linkClass =
   "inline-flex min-h-11 items-center text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -23,19 +20,16 @@ function ScheduleLine({ view, emphasis }: { view: ScheduleStatusView; emphasis?:
         <span className={emphasis ? "font-semibold" : "font-medium"}>{view.name}</span>
         <DueStatusBadge status={view.evaluation.status} partial={view.evaluation.partial} />
       </div>
+      {/* M6: one line per dimension, brackets instead of " · " separators. */}
       <p className="mt-0.5 break-words text-xs text-muted">
-        {dueDetailLines(view.evaluation).join(" · ")}
+        {dueDetailLines(view.evaluation, "brackets").map((line) => (
+          <span key={line} className="block">
+            {line}
+          </span>
+        ))}
       </p>
     </li>
   );
-}
-
-function historyLabel(entry: HistoryEntry): string {
-  if (entry.kind === "event") {
-    const [first, ...rest] = entry.event.workItems;
-    return `${first?.description ?? "Service event"}${rest.length ? ` +${rest.length}` : ""}`;
-  }
-  return `${entry.expense.description ?? expenseCategoryLabel(entry.expense.category)} · ${formatEuroCents(entry.expense.amountCents)}`;
 }
 
 /*
@@ -91,11 +85,15 @@ export function OverviewActionItemsCard({ summary }: { summary: OverviewMaintena
           <li key={item.id} data-testid="overview-action-item" className="flex min-w-0 gap-2">
             <span className="min-w-0 flex-1">
               <span className="block break-words font-medium">{item.title}</span>
-              <span className="block text-xs text-muted">
-                {ACTION_ITEM_KIND_LABEL[item.kind]}
-                {item.status === "in_progress" ? " · In progress" : ""}
-                {item.deadlineOn ? ` · deadline ${formatCalendarDate(item.deadlineOn)}` : ""}
-              </span>
+              <span className="block text-xs text-muted">{ACTION_ITEM_KIND_LABEL[item.kind]}</span>
+              {item.status === "in_progress" ? (
+                <span className="block text-xs text-muted">In progress</span>
+              ) : null}
+              {item.deadlineOn ? (
+                <span className="block text-xs text-muted">
+                  Deadline {formatCalendarDate(item.deadlineOn)}
+                </span>
+              ) : null}
             </span>
             <PriorityBadge priority={item.priority} className="self-start" />
           </li>
@@ -108,29 +106,48 @@ export function OverviewActionItemsCard({ summary }: { summary: OverviewMaintena
   );
 }
 
-export function OverviewHistoryCard({ summary }: { summary: OverviewMaintenanceSummary }) {
+/**
+ * The three newest timeline entries, one line each (M6 follow-up): date, title and the cost when
+ * known. The card spans the full width of the secondary grid; on narrow screens the title is
+ * truncated visually (the full title stays in the link text).
+ */
+export function OverviewHistoryCard({
+  summary,
+  className
+}: {
+  summary: OverviewMaintenanceSummary;
+  className?: string;
+}) {
   const { recentHistory } = summary;
   if (recentHistory.length === 0) return null;
   return (
-    <Card data-testid="overview-history" className="min-w-0 p-4">
+    <Card data-testid="overview-history" className={cn("min-w-0 p-4", className)}>
       <h2 className="flex items-center gap-2 text-sm font-semibold">
         <History className="size-4 text-accent" aria-hidden="true" />
         Recent history
       </h2>
-      <ul className="mt-2 space-y-1 text-sm">
-        {recentHistory.map((entry) => (
-          <li key={entry.key} className="min-w-0">
-            <Link
-              className="block min-h-11 py-1 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href={`/history?entry=${encodeURIComponent(entry.key)}`}
-            >
-              <span className="block text-xs text-muted">
-                {formatCalendarDate(entry.occurredOn)}
-              </span>
-              <span className="block break-words">{historyLabel(entry)}</span>
-            </Link>
-          </li>
-        ))}
+      <ul className="mt-1 divide-y divide-border/60 text-sm">
+        {recentHistory.map((entry) => {
+          const line = recentHistoryLine(entry);
+          return (
+            <li key={entry.key} className="min-w-0" data-testid="overview-history-entry">
+              <Link
+                className="flex min-h-11 min-w-0 items-center gap-3 py-1 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                href={`/history?entry=${encodeURIComponent(entry.key)}`}
+              >
+                <span className="min-w-[5.5rem] shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">
+                  {line.date}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{line.title}</span>
+                {line.cost ? (
+                  <span className="shrink-0 text-right tabular-nums text-foreground/90">
+                    {line.cost}
+                  </span>
+                ) : null}
+              </Link>
+            </li>
+          );
+        })}
       </ul>
       <Link className={linkClass} href="/history">
         View history

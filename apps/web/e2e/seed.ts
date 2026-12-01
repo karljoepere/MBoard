@@ -4,9 +4,11 @@ import {
   MaintenanceRepository,
   OdometerRepository,
   TelemetryRepository,
+  TireRepository,
   createDatabase
 } from "@mboard/db";
 
+import { localCalendarDate } from "@mboard/domain";
 import { randomUUID } from "node:crypto";
 
 import { runWorkerOnce } from "../../worker/src/index";
@@ -37,16 +39,19 @@ const accounts = [
   { email: "e2e-odometer-mobile@example.invalid", vehicle: true, bmwReading: true }
 ] as const;
 
-type OverviewFixture = "empty" | "manual" | "mock" | "disconnected" | "m5d";
+type OverviewFixture = "empty" | "manual" | "mock" | "disconnected" | "m5d" | "m6";
 const overviewAccounts = (["desktop", "tablet", "mobile"] as const).flatMap((project) =>
-  (["empty", "manual", "mock", "disconnected", "m5d"] as const).map((fixture: OverviewFixture) => ({
-    // The M5d account covers every M5d page with one sign-in per project (see seedM5dRecords).
-    email:
-      fixture === "m5d"
-        ? `e2e-m5d-${project}@example.invalid`
-        : `e2e-overview-${fixture}-${project}@example.invalid`,
-    fixture
-  }))
+  (["empty", "manual", "mock", "disconnected", "m5d", "m6"] as const).map(
+    (fixture: OverviewFixture) => ({
+      // The M5d account covers every M5d page with one sign-in per project (see seedM5dRecords);
+      // the M6 account is a mock-connected car without tire records (wheels-tires.spec.ts).
+      email:
+        fixture === "m5d" || fixture === "m6"
+          ? `e2e-${fixture}-${project}@example.invalid`
+          : `e2e-overview-${fixture}-${project}@example.invalid`,
+      fixture
+    })
+  )
 );
 
 const syntheticVehicle = {
@@ -120,11 +125,17 @@ async function seedOverviewFixtures() {
       await garage.create(ownerId, { ...syntheticVehicle, model: "Synthetic other car" });
     const vehicle = await garage.create(ownerId, {
       ...syntheticVehicle,
-      model: account.fixture === "m5d" ? "Synthetic M5d car" : "Synthetic M2",
+      model:
+        account.fixture === "m5d"
+          ? "Synthetic M5d car"
+          : account.fixture === "m6"
+            ? "Synthetic M6 car"
+            : "Synthetic M2",
       engine: "S55",
       fuelTankLiters: account.fixture === "manual" ? null : "52.00"
     });
     if (account.fixture === "m5d") await seedM5dRecords(ownerId, vehicle.id);
+    if (account.fixture === "m6") await seedM6Records(ownerId, vehicle.id);
     await odometer.addManual({
       ownerId,
       vehicleId: vehicle.id,
@@ -464,6 +475,7 @@ async function seedProvenanceFixtures() {
       amountPrecision: "exact",
       description: "Synthetic tyre set",
       eventId: null,
+      tireSetId: null,
       source: "owner_record",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -562,6 +574,7 @@ async function seedM5dRecords(ownerId: string, vehicleId: string) {
       amountPrecision: "exact",
       description: `Synthetic expense ${index + 1}`,
       eventId: null,
+      tireSetId: null,
       source: "app",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -668,6 +681,72 @@ async function seedUiPolishFixtures() {
   }
 }
 
+/**
+ * The M6 car's only record: the owner's own service event with an approximate odometer ten days
+ * before the run date, so the switch dialog offers it as the nearest known reading.
+ */
+async function seedM6Records(ownerId: string, vehicleId: string) {
+  const created = await new MaintenanceRepository(database.db).createEvent(ownerId, vehicleId, {
+    ownershipScope: "owner",
+    occurredOn: localCalendarDate(new Date(Date.now() - 10 * 24 * 60 * 60_000)),
+    occurredOnLatest: null,
+    odometerKm: 64_500,
+    odometerPrecision: "approximate",
+    coverage: "none",
+    source: "app",
+    sourceReference: null,
+    performer: "Synthetic Kungla",
+    notes: null,
+    workItems: [{ description: "Synthetic alignment check", scheduleId: null, performed: true }],
+    idempotencyKey: randomUUID(),
+    expense: null
+  });
+  if (!created.ok) throw new Error("Synthetic M6 service event could not be created.");
+}
+
+const m6OtherAccounts = (["desktop", "tablet", "mobile"] as const).map((project) => ({
+  email: `e2e-m6-other-${project}@example.invalid`
+}));
+
+/** A second synthetic M6 owner with wheels and a tire set, for forged-identifier checks. */
+async function seedTireFixtures() {
+  const garage = new GarageRepository(database.db);
+  const tires = new TireRepository(database.db);
+  for (const account of m6OtherAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const vehicle = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M6 other car"
+    });
+    const wheels = await tires.createWheelSet(ownerId, vehicle.id, {
+      brand: "Synthetic",
+      model: "Other wheels",
+      front: { diameterIn: 18, widthIn: 9, offsetMm: 30 },
+      rear: { diameterIn: 18, widthIn: 9, offsetMm: 30 },
+      frontSpacerMm: 0,
+      rearSpacerMm: 0,
+      notes: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!wheels.ok) throw new Error("Synthetic M6 wheels could not be created.");
+    const set = await tires.createTireSet(ownerId, vehicle.id, {
+      brand: "Synthetic",
+      model: "Other tires",
+      type: "summer",
+      front: { widthMm: 245, aspectRatio: 40, rimDiameterIn: 18, marking: null },
+      rear: { widthMm: 245, aspectRatio: 40, rimDiameterIn: 18, marking: null },
+      wheelSetId: wheels.value.record.id,
+      distanceBefore: { kind: "new", km: 0 },
+      notes: null,
+      idempotencyKey: randomUUID(),
+      detachWheelsFromOtherSet: false,
+      mount: null,
+      today: "2026-01-01"
+    });
+    if (!set.ok) throw new Error("Synthetic M6 tire set could not be created.");
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -707,6 +786,7 @@ async function main() {
     await seedAttachmentFixtures();
     await seedProvenanceFixtures();
     await seedUiPolishFixtures();
+    await seedTireFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

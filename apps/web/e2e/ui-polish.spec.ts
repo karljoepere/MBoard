@@ -466,17 +466,27 @@ test("Maintenance: Issues and Tasks, priority order, badges and keyboard-expanda
   await checkWidths(page, testInfo, "actions");
 });
 
-test("Overview: Maintenance, Open action items, Recent history, then 12 V battery", async ({
+test("Overview: Next service | Open action items, then Recent history at full width", async ({
   page
 }, testInfo) => {
   await page.goto("/");
-  await expect(page.getByTestId("battery-section")).toBeVisible();
+  // M6 follow-up: the 12 V battery is a primary card, no longer in the secondary grid.
+  await expect(
+    page.getByTestId("primary-metrics").getByRole("region", { name: "12 V battery" })
+  ).toBeVisible();
   await expectSecondaryGrid(page, testInfo, [
     "overview-maintenance",
     "overview-action-items",
-    "overview-history",
-    "battery-section"
+    "overview-history"
   ]);
+  // Recent history: one line per entry (date, title, cost when known).
+  const entries = page.getByTestId("overview-history-entry");
+  expect(await entries.count()).toBeGreaterThan(0);
+  for (const entry of await entries.all()) {
+    const link = entry.getByRole("link");
+    const box = await link.boundingBox();
+    expect(box?.height ?? 0).toBeLessThanOrEqual(48);
+  }
   // The top three open items (priority, then deadline), each with the shared priority badge.
   const items = page.getByTestId("overview-action-item");
   await expect(items).toHaveCount(3);
@@ -491,8 +501,9 @@ test("Overview: Maintenance, Open action items, Recent history, then 12 V batter
   await expect(items.first()).not.toContainText("High priority");
   // Measurement ages: relative while newer than seven days, otherwise the date; the exact
   // Tallinn time is the <time> tooltip and in the screen-reader text.
+  // M6: fuel and range share one card, so one age covers both when measured together.
   const times = page.getByTestId("primary-metrics").getByTestId("measurement-time");
-  expect(await times.count()).toBeGreaterThanOrEqual(3);
+  expect(await times.count()).toBeGreaterThanOrEqual(2);
   for (const time of await times.all()) {
     const dateTime = (await time.getAttribute("datetime")) ?? "";
     const age = Date.now() - new Date(dateTime).getTime();

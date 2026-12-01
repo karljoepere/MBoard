@@ -22,6 +22,8 @@ import {
   expenses,
   serviceEventAttachments,
   serviceEvents,
+  tireSetAttachments,
+  tireSets,
   vehicles
 } from "./schema";
 
@@ -70,7 +72,8 @@ async function lockActiveVehicle(
 const TARGET_LABEL: Record<AttachmentTargetKind, string> = {
   service_event: "service event",
   expense: "expense",
-  action_item: "action item"
+  action_item: "action item",
+  tire_set: "tire set"
 };
 
 async function audit(
@@ -146,6 +149,21 @@ async function lockTarget(
         .limit(1);
       return Boolean(row);
     }
+    case "tire_set": {
+      const [row] = await tx
+        .select({ id: tireSets.id })
+        .from(tireSets)
+        .where(
+          and(
+            eq(tireSets.ownerId, ownerId),
+            eq(tireSets.vehicleId, vehicleId),
+            eq(tireSets.id, target.id)
+          )
+        )
+        .for("share")
+        .limit(1);
+      return Boolean(row);
+    }
   }
 }
 
@@ -186,6 +204,16 @@ async function insertLink(
             .values({ ...common, actionItemId: target.id })
             .onConflictDoNothing()
             .returning({ id: actionItemAttachments.attachmentId })
+        ).length > 0
+      );
+    case "tire_set":
+      return (
+        (
+          await tx
+            .insert(tireSetAttachments)
+            .values({ ...common, tireSetId: target.id })
+            .onConflictDoNothing()
+            .returning({ id: tireSetAttachments.attachmentId })
         ).length > 0
       );
   }
@@ -244,6 +272,20 @@ async function deleteLinks(
           )
           .returning({ attachmentId: actionItemAttachments.attachmentId })
       ).map((row) => row.attachmentId);
+    case "tire_set":
+      return (
+        await tx
+          .delete(tireSetAttachments)
+          .where(
+            and(
+              eq(tireSetAttachments.ownerId, ownerId),
+              eq(tireSetAttachments.vehicleId, vehicleId),
+              inArray(tireSetAttachments.tireSetId, [...targetIds]),
+              attachmentId ? eq(tireSetAttachments.attachmentId, attachmentId) : undefined
+            )
+          )
+          .returning({ attachmentId: tireSetAttachments.attachmentId })
+      ).map((row) => row.attachmentId);
   }
 }
 
@@ -299,9 +341,21 @@ async function linksOf(
       )
     )
     .orderBy(asc(actionItemAttachments.createdAt));
+  const tireRows = await tx
+    .select({ attachmentId: tireSetAttachments.attachmentId, id: tireSetAttachments.tireSetId })
+    .from(tireSetAttachments)
+    .where(
+      and(
+        eq(tireSetAttachments.ownerId, ownerId),
+        eq(tireSetAttachments.vehicleId, vehicleId),
+        ids ? inArray(tireSetAttachments.attachmentId, ids) : undefined
+      )
+    )
+    .orderBy(asc(tireSetAttachments.createdAt));
   for (const row of events) add(row.attachmentId, { kind: "service_event", id: row.id });
   for (const row of expenseRows) add(row.attachmentId, { kind: "expense", id: row.id });
   for (const row of items) add(row.attachmentId, { kind: "action_item", id: row.id });
+  for (const row of tireRows) add(row.attachmentId, { kind: "tire_set", id: row.id });
   return links;
 }
 
@@ -387,7 +441,7 @@ export async function detachRecordsInTransaction(
   if (affected.length === 0) return { ok: true, removedLinks: 0, removedStorageKeys: [] };
   const locked = await attachmentRows(tx, ownerId, vehicleId, affected);
   let removedLinks = 0;
-  for (const kind of ["service_event", "expense", "action_item"] as const)
+  for (const kind of ["service_event", "expense", "action_item", "tire_set"] as const)
     removedLinks += (await deleteLinks(tx, ownerId, vehicleId, kind, idsOf(kind), null)).length;
   const remaining = await linksOf(
     tx,
@@ -422,10 +476,11 @@ async function linksOfTargets(
 ): Promise<string[]> {
   const idsOf = (kind: AttachmentTargetKind) =>
     targets.filter((target) => target.kind === kind).map((target) => target.id);
-  const [events, expenseIds, items] = [
+  const [events, expenseIds, items, tires] = [
     idsOf("service_event"),
     idsOf("expense"),
-    idsOf("action_item")
+    idsOf("action_item"),
+    idsOf("tire_set")
   ];
   const rows = [
     events.length
@@ -461,6 +516,18 @@ async function linksOfTargets(
               eq(actionItemAttachments.ownerId, ownerId),
               eq(actionItemAttachments.vehicleId, vehicleId),
               inArray(actionItemAttachments.actionItemId, items)
+            )
+          )
+      : [],
+    tires.length
+      ? await tx
+          .select({ id: tireSetAttachments.attachmentId })
+          .from(tireSetAttachments)
+          .where(
+            and(
+              eq(tireSetAttachments.ownerId, ownerId),
+              eq(tireSetAttachments.vehicleId, vehicleId),
+              inArray(tireSetAttachments.tireSetId, tires)
             )
           )
       : []

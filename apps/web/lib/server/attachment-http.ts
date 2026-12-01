@@ -152,6 +152,10 @@ const ATTACHMENT_ERRORS: Record<
     status: 415,
     message: "Only PDF, JPEG, PNG and WebP files can be attached."
   },
+  image_required: {
+    status: 415,
+    message: "Tire set photos must be JPEG, PNG or WebP images."
+  },
   invalid_pdf: { status: 415, message: "The file is not a valid PDF." },
   invalid_image: { status: 415, message: "The image could not be read." },
   image_dimensions_too_large: {

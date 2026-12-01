@@ -20,12 +20,13 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M4 — Overview | Approved and merged through [PR #5](https://github.com/karljoepere/MBoard/pull/5); line-ending normalization chore merged through [PR #6](https://github.com/karljoepere/MBoard/pull/6) | `710e2db7634fc630bf4737fc342531d9626305ae` |
 | M5a — Maintenance & History core | Approved and merged through [PR #7](https://github.com/karljoepere/MBoard/pull/7) (feature `2bd1c45`, review corrections `9b2ca85`, layout polish `f628ea2`) | `4e80c18e9bb8ec064a712fede7765006b9157713` |
 | M5b — private file storage and attachments | Approved and merged through [PR #8](https://github.com/karljoepere/MBoard/pull/8) (feature `f1f4b99`, sign-in form follow-up `b20bbf8`) | `d5c0fcbfef4ea669dcecd0d1aa751ac95de2bb02` |
-| M5c — history provenance, precision and one-off import | Approved and merged through [PR #9](https://github.com/karljoepere/MBoard/pull/9) (feature `9ea6a2d`) | Current `main` `9bd7a28965f21a6664abeac966d6f1451df626b5` |
-| M5d — UI polish (History, Maintenance action items, Overview order, My Garage) | Implemented on `feat/m5d-ui-polish` from `9bd7a28`; awaiting owner review | See `docs/PROGRESS.md` |
+| M5c — history provenance, precision and one-off import | Approved and merged through [PR #9](https://github.com/karljoepere/MBoard/pull/9) (feature `9ea6a2d`) | `9bd7a28965f21a6664abeac966d6f1451df626b5` |
+| M5d — UI polish (History, Maintenance action items, Overview order, My Garage) | Approved and merged through [PR #10](https://github.com/karljoepere/MBoard/pull/10) (feature `fc327cd`) | Current `main` `c827c6f80fe03a1ee285f7c4d4fed2ada7776edf` |
+| M6 — Wheels & Tires | Implemented on `feat/m6-wheels-tires` from `c827c6f`; awaiting owner review | See `docs/PROGRESS.md` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
-All eleven routes exist. Overview (M4), the Maintenance and History core (M5a) and private attachments (M5b) are complete; M5c adds history provenance/precision/ownership and the one-off history import CLI (merged); M5d polishes History, Maintenance action items, the Overview order and My Garage (pending review). Tires, fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
+All eleven routes exist. Overview (M4), the Maintenance and History core (M5a), private attachments (M5b), history provenance and the one-off import (M5c) and the UI polish (M5d) are complete and merged; M6 adds wheels, tire sets, usage periods and the Wheels & Tires page (pending review). Fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
 
 The successful M3 GitHub Actions run is [46151222176](https://github.com/karljoepere/MBoard/actions/runs/46151222176).
 
@@ -47,7 +48,7 @@ Direct versions are pinned in tracked manifests and the lockfile. The establishe
 
 Server services derive `ownerId` from the authenticated principal. Repositories combine explicit owner predicates, composite tenant keys, transaction-local RLS context, and scoped worker privileges. The migration owner is never an application runtime. Database claims, generation leases, token-version compare-and-swap, and connection-first locking coordinate work without Redis.
 
-Migrations `0000` through `0011` in `packages/db/migrations` are applied history (`0011_m5b_attachments` was applied to development during M5b); M5c adds forward migration `0012_m5c_history_provenance` (see `docs/PROGRESS.md` for its development application status). Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
+Migrations `0000` through `0012` in `packages/db/migrations` are applied history (see `docs/PROGRESS.md` for development application status); M6 adds forward migration `0013_m6_wheels_tires`, applied to `mboard_dev` with owner approval on 2026-12-01. Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
 
 ## D. Local development environment
 
@@ -155,7 +156,7 @@ Reference map:
 - `docs/WORKFLOWS.md`: user interaction flows.
 - `docs/ROADMAP.md`: milestone boundaries and sequencing.
 - `docs/SECURITY.md`: tenant, auth, privacy, provider, and deployment boundaries.
-- `docs/adr/ADR-010` through `ADR-017`: implemented architecture decisions (ADR-015: maintenance and history model; ADR-016: file storage and attachments; ADR-017: history provenance, precision, ownership and the one-off import).
+- `docs/adr/ADR-010` through `ADR-018`: implemented architecture decisions (ADR-015: maintenance and history model; ADR-016: file storage and attachments; ADR-017: history provenance, precision, ownership and the one-off import; ADR-018: wheels, tire sets, usage periods, distance states and the Overview primary cards).
 - `docs/IMPORT_FORMAT.md`: the history import file format (version 1) with a synthetic example.
 
 ## J. Milestone 4 — Overview
@@ -191,7 +192,11 @@ M5c was approved and merged through PR #9 (baseline `9bd7a28`), implemented per 
 
 ## J5. Milestone 5d — UI polish
 
-M5d is implemented on `feat/m5d-ui-polish` (from `9bd7a28`) and awaits owner review. It adds no migration and no dependency. History gains equal-height list/detail panes that fill the viewport from 1024 px and scroll independently, 20-entry keyset pagination with "Show more" through the new read-only `GET /api/v1/vehicles/{vehicleId}/history` (cursor = opaque sort key; costs, count and version always over the full filtered set), sticky year headings, performer-led event rows, two-line titles and deep links beyond the loaded list. Maintenance shows Issues and Tasks as separate lists (columns from 1024 px, a switch below) sorted priority → deadline → newest, with compact rows that expand in place and AA-contrast `priority-*` badge tokens, also used on Overview. The Overview secondary order is Maintenance, Open action items, Recent history, 12 V battery. My Garage lists vehicles first and opens "Add vehicle" inline. Owner-approved follow-ups add a test-only sign-in rate-limit override (`MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX`, APP_ENV=test only), the AA-safe `danger`/`danger-strong` red split, a global pointer cursor for enabled buttons, the logo link to Overview and the seven-day measurement-age rule with `<time>` tooltips. See UI_SPECIFICATION §01–§03 and §11, DESIGN_SYSTEM, API, DECISIONS (M5d) and `docs/PROGRESS.md`.
+M5d was approved and merged through PR #10 (baseline `c827c6f`). It adds no migration and no dependency. History gains equal-height list/detail panes that fill the viewport from 1024 px and scroll independently, 20-entry keyset pagination with "Show more" through the new read-only `GET /api/v1/vehicles/{vehicleId}/history` (cursor = opaque sort key; costs, count and version always over the full filtered set), sticky year headings, performer-led event rows, two-line titles and deep links beyond the loaded list. Maintenance shows Issues and Tasks as separate lists (columns from 1024 px, a switch below) sorted priority → deadline → newest, with compact rows that expand in place and AA-contrast `priority-*` badge tokens, also used on Overview. The Overview secondary order is Maintenance, Open action items, Recent history, 12 V battery. My Garage lists vehicles first and opens "Add vehicle" inline. Owner-approved follow-ups add a test-only sign-in rate-limit override (`MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX`, APP_ENV=test only), the AA-safe `danger`/`danger-strong` red split, a global pointer cursor for enabled buttons, the logo link to Overview and the seven-day measurement-age rule with `<time>` tooltips. See UI_SPECIFICATION §01–§03 and §11, DESIGN_SYSTEM, API, DECISIONS (M5d) and `docs/PROGRESS.md`.
+
+## J6. Milestone 6 — Wheels & Tires
+
+M6 is implemented on `feat/m6-wheels-tires` (from `c827c6f`) and awaits owner review. Owner-approved model (1 Dec 2026, ADR-018): wheels and tires are separate records and distance follows the tire set. Forward migration `0013_m6_wheels_tires` adds `wheel_sets`, `tire_sets`, `tire_usage_periods` (wheel snapshot, exact/month dates, exact/approximate km, one open period per vehicle) and `tire_set_attachments` with forced RLS, web grants and no worker grant, plus `expenses.tire_set_id`. The domain adds `tires.ts` (distance states, placement, nearest reading) and `TireService`; `TireRepository` serializes a vehicle's tire mutations with an advisory lock (no exclusion constraint; `btree_gist` is not installed). The web app adds the Wheels & Tires page, switch/change-wheels/tire-set/wheel/period dialogs, the Tire switch quick action, the expense form's Tire set, and the Overview primary cards Odometer, Fuel (with range) and Current tire setup without " · " separators. No dependency was added. The owner enters the real tire sets by hand; nothing owner-specific is seeded or used in tests. See UI_SPECIFICATION §04, BUSINESS_LOGIC (Tires), WORKFLOWS, API, DATABASE_SCHEMA, DESIGN_SYSTEM, TESTING, DECISIONS (M6) and `docs/PROGRESS.md`.
 
 ## K. Remaining roadmap
 
@@ -199,8 +204,8 @@ M5d is implemented on `feat/m5d-ui-polish` (from `9bd7a28`) and awaits owner rev
 - M5a: maintenance catalogue/custom types, schedules with baseline, computed-on-read due status, service events, work items, expenses, action items, History, Overview sections, quick actions and the VIN policy (merged).
 - M5b: private file storage and attachments on events, expenses and action items (merged).
 - M5c: history provenance, precision, ownership and the one-off owner-run history import (merged). CBS UI is deferred until descriptor data is verified; reminder delivery is M11.
-- M5d: UI polish of History, Maintenance action items, the Overview order and My Garage (implemented, pending review).
-- M6: tire sets, usage periods, switching, and known/unknown mileage coverage.
+- M5d: UI polish of History, Maintenance action items, the Overview order and My Garage (merged).
+- M6: wheels, tire sets, usage periods, switching, change wheels and known/unknown distance (implemented, pending review).
 - M7: manual fuel records, candidate matching/deduplication, consumption, and a separately verified price-provider/logo strategy.
 - M8: coverage-aware statistics and expenses derived from canonical records.
 - M9: modifications and track days with flexible fields, snapshots, optional timing, and rights-cleared map assets.

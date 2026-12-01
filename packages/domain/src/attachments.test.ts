@@ -11,6 +11,7 @@ import {
   quotaDecision,
   sanitizeDisplayName,
   storedFileRemover,
+  targetAcceptsKind,
   type AttachmentRecord,
   type AttachmentRepositoryPort,
   type FileStorage,
@@ -402,5 +403,83 @@ describe("AttachmentService", () => {
     vi.mocked(repository.find).mockResolvedValue(record("a", []));
     expect(await service.open(principal, "vehicle-a", "a")).toBeNull();
     expect(log).toHaveBeenCalledWith("attachment.file_missing");
+  });
+});
+
+describe("image-only targets (M6 follow-up: tire-set photos)", () => {
+  const jpeg = bytes(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10);
+  const photo = {
+    kind: "image" as const,
+    mediaType: "image/webp" as const,
+    bytes: text("RIFF0000WEBP"),
+    displayName: "photo.webp",
+    sha256: "b".repeat(64)
+  };
+
+  it("accepts images on every target and PDFs everywhere except tire sets", () => {
+    for (const kind of ["service_event", "expense", "action_item", "tire_set"] as const)
+      expect(targetAcceptsKind(kind, "image")).toBe(true);
+    expect(targetAcceptsKind("service_event", "document")).toBe(true);
+    expect(targetAcceptsKind("expense", "document")).toBe(true);
+    expect(targetAcceptsKind("action_item", "document")).toBe(true);
+    expect(targetAcceptsKind("tire_set", "document")).toBe(false);
+  });
+
+  it("refuses a PDF upload for a tire set before processing or storage", async () => {
+    const { service, processor, storage } = setup({});
+    expect(
+      await service.upload(principal, "vehicle-a", {
+        ...upload,
+        target: { kind: "tire_set", id: "t1" }
+      })
+    ).toEqual({ ok: false, error: "image_required" });
+    expect(processor.process).not.toHaveBeenCalled();
+    expect(storage.put).not.toHaveBeenCalled();
+  });
+
+  it("still accepts a PDF for the M5b targets and an image for a tire set", async () => {
+    for (const kind of ["service_event", "expense", "action_item"] as const) {
+      const { service } = setup({});
+      expect(
+        (await service.upload(principal, "vehicle-a", { ...upload, target: { kind, id: "r1" } })).ok
+      ).toBe(true);
+    }
+    const images = setup({ processed: { ok: true, value: photo } });
+    const result = await images.service.upload(principal, "vehicle-a", {
+      target: { kind: "tire_set", id: "t1" },
+      originalName: "photo.jpg",
+      bytes: jpeg
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("refuses linking an existing PDF to a tire set and allows an existing image", async () => {
+    const { service, repository } = setup({});
+    vi.mocked(repository.find).mockResolvedValueOnce(record("pdf", []));
+    expect(
+      await service.link(principal, "vehicle-a", "pdf", { kind: "tire_set", id: "t1" })
+    ).toEqual({ ok: false, error: "image_required" });
+    expect(repository.link).not.toHaveBeenCalled();
+    vi.mocked(repository.find).mockResolvedValueOnce({
+      ...record("img", []),
+      kind: "image",
+      mediaType: "image/webp"
+    });
+    vi.mocked(repository.link).mockResolvedValueOnce({
+      ok: true,
+      value: { record: record("img", []), created: true }
+    });
+    expect(
+      (await service.link(principal, "vehicle-a", "img", { kind: "tire_set", id: "t1" })).ok
+    ).toBe(true);
+    // A PDF may still be linked to the other targets.
+    vi.mocked(repository.find).mockResolvedValueOnce(record("pdf", []));
+    vi.mocked(repository.link).mockResolvedValueOnce({
+      ok: true,
+      value: { record: record("pdf", []), created: true }
+    });
+    expect(
+      (await service.link(principal, "vehicle-a", "pdf", { kind: "expense", id: "x1" })).ok
+    ).toBe(true);
   });
 });

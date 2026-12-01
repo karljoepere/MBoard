@@ -5,3 +5,5 @@ export * from "./maintenance";
 export * from "./maintenance-service";
 export * from "./attachments";
 export * from "./history-import";
+export * from "./tires";
+export * from "./tire-service";

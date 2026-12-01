@@ -114,6 +114,8 @@ export type ExpenseFields = {
   amountPrecision: RecordPrecision;
   description: string | null;
   eventId: string | null;
+  /** Optional tire set of the vehicle (M6); `null` = none. */
+  tireSetId: string | null;
 };
 
 export type ExpenseCreateInput = ExpenseFields & RecordProvenance & { idempotencyKey: string };
@@ -137,6 +139,8 @@ export type MaintenanceErrorCode =
   | "invalid_schedule"
   | "invalid_custom_type"
   | "invalid_event"
+  /** The linked tire set is not this vehicle's (M6). */
+  | "invalid_tire_set"
   | "duplicate_active_schedule"
   | "idempotency_conflict"
   | "linked_expenses_confirmation_required"

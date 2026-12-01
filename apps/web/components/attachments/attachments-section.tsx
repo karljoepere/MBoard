@@ -15,6 +15,7 @@ import {
 } from "@/lib/attachment-presentation";
 import {
   ATTACHMENT_ACCEPT,
+  IMAGE_ACCEPT,
   precheckFile,
   uploadAttachment,
   type UploadUsage
@@ -239,7 +240,9 @@ export function AttachmentsSection({
   recordLabel,
   headingLevel = 3,
   collapsible = false,
-  id
+  id,
+  title = "Attachments",
+  imagesOnly = false
 }: {
   vehicleId: string;
   data: AttachmentPanelData;
@@ -248,6 +251,10 @@ export function AttachmentsSection({
   headingLevel?: 2 | 3 | 4;
   collapsible?: boolean;
   id?: string;
+  /** The section heading (M6: "Photos" on tire sets). */
+  title?: string;
+  /** Images only (JPEG, PNG, WebP), for tire-set photos; the server enforces the same rule. */
+  imagesOnly?: boolean;
 }) {
   const router = useRouter();
   const inputId = useId();
@@ -309,7 +316,7 @@ export function AttachmentsSection({
           ref={input}
           id={inputId}
           type="file"
-          accept={ATTACHMENT_ACCEPT}
+          accept={imagesOnly ? IMAGE_ACCEPT : ATTACHMENT_ACCEPT}
           className="sr-only"
           tabIndex={-1}
           aria-label={`Attach file to ${recordLabel}`}
@@ -338,7 +345,8 @@ export function AttachmentsSection({
         />
       </div>
       <p className="mt-2 text-xs text-muted" data-testid="attachment-usage">
-        PDF, JPEG, PNG or WebP up to 20 MB · {usageLine(usage.usedBytes, usage.quotaBytes)}
+        {imagesOnly ? "JPEG, PNG or WebP" : "PDF, JPEG, PNG or WebP"} up to 20 MB ·{" "}
+        {usageLine(usage.usedBytes, usage.quotaBytes)}
       </p>
       <div
         id={statusId}
@@ -385,7 +393,7 @@ export function AttachmentsSection({
       >
         <summary className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-accent">
           <Paperclip className="size-4" aria-hidden="true" />
-          Attachments ({count})
+          {title} ({count})
         </summary>
         {body}
       </details>
@@ -393,11 +401,11 @@ export function AttachmentsSection({
   return (
     <section
       className="mt-4"
-      aria-label={`Attachments of ${recordLabel}`}
+      aria-label={`${title} of ${recordLabel}`}
       data-testid="attachments-section"
       {...(id ? { id } : {})}
     >
-      <Heading className="text-sm font-semibold">Attachments</Heading>
+      <Heading className="text-sm font-semibold">{title}</Heading>
       {body}
     </section>
   );

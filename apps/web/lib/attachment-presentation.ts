@@ -44,6 +44,8 @@ export function uploadErrorMessage(
       return "HEIC isn't supported — please export the photo as JPEG";
     case "unsupported_file_type":
       return "This file type isn't supported. Attach a PDF, JPEG, PNG or WebP file.";
+    case "image_required":
+      return "Photos must be images. Attach a JPEG, PNG or WebP file.";
     case "invalid_pdf":
       return "This file isn't a valid PDF.";
     case "invalid_image":

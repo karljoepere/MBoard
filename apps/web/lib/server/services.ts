@@ -6,6 +6,7 @@ import {
   BmwService,
   MaintenanceService,
   OverviewService,
+  TireService,
   VehicleService,
   storedFileRemover,
   type AttachmentLogger
@@ -17,7 +18,8 @@ import {
   MaintenanceRepository,
   OdometerRepository,
   OverviewReadRepository,
-  TelemetryRepository
+  TelemetryRepository,
+  TireRepository
 } from "@mboard/db";
 import { LocalFileStorage } from "@mboard/integrations";
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
@@ -44,12 +46,22 @@ export const overviewService = new OverviewService(
   new OverviewReadRepository(database.db)
 );
 
+const maintenanceRepository = new MaintenanceRepository(database.db);
+
 export const maintenanceService = new MaintenanceService(
   garageRepository,
   odometerRepository,
-  new MaintenanceRepository(database.db),
+  maintenanceRepository,
   undefined,
   storedFileRemover(fileStorage, logAttachmentEvent)
+);
+
+/** Milestone 6: wheels, tire sets and usage periods. */
+export const tireService = new TireService(
+  garageRepository,
+  odometerRepository,
+  new TireRepository(database.db),
+  (ownerId, vehicleId) => maintenanceRepository.listEvents(ownerId, vehicleId)
 );
 
 export const attachmentService = new AttachmentService(

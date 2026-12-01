@@ -103,6 +103,35 @@ export function historyRowView(entry: HistoryRowSource): HistoryRowView {
   };
 }
 
+/**
+ * The cost of a timeline entry when it is known (M6 follow-up, Overview "Recent history"): an
+ * expense's amount, or the sum of an event's linked expenses when every amount is known ("≈" when
+ * any is approximate). `null` when there is no cost or any amount is unknown, so a partial sum is
+ * never shown as the cost.
+ */
+export function historyEntryCost(entry: HistoryRowSource): string | null {
+  const amounts =
+    entry.kind === "event"
+      ? entry.event.expenses
+      : [
+          { amountCents: entry.expense.amountCents, amountPrecision: entry.expense.amountPrecision }
+        ];
+  if (amounts.length === 0 || amounts.some((amount) => amount.amountCents === null)) return null;
+  const cents = amounts.reduce((sum, amount) => sum + (amount.amountCents ?? 0), 0);
+  const approximate = amounts.some((amount) => amount.amountPrecision === "approximate");
+  return formatEuroCentsWithPrecision(cents, approximate ? "approximate" : "exact");
+}
+
+/** One Overview "Recent history" line: date, title and the cost when known. */
+export function recentHistoryLine(entry: HistoryRowSource): {
+  date: string;
+  title: string;
+  cost: string | null;
+} {
+  const view = historyRowView(entry);
+  return { date: view.date, title: view.title, cost: historyEntryCost(entry) };
+}
+
 export type HistoryYearGroup<T> = { year: string; rows: T[] };
 
 /**

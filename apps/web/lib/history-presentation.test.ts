@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   groupHistoryByYear,
   historyApiPath,
+  historyEntryCost,
   historyHref,
   historyLoadedAnnouncement,
   historyRowMeta,
   historyRowView,
   historyShownLine,
   historyYear,
+  recentHistoryLine,
   type HistoryRowSource
 } from "./history-presentation";
 
@@ -195,5 +197,56 @@ describe("History URLs and announcements (M5d)", () => {
     expect(historyLoadedAnnouncement(0, 20, 20)).toBe(
       "No more entries to load. Showing 20 of 20 entries."
     );
+  });
+});
+
+describe("Overview Recent history lines (M6 follow-up)", () => {
+  it("gives date, title and the cost when known", () => {
+    expect(recentHistoryLine(event())).toEqual({
+      date: "2 Mar 2026",
+      title: "Synthetic oil service",
+      cost: "€448.00"
+    });
+    expect(recentHistoryLine(expense({ description: "Synthetic tire fitting" }))).toEqual({
+      date: "5 Jan 2026",
+      title: "Synthetic tire fitting",
+      cost: "€800.00"
+    });
+  });
+
+  it("sums an event's expenses only when every amount is known, with ≈ when any is approximate", () => {
+    expect(
+      historyEntryCost(
+        event({
+          expenses: [
+            { amountCents: 10_000, amountPrecision: "exact" },
+            { amountCents: 5_050, amountPrecision: "approximate" }
+          ]
+        })
+      )
+    ).toBe("≈€150.50");
+    expect(
+      historyEntryCost(
+        event({
+          expenses: [
+            { amountCents: 10_000, amountPrecision: "exact" },
+            { amountCents: null, amountPrecision: "exact" }
+          ]
+        })
+      )
+    ).toBeNull();
+    expect(historyEntryCost(event({ expenses: [] }))).toBeNull();
+    expect(historyEntryCost(expense({ amountCents: null }))).toBeNull();
+    // A known €0.00 is a real amount, not unknown.
+    expect(historyEntryCost(expense({ amountCents: 0 }))).toBe("€0.00");
+  });
+
+  it("keeps date precision and never uses dot separators", () => {
+    const line = recentHistoryLine(
+      event({ occurredOn: "2024-12-01", occurredOnLatest: "2024-12-31", expenses: [] })
+    );
+    expect(line.date).toBe("Dec 2024");
+    expect(line.cost).toBeNull();
+    expect(Object.values(line).join("\n")).not.toContain(" · ");
   });
 });

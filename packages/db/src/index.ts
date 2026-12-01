@@ -11,3 +11,4 @@ export * from "./overview-repository";
 export * from "./schema";
 export * from "./maintenance-repository";
 export * from "./attachment-repository";
+export * from "./tire-repository";

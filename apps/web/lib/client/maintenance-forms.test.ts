@@ -166,7 +166,8 @@ describe("expense, schedule and action item request shaping", () => {
         amount: "",
         amountApproximate: false,
         description: "",
-        eventId: ""
+        eventId: "",
+        tireSetId: ""
       })
     ).toEqual({
       ok: true,
@@ -177,7 +178,8 @@ describe("expense, schedule and action item request shaping", () => {
         amountCents: null,
         amountPrecision: "exact",
         description: null,
-        eventId: null
+        eventId: null,
+        tireSetId: null
       }
     });
     expect(
@@ -189,9 +191,10 @@ describe("expense, schedule and action item request shaping", () => {
         amount: "10",
         amountApproximate: false,
         description: "",
-        eventId: "e1"
+        eventId: "e1",
+        tireSetId: "t1"
       })
-    ).toMatchObject({ ok: true, value: { amountCents: 1_000, eventId: "e1" } });
+    ).toMatchObject({ ok: true, value: { amountCents: 1_000, eventId: "e1", tireSetId: "t1" } });
   });
 
   it("requires at least one interval and keeps the baseline optional", () => {
@@ -421,10 +424,12 @@ describe("M5c form shaping", () => {
       amount: "10",
       amountApproximate: false,
       description: "",
-      eventId: ""
+      eventId: "",
+      tireSetId: ""
     };
     expect(expenseDetailsSet(expense)).toBe(false);
     expect(expenseDetailsSet({ ...expense, amountApproximate: true })).toBe(true);
+    expect(expenseDetailsSet({ ...expense, tireSetId: "t1" })).toBe(true);
     expect(
       expenseBody({
         ...expense,

@@ -16,6 +16,8 @@ export function accountEmail(
     | "m5c-history"
     | "m5d"
     | "m5d-other"
+    | "m6"
+    | "m6-other"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"
@@ -93,7 +95,17 @@ export async function expectSecondaryGrid(page: Page, testInfo: TestInfo, cardId
   const rows = new Map<number, typeof boxes>();
   for (const box of boxes) rows.set(box.y, [...(rows.get(box.y) ?? []), box]);
   if (desktop) {
-    expect(rows.size).toBe(Math.ceil(cardIds.length / 2));
+    // M6 follow-up: Recent history spans the full width on its own row; the other cards pair up.
+    const history = cardIds.includes("overview-history");
+    const paired = cardIds.length - Number(history);
+    expect(rows.size).toBe(Math.ceil(paired / 2) + Number(history));
+    if (history) {
+      const gridWidth = Math.round((await grid.boundingBox())?.width ?? 0);
+      const historyWidth = Math.round(
+        (await grid.getByTestId("overview-history").boundingBox())?.width ?? 0
+      );
+      expect(Math.abs(historyWidth - gridWidth)).toBeLessThanOrEqual(1);
+    }
     for (const row of rows.values()) {
       if (row.length < 2) continue;
       const [left, right] = row;
