@@ -16,7 +16,8 @@ import {
 import {
   ActionItemForm,
   ExpenseForm,
-  type EventChoice
+  type EventChoice,
+  type TireSetOption
 } from "@/components/maintenance/record-forms";
 import { vehicleApiPath } from "@/lib/client/maintenance-forms";
 import {
@@ -36,6 +37,8 @@ type LoadState =
       events: EventChoice[];
       /** Expenses can link only to owner-period events (M5c). */
       expenseEvents: EventChoice[];
+      /** M6: the vehicle's tire sets for the expense "Tire set" choice. */
+      tireSets: TireSetOption[];
     };
 
 /** Loads the selected vehicle's active schedules, latest odometer and events for a quick form. */
@@ -45,11 +48,14 @@ function useRecordContext(vehicleId: string): LoadState {
     let cancelled = false;
     void (async () => {
       try {
-        const [viewResponse, eventsResponse] = await Promise.all([
+        const [viewResponse, eventsResponse, tireSetsResponse] = await Promise.all([
           fetch(vehicleApiPath(vehicleId, "maintenance-schedules")),
-          fetch(vehicleApiPath(vehicleId, "service-events"))
+          fetch(vehicleApiPath(vehicleId, "service-events")),
+          fetch(vehicleApiPath(vehicleId, "tire-sets"))
         ]);
-        if (!viewResponse.ok || !eventsResponse.ok) throw new Error("load failed");
+        if (!viewResponse.ok || !eventsResponse.ok || !tireSetsResponse.ok)
+          throw new Error("load failed");
+        const tireSets = ((await tireSetsResponse.json()) as { data: TireSetOption[] }).data;
         const view = ((await viewResponse.json()) as { data: MaintenanceViewLike }).data;
         const events = (
           (await eventsResponse.json()) as {
@@ -67,7 +73,8 @@ function useRecordContext(vehicleId: string): LoadState {
             kind: "ready",
             context: logContextFromView(view),
             events: eventChoices(events),
-            expenseEvents: eventChoices(events.filter((event) => event.ownershipScope === "owner"))
+            expenseEvents: eventChoices(events.filter((event) => event.ownershipScope === "owner")),
+            tireSets
           });
       } catch {
         if (!cancelled)
@@ -140,6 +147,7 @@ function QuickRecordBody({
         vehicleId={vehicleId}
         today={state.context.today}
         events={state.expenseEvents}
+        tireSets={state.tireSets}
         onSaved={onSaved}
       />
     );

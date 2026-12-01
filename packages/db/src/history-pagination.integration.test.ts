@@ -113,6 +113,7 @@ async function createExpense(
     ...payment,
     description: null,
     eventId: null,
+    tireSetId: null,
     source: "app",
     sourceReference: null,
     idempotencyKey: randomUUID()

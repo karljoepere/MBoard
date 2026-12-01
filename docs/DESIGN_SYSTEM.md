@@ -44,3 +44,9 @@ Rule: `text-danger`/`border-danger` for text and outlines, `bg-danger-strong` fo
 ## Interaction cursor (M5d follow-up)
 
 One base-layer rule in `globals.css` gives enabled buttons and button-like controls the pointer cursor app-wide: `button` and `[role="button"]` unless `disabled` or `aria-disabled="true"`, `input` buttons and `summary` disclosures. Disabled controls keep their own cursor (the default, or `cursor-not-allowed` where a component sets it); utilities still override the base layer. Links keep the browser's pointer.
+
+## Wheels & Tires (M6)
+
+- **Type icons** (Lucide 1.80.0): Summer `Sun`, Winter – friction and Winter – studded `Snowflake` (the visible label tells them apart), All-season `SunSnow`, Track `Flag`, Other no icon (text only). An icon always has an accessible name and tooltip with the type label (`TireTypeIcon`, `role="img"`), and rows show the label next to it (`TireTypeBadge`), so meaning never depends on the icon or colour alone.
+- **Setup boxes:** a rounded bordered box per axle headed "Front"/"Rear" (small uppercase accent heading) with a two-column definition list whose labels (Tires, Wheels, Spacers) are always shown. From 768 px a decorative top-down car outline (`currentColor` strokes in the muted tone, `aria-hidden`) sits in a 7 rem column, the Front box aligned with its front axle and the Rear box with its rear axle; below 768 px the outline is hidden and the boxes stack Front first.
+- **No dots on Overview cards:** facts are separate lines; brackets join two values of the same quantity ("27 L (≈ 52 %)", "Next at 65,000 km (1,000 km remaining)").

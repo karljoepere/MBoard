@@ -14,6 +14,7 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { QuickRecordDialog, type QuickRecordKind } from "@/components/maintenance/quick-record";
+import { QuickTireSwitchDialog } from "@/components/tires/quick-switch";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -42,7 +43,6 @@ const recordActions = [
 
 const unavailableActions = [
   { icon: Fuel, label: "Add refuel", milestone: "Milestone 7" },
-  { icon: Repeat2, label: "Switch tire set", milestone: "Milestone 6" },
   { icon: Camera, label: "Add photo", milestone: "Milestone 10" }
 ] as const;
 
@@ -144,6 +144,8 @@ export function QuickActionsMenu({
   const [odometerSession, setOdometerSession] = useState(0);
   const [recordKind, setRecordKind] = useState<QuickRecordKind | null>(null);
   const [recordSession, setRecordSession] = useState(0);
+  const [tireOpen, setTireOpen] = useState(false);
+  const [tireSession, setTireSession] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Set while the menu closes to open a follow-up dialog, so focus moves there, not to the trigger.
   const openingOdometer = useRef(false);
@@ -220,6 +222,27 @@ export function QuickActionsMenu({
                 </span>
               </Button>
             ))}
+            <Button
+              type="button"
+              variant="subtle"
+              className="h-auto min-h-14 justify-start px-3 py-2 text-left"
+              disabled={vehicleId === null}
+              title={vehicleId === null ? "Add or select a vehicle first" : undefined}
+              onClick={() => {
+                openingOdometer.current = true;
+                setTireSession((session) => session + 1);
+                setMenuOpen(false);
+                setTireOpen(true);
+              }}
+            >
+              <Repeat2 className="size-5 shrink-0 text-accent" aria-hidden="true" />
+              <span>
+                <span className="block">Tire switch</span>
+                <span className="block text-[10px] font-normal text-muted">
+                  {vehicleId === null ? "Add or select a vehicle first" : "Mount another tire set"}
+                </span>
+              </span>
+            </Button>
             {unavailableActions.map(({ icon: Icon, label, milestone }) => (
               <Button
                 key={label}
@@ -258,6 +281,19 @@ export function QuickActionsMenu({
             <RecordOdometerForm key={odometerSession} vehicleId={vehicleId} />
           </SheetContent>
         </Sheet>
+      ) : null}
+      {vehicleId !== null ? (
+        <QuickTireSwitchDialog
+          open={tireOpen}
+          vehicleId={vehicleId}
+          session={tireSession}
+          onOpenChange={setTireOpen}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            openingOdometer.current = false;
+            triggerRef.current?.focus();
+          }}
+        />
       ) : null}
       {vehicleId !== null ? (
         <QuickRecordDialog

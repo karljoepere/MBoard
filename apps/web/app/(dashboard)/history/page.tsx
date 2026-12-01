@@ -23,6 +23,7 @@ import {
   ExpenseLauncher,
   LogMaintenanceLauncher
 } from "@/components/maintenance/launchers";
+import type { TireSetOption } from "@/components/maintenance/record-forms";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { attachmentPanel, filesDeletedWith } from "@/lib/attachment-context";
@@ -44,7 +45,12 @@ import {
 import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { parseHistoryFilter } from "@/lib/server/maintenance-validation";
 import { requirePrincipal } from "@/lib/server/session";
-import { attachmentService, maintenanceService, vehicleService } from "@/lib/server/services";
+import {
+  attachmentService,
+  maintenanceService,
+  tireService,
+  vehicleService
+} from "@/lib/server/services";
 import { cn } from "@/lib/utils";
 
 function expenseAmount(expense: ExpenseRecord): string {
@@ -69,6 +75,7 @@ function EventDetail({
   today,
   context,
   choices,
+  tireSets,
   listHref,
   files
 }: {
@@ -78,6 +85,7 @@ function EventDetail({
   today: string;
   context: ReturnType<typeof logContextFromView>;
   choices: ReturnType<typeof eventChoices>;
+  tireSets: TireSetOption[];
   listHref: string;
   files: VehicleAttachments;
 }) {
@@ -159,6 +167,7 @@ function EventDetail({
                     vehicleId={vehicleId}
                     today={today}
                     events={choices}
+                    tireSets={tireSets}
                     initial={{ id: expense.id, draft: expenseDraft(expense) }}
                     label="Edit expense"
                     variant="outline"
@@ -191,6 +200,7 @@ function EventDetail({
               vehicleId={vehicleId}
               today={today}
               events={choices}
+              tireSets={tireSets}
               initial={{
                 draft: {
                   occurredOn: event.occurredOn,
@@ -200,7 +210,8 @@ function EventDetail({
                   amount: "",
                   amountApproximate: false,
                   description: "",
-                  eventId: event.id
+                  eventId: event.id,
+                  tireSetId: ""
                 }
               }}
               label="Add expense to this event"
@@ -271,7 +282,7 @@ export default async function HistoryPage({
 
   const filter = parseHistoryFilter(params);
   const selectedKey = typeof params.entry === "string" ? params.entry : null;
-  const [history, view, allEvents, files] = await Promise.all([
+  const [history, view, allEvents, files, tireSets] = await Promise.all([
     maintenanceService.historyPage(
       principal,
       vehicle.id,
@@ -281,7 +292,8 @@ export default async function HistoryPage({
     ),
     maintenanceService.view(principal, vehicle.id),
     maintenanceService.events(principal, vehicle.id),
-    attachmentService.vehicleAttachments(principal, vehicle.id)
+    attachmentService.vehicleAttachments(principal, vehicle.id),
+    tireService.tireSetChoices(principal, vehicle.id)
   ]);
   if (!history || !view || !files) return null;
   // The deep-linked entry is found in the whole filtered timeline, even beyond the first page.
@@ -315,6 +327,7 @@ export default async function HistoryPage({
           vehicleId={vehicle.id}
           today={view.today}
           events={choices}
+          tireSets={tireSets}
           variant="outline"
           className={pageActionButtonClassName}
         />
@@ -469,6 +482,7 @@ export default async function HistoryPage({
                       today={view.today}
                       context={context}
                       choices={choices}
+                      tireSets={tireSets}
                       listHref={listHref}
                       files={files}
                     />
@@ -509,6 +523,7 @@ export default async function HistoryPage({
                           vehicleId={vehicle.id}
                           today={view.today}
                           events={choices}
+                          tireSets={tireSets}
                           initial={{
                             id: selected.expense.id,
                             draft: expenseDraft(selected.expense)

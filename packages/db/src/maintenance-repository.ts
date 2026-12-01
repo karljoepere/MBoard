@@ -35,6 +35,7 @@ import {
   maintenanceSchedules,
   serviceEventWorkItems,
   serviceEvents,
+  tireSets,
   vehicles
 } from "./schema";
 
@@ -132,7 +133,7 @@ function toScheduleRecord(row: ScheduleRow, customName: string | null): Maintena
 
 type ExpenseRow = typeof expenses.$inferSelect;
 
-function toExpenseRecord(row: ExpenseRow): ExpenseRecord {
+export function toExpenseRecord(row: ExpenseRow): ExpenseRecord {
   return {
     id: row.id,
     ownerId: row.ownerId,
@@ -144,6 +145,7 @@ function toExpenseRecord(row: ExpenseRow): ExpenseRecord {
     amountPrecision: row.amountPrecision,
     description: row.description,
     eventId: row.eventId,
+    tireSetId: row.tireSetId,
     source: row.source,
     sourceReference: row.sourceReference,
     createdAt: row.createdAt,
@@ -217,6 +219,9 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       // An expense on a previous-owner event, or an event with expenses becoming one (M5c).
       if (details.code === "23503" && details.constraint === "expenses_owner_event_scope_fk")
         return { ok: false, error: "previous_owner_costs" };
+      // M6: a tire set of another vehicle or owner (or one deleted meanwhile).
+      if (details.code === "23503" && details.constraint === "expenses_owner_tire_set_fk")
+        return { ok: false, error: "invalid_tire_set" };
       if (
         details.code === "23505" &&
         (details.constraint === "service_events_owner_idempotency_unique" ||
@@ -1015,6 +1020,29 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     return row.scope === "previous_owner" ? "previous_owner_costs" : null;
   }
 
+  /** M6: the tire set must be this vehicle's; share-locked so a concurrent delete waits. */
+  private async tireSetBelongs(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    tireSetId: string | null
+  ): Promise<boolean> {
+    if (tireSetId === null) return true;
+    const [row] = await tx
+      .select({ id: tireSets.id })
+      .from(tireSets)
+      .where(
+        and(
+          eq(tireSets.ownerId, ownerId),
+          eq(tireSets.vehicleId, vehicleId),
+          eq(tireSets.id, tireSetId)
+        )
+      )
+      .for("share")
+      .limit(1);
+    return Boolean(row);
+  }
+
   private async eventBelongs(
     tx: Transaction,
     ownerId: string,
@@ -1071,6 +1099,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         return { ok: false, error: "not_found" };
       const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
       if (eventError) return { ok: false, error: eventError };
+      if (!(await this.tireSetBelongs(tx, ownerId, vehicleId, input.tireSetId)))
+        return { ok: false, error: "invalid_tire_set" };
       const [row] = await tx
         .insert(expenses)
         .values({
@@ -1083,6 +1113,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
           amountPrecision: input.amountPrecision,
           description: input.description,
           eventId: input.eventId,
+          tireSetId: input.tireSetId,
           source: input.source,
           sourceReference: input.sourceReference,
           idempotencyKey: input.idempotencyKey
@@ -1130,6 +1161,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       if (!existing) return { ok: false, error: "not_found" };
       const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
       if (eventError) return { ok: false, error: eventError };
+      if (!(await this.tireSetBelongs(tx, ownerId, vehicleId, input.tireSetId)))
+        return { ok: false, error: "invalid_tire_set" };
       const [row] = await tx
         .update(expenses)
         .set({ ...input, updatedAt: new Date() })
@@ -1153,7 +1186,12 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
             ? "linked to an event"
             : "unlinked"
           : null,
-        existing.description !== input.description ? "description" : null
+        existing.description !== input.description ? "description" : null,
+        existing.tireSetId !== input.tireSetId
+          ? input.tireSetId
+            ? "linked to a tire set"
+            : "tire set unlinked"
+          : null
       ].filter((change): change is string => change !== null);
       await audit(tx, {
         ownerId,

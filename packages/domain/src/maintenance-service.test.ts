@@ -150,6 +150,7 @@ describe("MaintenanceService ownership", () => {
         amountPrecision: "exact",
         description: null,
         eventId: null,
+        tireSetId: null,
         source: "app",
         sourceReference: null,
         idempotencyKey: event.idempotencyKey
@@ -294,6 +295,7 @@ describe("MaintenanceService M5c field rules", () => {
         amountPrecision: "exact",
         description: null,
         eventId: null,
+        tireSetId: null,
         source: "app",
         sourceReference: null,
         idempotencyKey: event.idempotencyKey
@@ -307,7 +309,8 @@ describe("MaintenanceService M5c field rules", () => {
         amountCents: null,
         amountPrecision: "approximate",
         description: null,
-        eventId: null
+        eventId: null,
+        tireSetId: null
       })
     ).toEqual({ ok: false, error: "invalid_precision" });
     expect(spies.createEvent).not.toHaveBeenCalled();

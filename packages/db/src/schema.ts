@@ -999,6 +999,206 @@ export const serviceEventWorkItems = pgTable(
   ]
 );
 
+// ---------------------------------------------------------------------------------------------
+// Milestone 6: wheels and tires (defined before `expenses`, which may reference a tire set).
+// Wheels and tires are separate records; distance follows the tire set (ADR-018).
+
+export const tireType = pgEnum("tire_type", [
+  "summer",
+  "winter_friction",
+  "winter_studded",
+  "all_season",
+  "track",
+  "other"
+]);
+export const tireDistanceKind = pgEnum("tire_distance_kind", [
+  "new",
+  "exact",
+  "approximate",
+  "unknown"
+]);
+export const tireDatePrecision = pgEnum("tire_date_precision", ["exact", "month"]);
+
+/** Optional trimmed name part (brand/model), 1–60 characters. */
+function tireNameValid(column: AnyPgColumn) {
+  return sql`${column} is null or (length(${column}) between 1 and 60 and ${column} = btrim(${column}) and ${column} !~ '[[:cntrl:]]')`;
+}
+
+/** Rim diameter (in): 10–30 in 0.5 steps; width (in): 3–15 in 0.5 steps; offset ET −100…150 mm. */
+function wheelAxleChecks(
+  prefix: "front" | "rear",
+  diameter: AnyPgColumn,
+  width: AnyPgColumn,
+  offset: AnyPgColumn
+) {
+  return [
+    check(
+      `wheel_sets_${prefix}_diameter_valid`,
+      sql`${diameter} is null or (${diameter} between 10 and 30 and ${diameter} * 2 = floor(${diameter} * 2))`
+    ),
+    check(
+      `wheel_sets_${prefix}_width_valid`,
+      sql`${width} is null or (${width} between 3 and 15 and ${width} * 2 = floor(${width} * 2))`
+    ),
+    check(
+      `wheel_sets_${prefix}_offset_valid`,
+      sql`${offset} is null or ${offset} between -100 and 150`
+    )
+  ];
+}
+
+export const wheelSets = pgTable(
+  "wheel_sets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    brand: text("brand"),
+    model: text("model"),
+    frontDiameterIn: numeric("front_diameter_in", { precision: 3, scale: 1 }),
+    frontWidthIn: numeric("front_width_in", { precision: 3, scale: 1 }),
+    frontOffsetMm: integer("front_offset_mm"),
+    rearDiameterIn: numeric("rear_diameter_in", { precision: 3, scale: 1 }),
+    rearWidthIn: numeric("rear_width_in", { precision: 3, scale: 1 }),
+    rearOffsetMm: integer("rear_offset_mm"),
+    /** Spacer thickness per side; 0 means none. */
+    frontSpacerMm: integer("front_spacer_mm").default(0).notNull(),
+    rearSpacerMm: integer("rear_spacer_mm").default(0).notNull(),
+    notes: text("notes"),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    archivedAt: utcTimestamp("archived_at"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "wheel_sets_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("wheel_sets_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    unique("wheel_sets_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    check(
+      "wheel_sets_name_required",
+      sql`${table.brand} is not null or ${table.model} is not null`
+    ),
+    check("wheel_sets_brand_valid", tireNameValid(table.brand)),
+    check("wheel_sets_model_valid", tireNameValid(table.model)),
+    ...wheelAxleChecks("front", table.frontDiameterIn, table.frontWidthIn, table.frontOffsetMm),
+    ...wheelAxleChecks("rear", table.rearDiameterIn, table.rearWidthIn, table.rearOffsetMm),
+    check(
+      "wheel_sets_spacers_valid",
+      sql`${table.frontSpacerMm} between 0 and 50 and ${table.rearSpacerMm} between 0 and 50`
+    ),
+    check(
+      "wheel_sets_notes_bounded",
+      sql`${table.notes} is null or length(${table.notes}) between 1 and 2000`
+    )
+  ]
+);
+
+/** Tire width 125–405 mm (steps of 5), aspect 20–95, rim 10–30 in (0.5 steps), short marking. */
+function tireSizeChecks(
+  prefix: "front" | "rear",
+  width: AnyPgColumn,
+  aspect: AnyPgColumn,
+  rim: AnyPgColumn,
+  marking: AnyPgColumn
+) {
+  return [
+    check(
+      `tire_sets_${prefix}_width_valid`,
+      sql`${width} between 125 and 405 and ${width} % 5 = 0`
+    ),
+    check(`tire_sets_${prefix}_aspect_valid`, sql`${aspect} between 20 and 95`),
+    check(
+      `tire_sets_${prefix}_rim_valid`,
+      sql`${rim} between 10 and 30 and ${rim} * 2 = floor(${rim} * 2)`
+    ),
+    check(
+      `tire_sets_${prefix}_marking_valid`,
+      sql`${marking} is null or (${marking} = btrim(${marking}) and ${marking} ~ '^[0-9A-Za-z/() ]{1,16}$')`
+    )
+  ];
+}
+
+export const tireSets = pgTable(
+  "tire_sets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    brand: text("brand").notNull(),
+    model: text("model").notNull(),
+    type: tireType("type").notNull(),
+    frontWidthMm: integer("front_width_mm").notNull(),
+    frontAspectRatio: integer("front_aspect_ratio").notNull(),
+    frontRimIn: numeric("front_rim_in", { precision: 3, scale: 1 }).notNull(),
+    frontMarking: text("front_marking"),
+    rearWidthMm: integer("rear_width_mm").notNull(),
+    rearAspectRatio: integer("rear_aspect_ratio").notNull(),
+    rearRimIn: numeric("rear_rim_in", { precision: 3, scale: 1 }).notNull(),
+    rearMarking: text("rear_marking"),
+    /** Current wheels; null = not mounted on wheels. Past periods keep their own snapshot. */
+    wheelSetId: uuid("wheel_set_id"),
+    distanceBeforeKind: tireDistanceKind("distance_before_kind").notNull(),
+    distanceBeforeKm: integer("distance_before_km"),
+    notes: text("notes"),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    archivedAt: utcTimestamp("archived_at"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "tire_sets_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.wheelSetId],
+      foreignColumns: [wheelSets.ownerId, wheelSets.vehicleId, wheelSets.id],
+      name: "tire_sets_owner_wheel_set_fk"
+    }).onDelete("restrict"),
+    unique("tire_sets_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    unique("tire_sets_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    // A wheel set is the current wheels of at most one non-archived tire set.
+    uniqueIndex("tire_sets_current_wheels_unique")
+      .on(table.ownerId, table.vehicleId, table.wheelSetId)
+      .where(sql`${table.archivedAt} is null and ${table.wheelSetId} is not null`),
+    check(
+      "tire_sets_brand_valid",
+      sql`length(${table.brand}) between 1 and 60 and ${table.brand} = btrim(${table.brand}) and ${table.brand} !~ '[[:cntrl:]]'`
+    ),
+    check(
+      "tire_sets_model_valid",
+      sql`length(${table.model}) between 1 and 60 and ${table.model} = btrim(${table.model}) and ${table.model} !~ '[[:cntrl:]]'`
+    ),
+    ...tireSizeChecks(
+      "front",
+      table.frontWidthMm,
+      table.frontAspectRatio,
+      table.frontRimIn,
+      table.frontMarking
+    ),
+    ...tireSizeChecks(
+      "rear",
+      table.rearWidthMm,
+      table.rearAspectRatio,
+      table.rearRimIn,
+      table.rearMarking
+    ),
+    check(
+      "tire_sets_distance_before_consistent",
+      sql`(${table.distanceBeforeKind} = 'new' and ${table.distanceBeforeKm} = 0) or (${table.distanceBeforeKind} in ('exact', 'approximate') and ${table.distanceBeforeKm} between 0 and 9999999) or (${table.distanceBeforeKind} = 'unknown' and ${table.distanceBeforeKm} is null)`
+    ),
+    check(
+      "tire_sets_notes_bounded",
+      sql`${table.notes} is null or length(${table.notes}) between 1 and 2000`
+    )
+  ]
+);
+
 /** One row per payment. `amount_cents` null means unknown, never zero. Estimates are not stored. */
 export const expenses = pgTable(
   "expenses",
@@ -1024,6 +1224,8 @@ export const expenses = pgTable(
     eventOwnershipScope: serviceEventOwnershipScope("event_ownership_scope")
       .default("owner")
       .notNull(),
+    /** M6: the tire set this payment belongs to (same owner and vehicle only). */
+    tireSetId: uuid("tire_set_id"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -1033,6 +1235,13 @@ export const expenses = pgTable(
       foreignColumns: [vehicles.ownerId, vehicles.id],
       name: "expenses_owner_vehicle_fk"
     }).onDelete("restrict"),
+    // M6: RESTRICT — a tire set with linked expenses is archived, never deleted.
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.tireSetId],
+      foreignColumns: [tireSets.ownerId, tireSets.vehicleId, tireSets.id],
+      name: "expenses_owner_tire_set_fk"
+    }).onDelete("restrict"),
+    index("expenses_owner_tire_set_idx").on(table.ownerId, table.vehicleId, table.tireSetId),
     foreignKey({
       columns: [table.ownerId, table.vehicleId, table.eventId, table.eventOwnershipScope],
       foreignColumns: [
@@ -1279,6 +1488,130 @@ export const actionItemAttachments = pgTable(
       table.vehicleId,
       table.actionItemId
     )
+  ]
+);
+
+// ---------------------------------------------------------------------------------------------
+// Milestone 6: tire usage periods and tire-set photos
+
+/** Latest possible end day ≥ earliest start day (month precision = the whole month). */
+const periodLatestEnd = (endOn: AnyPgColumn, endPrecision: AnyPgColumn) =>
+  sql`(case when ${endPrecision} = 'month' then (${endOn} + interval '1 month' - interval '1 day')::date else ${endOn} end)`;
+
+export const tireUsagePeriods = pgTable(
+  "tire_usage_periods",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    tireSetId: uuid("tire_set_id").notNull(),
+    /** The wheels the tires were on during this period (a snapshot). */
+    wheelSetId: uuid("wheel_set_id").notNull(),
+    /** A month-precision date is stored as the month's first day. */
+    startOn: date("start_on", { mode: "string" }).notNull(),
+    startPrecision: tireDatePrecision("start_precision").notNull(),
+    startKm: integer("start_km"),
+    startKmPrecision: recordPrecision("start_km_precision"),
+    /** Null end = the open period (the tires on the car now). */
+    endOn: date("end_on", { mode: "string" }),
+    endPrecision: tireDatePrecision("end_precision"),
+    endKm: integer("end_km"),
+    endKmPrecision: recordPrecision("end_km_precision"),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "tire_usage_periods_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.tireSetId],
+      foreignColumns: [tireSets.ownerId, tireSets.vehicleId, tireSets.id],
+      name: "tire_usage_periods_owner_tire_set_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.wheelSetId],
+      foreignColumns: [wheelSets.ownerId, wheelSets.vehicleId, wheelSets.id],
+      name: "tire_usage_periods_owner_wheel_set_fk"
+    }).onDelete("restrict"),
+    unique("tire_usage_periods_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    // One open period (tires on the car) per vehicle.
+    uniqueIndex("tire_usage_periods_one_open_per_vehicle")
+      .on(table.ownerId, table.vehicleId)
+      .where(sql`${table.endOn} is null`),
+    index("tire_usage_periods_owner_tire_set_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.tireSetId
+    ),
+    index("tire_usage_periods_owner_wheel_set_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.wheelSetId
+    ),
+    check(
+      "tire_usage_periods_start_date_valid",
+      sql`${table.startOn} >= date '1900-01-01' and (${table.startPrecision} = 'exact' or extract(day from ${table.startOn}) = 1)`
+    ),
+    check(
+      "tire_usage_periods_end_date_valid",
+      sql`${table.endOn} is null or (${table.endPrecision} = 'exact' or extract(day from ${table.endOn}) = 1)`
+    ),
+    check(
+      "tire_usage_periods_end_consistent",
+      sql`(${table.endOn} is null) = (${table.endPrecision} is null) and (${table.endOn} is not null or (${table.endKm} is null and ${table.endKmPrecision} is null))`
+    ),
+    check(
+      "tire_usage_periods_start_km_precision_consistent",
+      sql`(${table.startKm} is null) = (${table.startKmPrecision} is null)`
+    ),
+    check(
+      "tire_usage_periods_end_km_precision_consistent",
+      sql`(${table.endKm} is null) = (${table.endKmPrecision} is null)`
+    ),
+    check(
+      "tire_usage_periods_km_valid",
+      sql`(${table.startKm} is null or ${table.startKm} between 0 and 9999999) and (${table.endKm} is null or ${table.endKm} between 0 and 9999999)`
+    ),
+    check(
+      "tire_usage_periods_date_order",
+      sql`${table.endOn} is null or ${periodLatestEnd(table.endOn, table.endPrecision)} >= ${table.startOn}`
+    ),
+    check(
+      "tire_usage_periods_km_order",
+      sql`${table.startKm} is null or ${table.endKm} is null or ${table.endKm} >= ${table.startKm}`
+    )
+  ]
+);
+
+export const tireSetAttachments = pgTable(
+  "tire_set_attachments",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    attachmentId: uuid("attachment_id").notNull(),
+    tireSetId: uuid("tire_set_id").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({
+      name: "tire_set_attachments_pk",
+      columns: [table.attachmentId, table.tireSetId]
+    }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.attachmentId],
+      foreignColumns: [attachments.ownerId, attachments.vehicleId, attachments.id],
+      name: "tire_set_attachments_attachment_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.tireSetId],
+      foreignColumns: [tireSets.ownerId, tireSets.vehicleId, tireSets.id],
+      name: "tire_set_attachments_tire_set_fk"
+    }).onDelete("restrict"),
+    index("tire_set_attachments_target_idx").on(table.ownerId, table.vehicleId, table.tireSetId)
   ]
 );
 

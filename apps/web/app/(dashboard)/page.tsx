@@ -1,4 +1,4 @@
-import { BatteryMedium, Fuel, Gauge, MapPin, Settings2, Zap } from "lucide-react";
+import { BatteryMedium, Fuel, Gauge, Settings2, Zap } from "lucide-react";
 import Link from "next/link";
 import type { OverviewVehicleModel } from "@mboard/domain";
 
@@ -13,28 +13,33 @@ import { OverviewAutoRefresh } from "@/components/overview-auto-refresh";
 import { OverviewHero } from "@/components/overview-hero";
 import { PageHeader } from "@/components/page-header";
 import { QuickActionsMenu } from "@/components/quick-actions";
+import { CurrentTireSetupCard } from "@/components/tires/overview-tire-card";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import {
   connectionStatusLine,
   formatQuantity,
-  fuelPercentageLine,
-  fuelPercentageStamp,
+  fuelCardPresentation,
   modeBadgeLabel,
   overviewSubtitle,
   presentField,
   shouldAutoRefresh,
-  stampedDetail
+  stampedDetail,
+  type DetailLine
 } from "@/lib/overview-presentation";
 import { requirePrincipal } from "@/lib/server/session";
-import { maintenanceService, overviewService } from "@/lib/server/services";
-import type { MeasurementStamp } from "@/lib/time-format";
+import { maintenanceService, overviewService, tireService } from "@/lib/server/services";
 
 function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
   const reading = model.odometer;
   if (!reading)
     return (
-      <MetricCard icon={Gauge} label="Odometer" value="Unknown" detail="No reading recorded" />
+      <MetricCard
+        icon={Gauge}
+        label="Odometer"
+        value="Unknown"
+        lines={[{ text: "No reading recorded" }]}
+      />
     );
   const detail = stampedDetail(
     odometerProvenanceLabel(reading.provenance),
@@ -47,8 +52,7 @@ function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }
       icon={Gauge}
       label="Odometer"
       value={formatQuantity(reading.km, "km", 0)}
-      detail={detail.detail}
-      detailStamp={detail.stamp}
+      lines={detail.lines}
       accessibleDetail={detail.accessibleDetail}
     />
   );
@@ -57,8 +61,7 @@ function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }
 type BatteryValue = {
   label: string;
   value: string;
-  detail: string;
-  stamp?: MeasurementStamp | undefined;
+  lines: DetailLine[];
   accessibleDetail: string;
   note?: string;
 };
@@ -102,9 +105,13 @@ function BatteryCard({ model, now }: { model: OverviewVehicleModel; now: Date })
             <dt className="text-xs text-muted">{entry.label}</dt>
             <dd className="font-semibold">{entry.value}</dd>
             <dd className="break-words text-[11px] text-muted">
-              {entry.note ? `${entry.note} · ` : null}
+              {entry.note ? <span className="block">{entry.note}</span> : null}
               <span aria-hidden="true">
-                <StampedText text={entry.detail} stamp={entry.stamp} />
+                {entry.lines.map((line, index) => (
+                  <span key={`${index}-${line.text}`} className="block">
+                    <StampedText text={line.text} stamp={line.stamp} />
+                  </span>
+                ))}
               </span>
               <span className="sr-only">{entry.accessibleDetail}</span>
             </dd>
@@ -166,17 +173,11 @@ export default async function OverviewPage() {
 
   const now = new Date();
   const connected = model.health !== "none";
-  const maintenance = await maintenanceService.overview(principal, model.vehicle.id);
-  const fuel = presentField(
-    model.telemetry.fuelLitres,
-    (value) => formatQuantity(value, "L", 1),
-    now
-  );
-  const range = presentField(
-    model.telemetry.rangeKm,
-    (value) => formatQuantity(value, "km", 0),
-    now
-  );
+  const [maintenance, tireSetup] = await Promise.all([
+    maintenanceService.overview(principal, model.vehicle.id),
+    tireService.currentSetup(principal, model.vehicle.id)
+  ]);
+  const fuel = fuelCardPresentation(model.telemetry, now);
 
   return (
     <>
@@ -206,37 +207,34 @@ export default async function OverviewPage() {
       <OverviewAutoRefresh enabled={shouldAutoRefresh(model.health)} />
       <OverviewHero vehicle={model.vehicle} modeLabel={modeBadgeLabel(model.mode)} />
       <ConnectionStatus model={model} />
+      {/*
+       * Primary cards (M6): Odometer, Fuel (fuel and range merged) and Current tire setup.
+       * Manual-only vehicles have no fuel card. On phones Odometer and Fuel share a row and the
+       * tire card spans it; from 640 px the cards sit side by side.
+       */}
       <div
         data-testid="primary-metrics"
         className={
           connected
-            ? "grid grid-cols-2 gap-2 sm:grid-cols-3 [&>section:first-child]:col-span-2 sm:[&>section:first-child]:col-span-1"
-            : "grid gap-2 sm:max-w-sm"
+            ? "grid grid-cols-2 gap-2 sm:grid-cols-3"
+            : "grid gap-2 sm:max-w-2xl sm:grid-cols-2"
         }
       >
         <OdometerCard model={model} now={now} />
         {connected ? (
-          <>
-            <MetricCard
-              icon={Fuel}
-              label="Fuel"
-              value={fuel.value}
-              subline={fuelPercentageLine(model.telemetry.fuelPercentage, now)}
-              sublineStamp={fuelPercentageStamp(model.telemetry.fuelPercentage, now)}
-              detail={fuel.detail}
-              detailStamp={fuel.stamp}
-              accessibleDetail={fuel.accessibleDetail}
-            />
-            <MetricCard
-              icon={MapPin}
-              label="Range"
-              value={range.value}
-              detail={range.detail}
-              detailStamp={range.stamp}
-              accessibleDetail={range.accessibleDetail}
-            />
-          </>
+          <MetricCard
+            icon={Fuel}
+            label="Fuel"
+            value={fuel.value}
+            subline={fuel.rangeLine}
+            lines={fuel.lines}
+            accessibleDetail={fuel.accessibleDetail}
+          />
         ) : null}
+        <CurrentTireSetupCard
+          setup={tireSetup}
+          {...(connected ? { className: "col-span-2 sm:col-span-1" } : {})}
+        />
       </div>
       {/*
        * One secondary grid: two columns from the desktop breakpoint (1024 px), one on phones and

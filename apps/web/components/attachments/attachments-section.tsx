@@ -239,7 +239,8 @@ export function AttachmentsSection({
   recordLabel,
   headingLevel = 3,
   collapsible = false,
-  id
+  id,
+  title = "Attachments"
 }: {
   vehicleId: string;
   data: AttachmentPanelData;
@@ -248,6 +249,8 @@ export function AttachmentsSection({
   headingLevel?: 2 | 3 | 4;
   collapsible?: boolean;
   id?: string;
+  /** The section heading (M6: "Photos" on tire sets). */
+  title?: string;
 }) {
   const router = useRouter();
   const inputId = useId();
@@ -385,7 +388,7 @@ export function AttachmentsSection({
       >
         <summary className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-accent">
           <Paperclip className="size-4" aria-hidden="true" />
-          Attachments ({count})
+          {title} ({count})
         </summary>
         {body}
       </details>
@@ -393,11 +396,11 @@ export function AttachmentsSection({
   return (
     <section
       className="mt-4"
-      aria-label={`Attachments of ${recordLabel}`}
+      aria-label={`${title} of ${recordLabel}`}
       data-testid="attachments-section"
       {...(id ? { id } : {})}
     >
-      <Heading className="text-sm font-semibold">Attachments</Heading>
+      <Heading className="text-sm font-semibold">{title}</Heading>
       {body}
     </section>
   );

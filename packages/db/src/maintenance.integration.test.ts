@@ -524,6 +524,7 @@ describe("expenses and action items", () => {
       amountPrecision: "exact",
       description: "Synthetic insurer",
       eventId: null,
+      tireSetId: null,
       source: "app",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -542,7 +543,8 @@ describe("expenses and action items", () => {
         amountCents: 0,
         amountPrecision: "exact",
         description: null,
-        eventId: null
+        eventId: null,
+        tireSetId: null
       })
     ).toMatchObject({ ok: true, value: { amountCents: 0 } });
     const history = await service.history(principal(ownerA), vehicleA, {
@@ -732,6 +734,7 @@ describe("tenant isolation for maintenance and history", () => {
         amountPrecision: "exact",
         description: null,
         eventId,
+        tireSetId: null,
         source: "app",
         sourceReference: null,
         idempotencyKey: randomUUID()
@@ -1180,6 +1183,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
       amountCents: 1_000,
       amountPrecision: "exact" as const,
       description: null,
+      tireSetId: null,
       source: "app" as const,
       sourceReference: null
     };
@@ -1188,6 +1192,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
       await service.createExpense(principal(ownerA), m5cVehicle, {
         ...expenseInput,
         eventId: previousId,
+        tireSetId: null,
         idempotencyKey: randomUUID()
       })
     ).toEqual({ ok: false, error: "previous_owner_costs" });
@@ -1195,19 +1200,22 @@ describe("M5c provenance, precision and previous-owner rules", () => {
     const standalone = await service.createExpense(principal(ownerA), m5cVehicle, {
       ...expenseInput,
       eventId: null,
+      tireSetId: null,
       idempotencyKey: randomUUID()
     });
     if (!standalone.ok) throw new Error("fixture failed");
     expect(
       await service.updateExpense(principal(ownerA), m5cVehicle, standalone.value.record.id, {
         ...expenseInput,
-        eventId: previousId
+        eventId: previousId,
+        tireSetId: null
       })
     ).toEqual({ ok: false, error: "previous_owner_costs" });
     // An event with an expense cannot become a previous owner's.
     const linked = await service.createExpense(principal(ownerA), m5cVehicle, {
       ...expenseInput,
       eventId: ownerId,
+      tireSetId: null,
       idempotencyKey: randomUUID()
     });
     expect(linked.ok).toBe(true);
@@ -1314,6 +1322,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
         amountPrecision: "approximate",
         description: null,
         eventId: null,
+        tireSetId: null,
         source: "app",
         sourceReference: null,
         idempotencyKey: randomUUID()

@@ -60,10 +60,11 @@ export default defineConfig({
     },
     {
       // The tablet width exercises only the Overview (M4), maintenance/history (M5a), attachment
-      // (M5b), history provenance (M5c) and UI polish (M5d) suites; the shell, security and
+      // (M5b), history provenance (M5c), UI polish (M5d) and wheels and tires (M6) suites; the shell, security and
       // workflow suites keep their established desktop/mobile accounts.
       name: "tablet",
-      testMatch: /(overview|maintenance|attachments|history-provenance|ui-polish)\.spec\.ts$/,
+      testMatch:
+        /(overview|maintenance|attachments|history-provenance|ui-polish|wheels-tires)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         browserName: "chromium",

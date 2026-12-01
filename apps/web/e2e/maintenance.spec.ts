@@ -392,16 +392,22 @@ test("creates, filters and closes action items with a resolving event", async ({
   await checkWidths(page, testInfo, "overview-secondary", "Overview");
 });
 
-test("quick actions enable the three new record forms and keep later actions disabled", async ({
+test("quick actions enable the record forms and keep later actions disabled", async ({
   page
 }, testInfo) => {
   await signIn(page, accountEmail("m5-actions", testInfo));
   const trigger = quickActionsTrigger(page, testInfo);
   await trigger.click();
   const menu = page.getByRole("dialog", { name: "Quick actions" });
-  for (const name of [/Record odometer/, /Log maintenance/, /Add expense/, /Add action item/])
+  for (const name of [
+    /Record odometer/,
+    /Log maintenance/,
+    /Add expense/,
+    /Add action item/,
+    /Tire switch/
+  ])
     await expect(menu.getByRole("button", { name })).toBeEnabled();
-  for (const name of [/Add refuel/, /Switch tire set/, /Add photo/]) {
+  for (const name of [/Add refuel/, /Add photo/]) {
     const button = menu.getByRole("button", { name });
     await expect(button).toBeDisabled();
     await expect(button).toContainText(/Available in Milestone \d+/);

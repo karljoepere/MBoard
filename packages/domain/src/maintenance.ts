@@ -554,6 +554,8 @@ export type ExpenseRecord = {
   amountPrecision: RecordPrecision;
   description: string | null;
   eventId: string | null;
+  /** The tire set this payment belongs to (M6), for example a fitting or new tires. */
+  tireSetId: string | null;
   source: RecordSource;
   sourceReference: string | null;
   createdAt: Date;

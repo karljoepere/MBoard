@@ -79,13 +79,14 @@ async function expectQuickActionMenu(page: Page, testInfo: TestInfo) {
   );
   await expect(menu).not.toContainText(/approved milestones/);
   await expect(menu.getByRole("button", { name: /Record odometer/ })).toBeEnabled();
-  // M5a enables three record actions; the three later-milestone actions stay disabled.
-  for (const name of [/Log maintenance/, /Add expense/, /Add action item/])
+  // M5a enables three record actions and M6 the Tire switch; the two later-milestone actions
+  // stay disabled.
+  for (const name of [/Log maintenance/, /Add expense/, /Add action item/, /Tire switch/])
     await expect(menu.getByRole("button", { name })).toBeEnabled();
   const unavailable = menu.getByRole("button").filter({ hasText: /Available in Milestone \d+/ });
-  await expect(unavailable).toHaveCount(3);
+  await expect(unavailable).toHaveCount(2);
   for (const button of await unavailable.all()) await expect(button).toBeDisabled();
-  for (const name of [/Add refuel/, /Switch tire set/, /Add photo/])
+  for (const name of [/Add refuel/, /Add photo/])
     await expect(unavailable.filter({ hasText: name })).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
@@ -103,7 +104,7 @@ test("empty garage keeps onboarding and disables Record odometer with a reason",
     const record = menu.getByRole("button", { name: /Record odometer/ });
     await expect(record).toBeDisabled();
     await expect(record).toContainText("Add or select a vehicle first");
-    for (const name of [/Log maintenance/, /Add expense/, /Add action item/]) {
+    for (const name of [/Log maintenance/, /Add expense/, /Add action item/, /Tire switch/]) {
       const action = menu.getByRole("button", { name });
       await expect(action).toBeDisabled();
       await expect(action).toContainText("Add or select a vehicle first");
@@ -119,7 +120,11 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await signIn(page, accountEmail("overview-manual", testInfo));
   const main = page.getByRole("main");
   await expect(page.getByTestId("mode-badge")).toHaveText("Manual");
-  await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(1);
+  // M6: the odometer and the Current tire setup card (no fuel card for a manual vehicle).
+  await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Current tire setup" })).toContainText(
+    "No tire set is recorded on the car."
+  );
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText("64,000 km");
   // M5d: a reading seven days or older shows its date only; the exact Tallinn time is the
   // <time> tooltip and part of the screen-reader text.
@@ -129,9 +134,11 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(odometerTime).toHaveText("10 Jan 2026");
   await expect(odometerTime).toHaveAttribute("datetime", "2026-01-10T10:00:00.000Z");
   await expect(odometerTime).toHaveAttribute("title", "10 Jan 2026, 12:00 (Tallinn time)");
-  await expect(page.getByRole("region", { name: "Odometer" })).toContainText(
-    "Manual · 10 Jan 2026"
-  );
+  // M6: the source and the age are separate lines, without a " · " separator.
+  const odometerCard = page.getByRole("region", { name: "Odometer" });
+  await expect(odometerCard.getByText("Manual", { exact: true })).toBeVisible();
+  await expect(odometerCard.getByText("10 Jan 2026", { exact: true })).toBeVisible();
+  await expect(odometerCard).not.toContainText(" · ");
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText(
     "Manual reading, at 10 Jan 2026, 12:00 Tallinn time"
   );
@@ -197,13 +204,17 @@ test("mock connection shows synthetic labelling, three metrics and a secondary b
     "Synthetic mock · snapshots only · last successful sync"
   );
   await expect(main.getByText(/These are not BMW data/)).toBeVisible();
+  // M6: Odometer, Fuel (fuel and range merged) and Current tire setup; no " · " separators.
   const cards = page.getByTestId("primary-metrics").locator(":scope > section");
   await expect(cards).toHaveCount(3);
+  await expect(cards.nth(2)).toHaveAccessibleName("Current tire setup");
   const fuel = page.getByRole("region", { name: "Fuel" });
-  await expect(fuel).toContainText("31 L");
-  await expect(fuel).toContainText("≈ 60 % · estimated from tank capacity");
-  await expect(fuel).toContainText("Synthetic mock ·");
-  await expect(page.getByRole("region", { name: "Range" })).toContainText("250 km");
+  await expect(fuel).toContainText("31 L (≈ 60 %)");
+  await expect(fuel).toContainText("250 km range");
+  await expect(fuel).toContainText("Percentage estimated from tank capacity");
+  await expect(fuel).toContainText("Synthetic mock");
+  await expect(page.getByTestId("primary-metrics")).not.toContainText(" · ");
+  await expect(page.getByRole("region", { name: "Range" })).toHaveCount(0);
   await expect(main).not.toContainText(/BMW REST|BMW MQTT|Stale|BMW-reported/);
   await expect(main).not.toContainText(/Next custom service|Active tire set|Factory specification/);
 
@@ -228,9 +239,10 @@ test("mock connection shows synthetic labelling, three metrics and a secondary b
       return { y: Math.round(rect.y) };
     })
   );
+  // M6 phone layout: Odometer and Fuel share the first row; the tire card spans the next.
   if (testInfo.project.name === "mobile") {
-    expect(boxes[1]?.y).toBe(boxes[2]?.y);
-    expect((boxes[1]?.y ?? 0) > (boxes[0]?.y ?? 0)).toBe(true);
+    expect(boxes[0]?.y).toBe(boxes[1]?.y);
+    expect((boxes[2]?.y ?? 0) > (boxes[0]?.y ?? 0)).toBe(true);
   } else expect(new Set(boxes.map(({ y }) => y)).size).toBe(1);
 
   await expectQuickActionMenu(page, testInfo);
@@ -254,8 +266,8 @@ test("disconnected mock keeps last received values under one disconnected status
   ).toBeVisible();
   const fuel = page.getByRole("region", { name: "Fuel" });
   await expect(fuel).toContainText("31 L");
-  await expect(fuel).toContainText("Synthetic mock ·");
-  await expect(page.getByRole("region", { name: "Range" })).toContainText("250 km");
+  await expect(fuel).toContainText("Synthetic mock");
+  await expect(fuel).toContainText("250 km range");
   await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(3);
   await checkWidths(page, testInfo, "disconnected");
 });

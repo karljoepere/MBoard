@@ -18,6 +18,10 @@ const MAINTENANCE_ERRORS: Record<MaintenanceErrorCode, { status: number; message
     status: 400,
     message: "The linked service event is not available for this vehicle."
   },
+  invalid_tire_set: {
+    status: 400,
+    message: "The tire set is not available for this vehicle."
+  },
   duplicate_active_schedule: {
     status: 409,
     message: "This vehicle already has an active schedule for that maintenance type."

@@ -32,6 +32,9 @@ import {
 
 export type EventChoice = { id: string; label: string };
 
+/** M6: a tire set an expense can belong to (non-archived first, then archived). */
+export type TireSetOption = { id: string; name: string; archived: boolean };
+
 // ---------------------------------------------------------------------------------------------
 // Expense
 
@@ -39,12 +42,15 @@ export function ExpenseForm({
   vehicleId,
   today,
   events,
+  tireSets = [],
   initial,
   onSaved
 }: {
   vehicleId: string;
   today: string;
   events: EventChoice[];
+  /** The vehicle's tire sets for the optional "Tire set" choice (M6). */
+  tireSets?: TireSetOption[];
   /** Edit an existing expense, or preset a linked event for a new one. */
   initial?: { id?: string; draft: ExpenseDraft };
   onSaved: (message: string) => void;
@@ -59,7 +65,8 @@ export function ExpenseForm({
       amount: "",
       amountApproximate: false,
       description: "",
-      eventId: ""
+      eventId: "",
+      tireSetId: ""
     }
   );
   const [state, setState] = useState<MutationState>({ kind: "idle" });
@@ -69,7 +76,8 @@ export function ExpenseForm({
   const summary =
     [
       draft.dateApproximate ? "Approximate date" : null,
-      draft.amountApproximate ? "Approximate amount" : null
+      draft.amountApproximate ? "Approximate amount" : null,
+      draft.tireSetId !== "" ? "Tire set" : null
     ]
       .filter(Boolean)
       .join(", ") || null;
@@ -202,6 +210,39 @@ export function ExpenseForm({
           checked={draft.amountApproximate}
           onChange={(checked) => setDraft({ ...draft, amountApproximate: checked })}
         />
+        <label className="block text-sm font-medium">
+          Tire set
+          <select
+            className={fieldClassName}
+            name="tireSetId"
+            value={draft.tireSetId}
+            aria-describedby="expense-tire-set-hint"
+            onChange={(event) => setDraft({ ...draft, tireSetId: event.target.value })}
+          >
+            <option value="">No tire set</option>
+            {tireSets
+              .filter((set) => !set.archived)
+              .map((set) => (
+                <option key={set.id} value={set.id}>
+                  {set.name}
+                </option>
+              ))}
+            {tireSets.some((set) => set.archived) ? (
+              <optgroup label="Archived">
+                {tireSets
+                  .filter((set) => set.archived)
+                  .map((set) => (
+                    <option key={set.id} value={set.id}>
+                      {set.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ) : null}
+          </select>
+          <span id="expense-tire-set-hint" className="mt-1 block text-xs font-normal text-muted">
+            For example new tires or a fitting: the tire set then lists this expense.
+          </span>
+        </label>
       </MoreDetails>
       <MutationStatus id="expense-status" state={state} />
       <Button type="submit" disabled={pending} aria-busy={pending}>

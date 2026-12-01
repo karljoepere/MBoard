@@ -491,8 +491,9 @@ test("Overview: Maintenance, Open action items, Recent history, then 12 V batter
   await expect(items.first()).not.toContainText("High priority");
   // Measurement ages: relative while newer than seven days, otherwise the date; the exact
   // Tallinn time is the <time> tooltip and in the screen-reader text.
+  // M6: fuel and range share one card, so one age covers both when measured together.
   const times = page.getByTestId("primary-metrics").getByTestId("measurement-time");
-  expect(await times.count()).toBeGreaterThanOrEqual(3);
+  expect(await times.count()).toBeGreaterThanOrEqual(2);
   for (const time of await times.all()) {
     const dateTime = (await time.getAttribute("datetime")) ?? "";
     const age = Date.now() - new Date(dateTime).getTime();

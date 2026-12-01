@@ -17,7 +17,8 @@ import {
   ActionItemForm,
   ExpenseForm,
   ScheduleForm,
-  type EventChoice
+  type EventChoice,
+  type TireSetOption
 } from "@/components/maintenance/record-forms";
 import { Button } from "@/components/ui/button";
 import type {
@@ -30,13 +31,16 @@ import type {
 type ButtonVariant = "default" | "outline" | "subtle" | "ghost";
 
 /** A button that opens a form dialog, refreshes the page on success and announces the result. */
-function Launcher({
+export function Launcher({
   label,
   variant = "default",
   size,
   className,
   title,
   description,
+  disabled,
+  disabledReason,
+  initiallyOpen = false,
   children
 }: {
   label: ReactNode;
@@ -46,10 +50,15 @@ function Launcher({
   className?: string;
   title: string;
   description: string;
+  /** A disabled trigger keeps its reason as the tooltip and accessible description. */
+  disabled?: boolean;
+  disabledReason?: string;
+  /** Opens the dialog on the first render (for example from a deep link). */
+  initiallyOpen?: boolean;
   children: (onSaved: (message: string, followUp?: SavedFollowUp) => void) => ReactNode;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [session, setSession] = useState(0);
   const [message, setMessage] = useState("");
   const [followUp, setFollowUp] = useState<SavedFollowUp | null>(null);
@@ -62,6 +71,7 @@ function Launcher({
         variant={variant}
         {...(size ? { size } : {})}
         {...(className ? { className } : {})}
+        {...(disabled ? { disabled: true, title: disabledReason } : {})}
         onClick={() => {
           setMessage("");
           setFollowUp(null);
@@ -174,6 +184,7 @@ export function ExpenseLauncher({
   vehicleId,
   today,
   events,
+  tireSets,
   initial,
   label = "Add expense",
   variant,
@@ -183,6 +194,7 @@ export function ExpenseLauncher({
   vehicleId: string;
   today: string;
   events: EventChoice[];
+  tireSets?: TireSetOption[];
   initial?: { id?: string; draft: ExpenseDraft };
   label?: string;
   variant?: ButtonVariant;
@@ -203,6 +215,7 @@ export function ExpenseLauncher({
           vehicleId={vehicleId}
           today={today}
           events={events}
+          {...(tireSets ? { tireSets } : {})}
           {...(initial ? { initial } : {})}
           onSaved={onSaved}
         />

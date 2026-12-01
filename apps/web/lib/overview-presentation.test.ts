@@ -4,8 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   connectionHealthLabel,
   connectionStatusLine,
-  fuelPercentageLine,
-  fuelPercentageStamp,
+  fuelCardPresentation,
   hasAnyTelemetryValue,
   modeBadgeLabel,
   overviewSubtitle,
@@ -29,8 +28,10 @@ describe("provenance labels", () => {
     );
     // M5d: the visible age is relative only; the exact time is the <time> tooltip and in the
     // screen-reader text.
-    expect(presentation.detail).toBe("BMW · 2 h ago");
-    expect(presentation.detail).not.toMatch(/REST|MQTT/);
+    // M6: no " · " separator; the source and the age are separate lines.
+    expect(presentation.lines.map((line) => line.text)).toEqual(["BMW", "2 h ago"]);
+    expect(presentation.lines[1]?.stamp).toEqual(presentation.stamp);
+    expect(JSON.stringify(presentation.lines)).not.toMatch(/REST|MQTT| · /);
     expect(presentation.stamp).toEqual({
       dateTime: "2026-11-28T12:09:31.000Z",
       text: "2 h ago",
@@ -248,45 +249,121 @@ describe("field and fuel percentage presentation", () => {
     }
   });
 
-  it("labels reported and estimated percentages and shows nothing otherwise", () => {
-    expect(
-      fuelPercentageLine({ kind: "reported", percent: 42, measuredAt, provenance: "bmw" })
-    ).toBe("42 % · BMW-reported");
-    expect(
-      fuelPercentageLine({ kind: "reported", percent: 42, measuredAt, provenance: "mock" })
-    ).toBe("42 % · reported by synthetic mock");
-    expect(fuelPercentageLine({ kind: "estimated", percent: 25 })).toBe(
-      "≈ 25 % · estimated from tank capacity"
+  it("merges fuel, its percentage and range into one Fuel card without separators (M6)", () => {
+    const litres = {
+      state: "available",
+      value: 27,
+      unit: "litres",
+      measuredAt,
+      provenance: "bmw"
+    } as const;
+    const range = {
+      state: "available",
+      value: 226,
+      unit: "km",
+      measuredAt,
+      provenance: "bmw"
+    } as const;
+    const estimated = fuelCardPresentation(
+      { fuelLitres: litres, fuelPercentage: { kind: "estimated", percent: 52 }, rangeKm: range },
+      now
     );
-    expect(fuelPercentageLine({ kind: "none" })).toBeNull();
+    expect(estimated.value).toBe("27 L (≈ 52 %)");
+    expect(estimated.rangeLine).toBe("226 km range");
+    expect(estimated.lines.map((line) => line.text)).toEqual(["BMW", "2 h ago"]);
+    // An estimate has no measurement of its own, so it never gains a time.
+    expect(estimated.accessibleDetail).toContain("Percentage estimated from tank capacity");
+    const reported = fuelCardPresentation(
+      {
+        fuelLitres: litres,
+        fuelPercentage: { kind: "reported", percent: 42, measuredAt, provenance: "bmw" },
+        rangeKm: range
+      },
+      now
+    );
+    expect(reported.value).toBe("27 L (42 %)");
+    expect(reported.accessibleDetail).toContain("Percentage BMW-reported, 2 h ago");
+    const mock = fuelCardPresentation(
+      {
+        fuelLitres: { ...litres, provenance: "mock" },
+        fuelPercentage: { kind: "reported", percent: 42, measuredAt, provenance: "mock" },
+        rangeKm: { state: "no_data" }
+      },
+      now
+    );
+    expect(mock.accessibleDetail).toContain("reported by synthetic mock");
+    // Only what is known: no range line and no percentage when there is none.
+    expect(mock.rangeLine).toBeNull();
+    const plain = fuelCardPresentation(
+      { fuelLitres: litres, fuelPercentage: { kind: "none" }, rangeKm: { state: "no_data" } },
+      now
+    );
+    expect(plain.value).toBe("27 L");
+    for (const card of [estimated, reported, mock, plain])
+      expect(
+        [card.value, card.rangeLine, ...card.lines.map((line) => line.text)].join("\n")
+      ).not.toContain(" · ");
   });
 
-  it("shows a reported percentage's own age and Tallinn time when given the current time", () => {
+  it("gives a reported percentage or range its own age line when measured at another time", () => {
     const percentAt = new Date("2026-11-28T09:09:31Z");
-    expect(
-      fuelPercentageLine(
-        { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "bmw" },
-        now
-      )
-    ).toBe("42 % · BMW-reported · 5 h ago");
-    expect(
-      fuelPercentageLine(
-        { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "mock" },
-        now
-      )
-    ).toBe("42 % · reported by synthetic mock · 5 h ago");
-    // The exact time moves to the <time> stamp (tooltip and screen-reader text).
-    expect(
-      fuelPercentageStamp(
-        { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "bmw" },
-        now
-      )
-    ).toMatchObject({ text: "5 h ago", exact: "28 Nov 2026, 11:09", relative: true });
-    expect(fuelPercentageStamp({ kind: "estimated", percent: 25 }, now)).toBeNull();
-    // An estimate has no measurement of its own, so it never gains a time.
-    expect(fuelPercentageLine({ kind: "estimated", percent: 25 }, now)).toBe(
-      "≈ 25 % · estimated from tank capacity"
+    const card = fuelCardPresentation(
+      {
+        fuelLitres: {
+          state: "available",
+          value: 13,
+          unit: "litres",
+          measuredAt,
+          provenance: "bmw"
+        },
+        fuelPercentage: { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "bmw" },
+        rangeKm: {
+          state: "available",
+          value: 101,
+          unit: "km",
+          measuredAt: percentAt,
+          provenance: "bmw"
+        }
+      },
+      now
     );
+    expect(card.lines.map((line) => line.text)).toEqual([
+      "BMW",
+      "2 h ago",
+      "Percentage 5 h ago",
+      "Range 5 h ago"
+    ]);
+    // The exact time moves to the <time> stamp (tooltip and screen-reader text).
+    expect(card.lines[2]?.stamp).toMatchObject({
+      text: "5 h ago",
+      exact: "28 Nov 2026, 11:09",
+      relative: true
+    });
+    expect(card.accessibleDetail).toContain(
+      "Percentage BMW-reported, 5 h ago, at 28 Nov 2026, 11:09 Tallinn time"
+    );
+    // Without litres a reported percentage becomes the main value with its own source and age.
+    const percentOnly = fuelCardPresentation(
+      {
+        fuelLitres: { state: "no_data" },
+        fuelPercentage: { kind: "reported", percent: 42, measuredAt: percentAt, provenance: "bmw" },
+        rangeKm: { state: "no_data" }
+      },
+      now
+    );
+    expect(percentOnly.value).toBe("42 %");
+    expect(percentOnly.lines.map((line) => line.text)).toEqual(["BMW", "5 h ago"]);
+    // Nothing known: the field state, never zero.
+    const nothing = fuelCardPresentation(
+      {
+        fuelLitres: { state: "no_data" },
+        fuelPercentage: { kind: "none" },
+        rangeKm: { state: "no_data" }
+      },
+      now
+    );
+    expect(nothing.value).toBe("No data yet");
+    expect(nothing.value).not.toMatch(/\d/);
   });
 
   it("shows only the date for measurements seven days or older (M5d)", () => {
@@ -296,7 +373,7 @@ describe("field and fuel percentage presentation", () => {
       String,
       new Date("2026-11-28T07:30:00Z")
     );
-    expect(presentation.detail).toBe("BMW · 21 Nov 2026");
+    expect(presentation.lines.map((line) => line.text)).toEqual(["BMW", "21 Nov 2026"]);
     expect(presentation.stamp).toMatchObject({ relative: false, exact: "21 Nov 2026, 09:30" });
     expect(presentation.accessibleDetail).toBe(
       "BMW measurement, at 21 Nov 2026, 09:30 Tallinn time"
@@ -306,13 +383,18 @@ describe("field and fuel percentage presentation", () => {
       String,
       new Date("2026-11-28T07:29:59Z")
     );
-    expect(unavailable.detail).toBe("Synthetic mock reported no value · 6 d ago");
+    expect(unavailable.lines.map((line) => line.text)).toEqual([
+      "Synthetic mock reported no value",
+      "6 d ago"
+    ]);
     expect(unavailable.accessibleDetail).toBe(
       "Synthetic mock reported no value, 6 d ago, at 21 Nov 2026, 09:30 Tallinn time"
     );
     expect(
-      stampedDetail("Manual", "reading", weekOld, new Date("2026-12-30T00:00:00Z")).detail
-    ).toBe("Manual · 21 Nov 2026");
+      stampedDetail("Manual", "reading", weekOld, new Date("2026-12-30T00:00:00Z")).lines.map(
+        (line) => line.text
+      )
+    ).toEqual(["Manual", "21 Nov 2026"]);
   });
 });
 

@@ -16,7 +16,12 @@ export const IMAGE_MAX_LONG_EDGE = 2560;
 export const IMAGE_MAX_INPUT_PIXELS = 80_000_000;
 export const DISPLAY_NAME_MAX_LENGTH = 120;
 
-export const ATTACHMENT_TARGET_KINDS = ["service_event", "expense", "action_item"] as const;
+export const ATTACHMENT_TARGET_KINDS = [
+  "service_event",
+  "expense",
+  "action_item",
+  "tire_set"
+] as const;
 export type AttachmentTargetKind = (typeof ATTACHMENT_TARGET_KINDS)[number];
 export type AttachmentTarget = { kind: AttachmentTargetKind; id: string };
 

@@ -92,7 +92,8 @@ export function expenseDraft(expense: ExpenseRecord): ExpenseDraft {
     amount: centsText(expense.amountCents),
     amountApproximate: expense.amountPrecision === "approximate",
     description: expense.description ?? "",
-    eventId: expense.eventId ?? ""
+    eventId: expense.eventId ?? "",
+    tireSetId: expense.tireSetId ?? ""
   };
 }
 

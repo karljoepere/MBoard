@@ -23,8 +23,13 @@ function ScheduleLine({ view, emphasis }: { view: ScheduleStatusView; emphasis?:
         <span className={emphasis ? "font-semibold" : "font-medium"}>{view.name}</span>
         <DueStatusBadge status={view.evaluation.status} partial={view.evaluation.partial} />
       </div>
+      {/* M6: one line per dimension, brackets instead of " · " separators. */}
       <p className="mt-0.5 break-words text-xs text-muted">
-        {dueDetailLines(view.evaluation).join(" · ")}
+        {dueDetailLines(view.evaluation, "brackets").map((line) => (
+          <span key={line} className="block">
+            {line}
+          </span>
+        ))}
       </p>
     </li>
   );
@@ -35,7 +40,7 @@ function historyLabel(entry: HistoryEntry): string {
     const [first, ...rest] = entry.event.workItems;
     return `${first?.description ?? "Service event"}${rest.length ? ` +${rest.length}` : ""}`;
   }
-  return `${entry.expense.description ?? expenseCategoryLabel(entry.expense.category)} · ${formatEuroCents(entry.expense.amountCents)}`;
+  return entry.expense.description ?? expenseCategoryLabel(entry.expense.category);
 }
 
 /*
@@ -91,11 +96,15 @@ export function OverviewActionItemsCard({ summary }: { summary: OverviewMaintena
           <li key={item.id} data-testid="overview-action-item" className="flex min-w-0 gap-2">
             <span className="min-w-0 flex-1">
               <span className="block break-words font-medium">{item.title}</span>
-              <span className="block text-xs text-muted">
-                {ACTION_ITEM_KIND_LABEL[item.kind]}
-                {item.status === "in_progress" ? " · In progress" : ""}
-                {item.deadlineOn ? ` · deadline ${formatCalendarDate(item.deadlineOn)}` : ""}
-              </span>
+              <span className="block text-xs text-muted">{ACTION_ITEM_KIND_LABEL[item.kind]}</span>
+              {item.status === "in_progress" ? (
+                <span className="block text-xs text-muted">In progress</span>
+              ) : null}
+              {item.deadlineOn ? (
+                <span className="block text-xs text-muted">
+                  Deadline {formatCalendarDate(item.deadlineOn)}
+                </span>
+              ) : null}
             </span>
             <PriorityBadge priority={item.priority} className="self-start" />
           </li>
@@ -128,6 +137,11 @@ export function OverviewHistoryCard({ summary }: { summary: OverviewMaintenanceS
                 {formatCalendarDate(entry.occurredOn)}
               </span>
               <span className="block break-words">{historyLabel(entry)}</span>
+              {entry.kind === "expense" ? (
+                <span className="block text-xs text-muted">
+                  {formatEuroCents(entry.expense.amountCents)}
+                </span>
+              ) : null}
             </Link>
           </li>
         ))}
