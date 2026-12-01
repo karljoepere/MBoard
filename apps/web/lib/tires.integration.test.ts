@@ -24,7 +24,7 @@ import {
   type WheelSetFields
 } from "@mboard/domain";
 import { LocalFileStorage } from "@mboard/integrations";
-import { syntheticJpegWithGps } from "@mboard/integrations/testing";
+import { syntheticJpegWithGps, syntheticPdf } from "@mboard/integrations/testing";
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -514,6 +514,105 @@ describe("wheels and tire sets", () => {
       ok: true,
       value: { wheelsCleared: true, record: { wheelSetId: null, archivedAt: null } }
     });
+  });
+});
+
+describe("archiving a set with its wheels (M6 follow-up)", () => {
+  it("archives the set and, when asked, its wheels in one transaction", async () => {
+    const vehicle = await newVehicle(ownerA, "Synthetic Archive Both");
+    const ws = await addWheels(A, vehicle);
+    const set = await addTires(A, vehicle, { wheelSetId: ws.id });
+    expect(
+      await service.archiveTireSet(A, vehicle, set.id, { alsoArchiveWheels: true })
+    ).toMatchObject({
+      ok: true,
+      value: { wheelsArchived: true, record: { id: set.id, wheelSetId: ws.id } }
+    });
+    const view = await service.view(A, vehicle);
+    expect(view?.tireSets.find((entry) => entry.set.id === set.id)?.status).toBe("archived");
+    const wheelsView = view?.wheelSets.find((entry) => entry.wheels.id === ws.id);
+    expect(wheelsView?.wheels.archivedAt).not.toBeNull();
+    // The archived set still references the wheels: "Used by … (archived)".
+    expect(wheelsView?.referencedBy).toEqual([
+      { id: set.id, name: `Synthetic ${set.model}`, status: "archived" }
+    ]);
+    expect(wheelsView?.usedBy).toBeNull();
+  });
+
+  it("archives only the set without the option (the default) and keeps the wheels active", async () => {
+    const vehicle = await newVehicle(ownerA, "Synthetic Archive Set Only");
+    const ws = await addWheels(A, vehicle);
+    const set = await addTires(A, vehicle, { wheelSetId: ws.id });
+    expect(await service.archiveTireSet(A, vehicle, set.id)).toMatchObject({
+      ok: true,
+      value: { wheelsArchived: false }
+    });
+    const wheelsView = (await service.view(A, vehicle))?.wheelSets.find(
+      (entry) => entry.wheels.id === ws.id
+    );
+    expect(wheelsView?.wheels.archivedAt).toBeNull();
+    expect(wheelsView?.referencedBy.map((user) => user.status)).toEqual(["archived"]);
+    // Wheels referenced only by archived sets can be archived on their own.
+    expect(await service.setWheelSetArchived(A, vehicle, ws.id, true)).toMatchObject({ ok: true });
+    // A set without wheels ignores the option.
+    const bare = await addTires(A, vehicle);
+    expect(
+      await service.archiveTireSet(A, vehicle, bare.id, { alsoArchiveWheels: true })
+    ).toMatchObject({ ok: true, value: { wheelsArchived: false } });
+  });
+
+  it("rolls back the set's archive when its wheels cannot be archived", async () => {
+    const vehicle = await newVehicle(ownerA, "Synthetic Archive Rollback");
+    const ws = await addWheels(A, vehicle);
+    const mounted = await addTires(A, vehicle, { wheelSetId: ws.id });
+    expect(
+      (await service.switchTires(A, vehicle, switchInput({ targetTireSetId: mounted.id }))).ok
+    ).toBe(true);
+    const stored = await addTires(A, vehicle);
+    // Forge a state the service never creates: the stored set points at the wheels that are on
+    // the car (the mounted set is detached first so the uniqueness index allows it).
+    await administrative.pool.query(
+      "update tire_sets set wheel_set_id = null where owner_id = $1 and id = $2",
+      [ownerA, mounted.id]
+    );
+    await administrative.pool.query(
+      "update tire_sets set wheel_set_id = $3 where owner_id = $1 and id = $2",
+      [ownerA, stored.id, ws.id]
+    );
+    expect(
+      await service.archiveTireSet(A, vehicle, stored.id, { alsoArchiveWheels: true })
+    ).toMatchObject({ ok: false, error: "wheel_set_in_use" });
+    const view = await service.view(A, vehicle);
+    // Neither happened: the set is still stored and the wheels are still active.
+    expect(view?.tireSets.find((entry) => entry.set.id === stored.id)?.status).toBe("stored");
+    expect(
+      view?.wheelSets.find((entry) => entry.wheels.id === ws.id)?.wheels.archivedAt
+    ).toBeNull();
+  });
+
+  it("lists every referencing set under Used by, the non-archived one first", async () => {
+    const vehicle = await newVehicle(ownerA, "Synthetic Used By");
+    const ws = await addWheels(A, vehicle);
+    const unused = await addWheels(A, vehicle);
+    const old = await addTires(A, vehicle, {
+      brand: "Synthetic",
+      model: "Zeta",
+      wheelSetId: ws.id
+    });
+    expect((await service.archiveTireSet(A, vehicle, old.id)).ok).toBe(true);
+    const current = await addTires(A, vehicle, {
+      brand: "Synthetic",
+      model: "Alpha",
+      wheelSetId: ws.id
+    });
+    const view = await service.view(A, vehicle);
+    expect(view?.wheelSets.find((entry) => entry.wheels.id === ws.id)?.referencedBy).toEqual([
+      { id: current.id, name: "Synthetic Alpha", status: "stored" },
+      { id: old.id, name: "Synthetic Zeta", status: "archived" }
+    ]);
+    expect(view?.wheelSets.find((entry) => entry.wheels.id === unused.id)?.referencedBy).toEqual(
+      []
+    );
   });
 });
 
@@ -1021,6 +1120,50 @@ describe("photos on tire sets", () => {
       value: { fileDeleted: true }
     });
     expect(await service.deleteTireSet(A, vehicle, set.id)).toEqual({ ok: true, value: true });
+    // M6 follow-up: tire-set photos are images only; a PDF is refused before storage, and an
+    // existing PDF cannot be linked, while PDFs stay allowed on the M5b targets.
+    const pdf = syntheticPdf("synthetic tire receipt");
+    const photoSet = await addTires(A, vehicle);
+    expect(
+      await attachments.upload(A, vehicle, {
+        target: { kind: "tire_set", id: photoSet.id },
+        originalName: "receipt.pdf",
+        bytes: pdf
+      })
+    ).toEqual({ ok: false, error: "image_required" });
+    const expense = await maintenance.createExpense(A, vehicle, {
+      occurredOn: "2026-05-02",
+      occurredOnLatest: null,
+      category: "wheels_tires",
+      amountCents: 12_000,
+      amountPrecision: "exact",
+      description: null,
+      eventId: null,
+      tireSetId: null,
+      source: "app",
+      sourceReference: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!expense.ok) throw new Error("Expense fixture failed.");
+    const onExpense = await attachments.upload(A, vehicle, {
+      target: { kind: "expense", id: expense.value.record.id },
+      originalName: "receipt.pdf",
+      bytes: pdf
+    });
+    expect(onExpense).toMatchObject({ ok: true, value: { kind: "document" } });
+    if (!onExpense.ok) throw new Error("unreachable");
+    expect(
+      await attachments.link(A, vehicle, onExpense.value.id, { kind: "tire_set", id: photoSet.id })
+    ).toEqual({ ok: false, error: "image_required" });
+    expect(
+      await attachments.unlink(
+        A,
+        vehicle,
+        onExpense.value.id,
+        { kind: "expense", id: expense.value.record.id },
+        true
+      )
+    ).toMatchObject({ ok: true });
     // Another owner's tire set is not a target.
     const foreign = await addTires(B, vehicleB);
     expect(

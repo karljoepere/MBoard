@@ -13,6 +13,7 @@ import Link from "next/link";
 
 import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import {
+  ArchiveTireSetButton,
   ChangeWheelsLauncher,
   PeriodLauncher,
   TireActionButton,
@@ -190,18 +191,12 @@ export function TireSetDetail({
               confirmLabel="Unarchive"
             />
           ) : view.status === "stored" ? (
-            <TireActionButton
-              url={tireApiPath(context.vehicleId, "tire-sets", set.id, "archive")}
-              method="POST"
-              triggerLabel="Archive"
-              title="Archive this tire set?"
-              description={
-                <p>
-                  For retired, sold or worn-out tires. Its usage history, distance and costs are
-                  kept; add any detail to the notes.
-                </p>
+            <ArchiveTireSetButton
+              vehicleId={context.vehicleId}
+              tireSetId={set.id}
+              wheelsName={
+                view.wheels && view.wheels.archivedAt === null ? wheelSetName(view.wheels) : null
               }
-              confirmLabel="Archive"
             />
           ) : null}
           {view.deletable ? (
@@ -321,6 +316,7 @@ export function TireSetDetail({
             recordLabel="this tire set"
             title="Photos"
             id="photos"
+            imagesOnly
           />
         </div>
       </Card>

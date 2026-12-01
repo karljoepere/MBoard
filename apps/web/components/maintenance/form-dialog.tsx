@@ -70,7 +70,9 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   destructive = true,
-  onConfirm
+  onConfirm,
+  onOpen,
+  children
 }: {
   triggerLabel: string;
   triggerVariant?: "outline" | "ghost" | "subtle" | "default";
@@ -80,6 +82,10 @@ export function ConfirmDialog({
   confirmLabel: string;
   destructive?: boolean;
   onConfirm: () => Promise<{ ok: true } | { ok: false; message: string }>;
+  /** Called each time the dialog opens, for example to reset an option. */
+  onOpen?: () => void;
+  /** Options between the description and the buttons, for example a checkbox. */
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<MutationState>({ kind: "idle" });
@@ -93,6 +99,7 @@ export function ConfirmDialog({
         className={triggerClassName}
         onClick={() => {
           setState({ kind: "idle" });
+          onOpen?.();
           setOpen(true);
         }}
       >
@@ -107,6 +114,7 @@ export function ConfirmDialog({
           <SheetDescription asChild>
             <div className="mt-1 space-y-2 text-sm text-muted">{description}</div>
           </SheetDescription>
+          {children ? <div className="mt-3">{children}</div> : null}
           <div className="mt-5 space-y-3">
             <MutationStatus id="confirm-status" state={state} />
             <div className="flex flex-wrap gap-2">

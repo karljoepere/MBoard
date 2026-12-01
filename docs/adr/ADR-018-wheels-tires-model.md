@@ -22,6 +22,13 @@ Milestone 6 adds wheels and tires. The original specification ("no separate whee
 - **Overview primary cards (revises M4).** Still three primary cards: Odometer, Fuel (fuel and range merged: "27 L (≈ 52 %)", "226 km range", then source and age lines; manual-only vehicles still have no fuel card) and Current tire setup (tires, wheels and the distance on these tires; the season icon in the corner; an honest empty state linking to Wheels & Tires). The Overview cards use no " · " separators: each fact has its own line, or brackets when two values describe the same quantity.
 - **Isolation.** Forced RLS on the four new tables, web grants (SELECT/INSERT/UPDATE/DELETE on wheels, sets and periods; SELECT/INSERT/DELETE on photo links), no worker grant, composite owner + vehicle FKs everywhere, and owner-scoped service checks on every route.
 
+## Amendment — M6 follow-up (1 Dec 2026, owner UI feedback)
+
+- **Overview primary cards** are now four: Odometer, Fuel, Current tire setup and 12 V battery (each only with data; manual vehicles keep Odometer and Current tire setup). Source and age share one line ("BMW (2 h ago)"); the vehicle card's metadata is one dotted line ("F87 · 2020 · S55"). This replaces the "Still three primary cards" bullet above for the card set; the Fuel and tire card contents are unchanged except that the tire card labels "Tires"/"Wheels" muted with primary-colour values.
+- **Archiving a set with its wheels.** `archiveTireSet` takes `{ alsoArchiveWheels }`; under the vehicle tire lock it archives the set and then its current wheels in the same transaction, refusing (and rolling back both) when the wheels are on the car or another non-archived set's. No schema change.
+- **"Used by"** (`WheelSetView.referencedBy`) lists every set whose current wheels these are, archived ones included; `usedBy` (the non-archived user) still gates archiving the wheels.
+- **Tire-set photos** accept images only (`targetAcceptsKind`, `image_required`), on upload and when linking an existing file; the M5b targets still accept PDFs.
+
 ## Consequences
 
 - The model can hold staggered setups, tires moved between wheels, imprecise history and second-hand tires without inventing values; past periods keep the wheels they were on.

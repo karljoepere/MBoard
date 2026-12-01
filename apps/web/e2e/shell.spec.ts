@@ -99,8 +99,8 @@ test("Overview has no horizontal overflow and keeps primary metrics responsive",
       dimensions.clientWidth
     );
     // This synthetic vehicle is manual, so Overview shows the odometer and (M6) the Current
-    // tire setup card, and no telemetry, battery or connection blocks. The three-card connected
-    // layout is asserted per breakpoint in overview.spec.ts.
+    // tire setup card, and no telemetry, battery or connection blocks. The four-card connected
+    // layout (with the 12 V battery) is asserted per breakpoint in overview.spec.ts.
     const cards = page.getByTestId("primary-metrics").locator(":scope > section");
     await expect(cards).toHaveCount(2);
     await expect(cards.first()).toHaveAccessibleName("Odometer");

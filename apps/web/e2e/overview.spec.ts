@@ -134,11 +134,12 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(odometerTime).toHaveText("10 Jan 2026");
   await expect(odometerTime).toHaveAttribute("datetime", "2026-01-10T10:00:00.000Z");
   await expect(odometerTime).toHaveAttribute("title", "10 Jan 2026, 12:00 (Tallinn time)");
-  // M6: the source and the age are separate lines, without a " · " separator.
+  // M6 follow-up: the source and the age share one line, "Manual (10 Jan 2026)", without a
+  // " · " separator.
   const odometerCard = page.getByRole("region", { name: "Odometer" });
-  await expect(odometerCard.getByText("Manual", { exact: true })).toBeVisible();
-  await expect(odometerCard.getByText("10 Jan 2026", { exact: true })).toBeVisible();
+  await expect(odometerCard.getByText("Manual (10 Jan 2026)", { exact: true })).toBeVisible();
   await expect(odometerCard).not.toContainText(" · ");
+  await expect(page.getByText("Your car at a glance", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText(
     "Manual reading, at 10 Jan 2026, 12:00 Tallinn time"
   );
@@ -183,7 +184,9 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText("64,100 km");
-  await expect(page.getByRole("region", { name: "Odometer" })).toContainText("Manual");
+  await expect(page.getByRole("region", { name: "Odometer" })).toContainText(
+    /Manual \((just now|\d+ min ago)\)/
+  );
   // A reading newer than seven days shows a relative age only.
   await expect(odometerTime).toHaveText(/^(just now|\d+ min ago)$/);
   await expect(odometerTime).toHaveAttribute(
@@ -194,7 +197,16 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await checkWidths(page, testInfo, "manual");
 });
 
-test("mock connection shows synthetic labelling, three metrics and a secondary battery section", async ({
+/** Grid columns of the primary cards at the current viewport. */
+async function primaryColumns(page: Page): Promise<number> {
+  return page
+    .getByTestId("primary-metrics")
+    .evaluate(
+      (element) => getComputedStyle(element).gridTemplateColumns.split(" ").filter(Boolean).length
+    );
+}
+
+test("mock connection shows synthetic labelling and four primary cards including the 12 V battery", async ({
   page
 }, testInfo) => {
   await signIn(page, accountEmail("overview-mock", testInfo));
@@ -203,47 +215,79 @@ test("mock connection shows synthetic labelling, three metrics and a secondary b
   await expect(page.getByTestId("connection-status")).toContainText(
     "Synthetic mock · snapshots only · last successful sync"
   );
-  await expect(main.getByText(/These are not BMW data/)).toBeVisible();
-  // M6: Odometer, Fuel (fuel and range merged) and Current tire setup; no " · " separators.
+  // M6 follow-up: one neutral subtitle; the mock provenance stays on the badge and the values.
+  await expect(main.getByText("Your car at a glance", { exact: true })).toBeVisible();
+  await expect(main).not.toContainText(/These are not BMW data/);
+  // Odometer, Fuel (fuel and range merged), Current tire setup and 12 V battery.
   const cards = page.getByTestId("primary-metrics").locator(":scope > section");
-  await expect(cards).toHaveCount(3);
-  await expect(cards.nth(2)).toHaveAccessibleName("Current tire setup");
+  await expect(cards).toHaveCount(4);
+  expect(
+    await cards.evaluateAll((elements) => elements.map((element) => element.ariaLabel))
+  ).toEqual(["Odometer", "Fuel", "Current tire setup", "12 V battery"]);
   const fuel = page.getByRole("region", { name: "Fuel" });
   await expect(fuel).toContainText("31 L (≈ 60 %)");
   await expect(fuel).toContainText("250 km range");
   await expect(fuel).toContainText("Percentage estimated from tank capacity");
-  await expect(fuel).toContainText("Synthetic mock");
+  await expect(fuel).toContainText(
+    /Synthetic mock \((just now|\d+ (min|h|d) ago|\d{1,2} \w{3} \d{4})\)/
+  );
   await expect(page.getByTestId("primary-metrics")).not.toContainText(" · ");
   await expect(page.getByRole("region", { name: "Range" })).toHaveCount(0);
   await expect(main).not.toContainText(/BMW REST|BMW MQTT|Stale|BMW-reported/);
   await expect(main).not.toContainText(/Next custom service|Active tire set|Factory specification/);
 
-  const battery = page.getByTestId("battery-section");
+  // M6 follow-up: the battery is the fourth primary card, with only the values that exist (the
+  // mock reports voltage only) and the same card pattern as the others.
+  const battery = page.getByRole("region", { name: "12 V battery" });
+  await expect(battery).toHaveAttribute("data-testid", "battery-section");
   await expect(battery).toContainText("12.4 V");
-  // Compact: only the values that exist (the mock reports voltage only).
-  await expect(battery.locator("dt")).toHaveText(["Voltage"]);
   await expect(battery).not.toContainText("State of charge");
   await expect(battery).not.toContainText("Condition");
   await expect(battery).not.toContainText("No battery measurement");
-  const metricsBox = await page.getByTestId("primary-metrics").boundingBox();
-  const batteryBox = await battery.boundingBox();
-  expect((batteryBox?.y ?? 0) > (metricsBox?.y ?? 0) + (metricsBox?.height ?? 0) - 1).toBe(true);
+  await expect(battery.getByTestId("measurement-time")).toHaveCount(1);
   await expectHeaderActions(page, testInfo);
-  await expectSecondaryGrid(page, testInfo, ["overview-maintenance", "battery-section"]);
-  // Each card is only as tall as its content: the one-value battery card stays compact.
-  expect(batteryBox?.height ?? 0).toBeLessThan(160);
+  // The secondary grid no longer holds the battery.
+  await expectSecondaryGrid(page, testInfo, ["overview-maintenance"]);
 
   const boxes = await cards.evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
-      return { y: Math.round(rect.y) };
+      return { x: Math.round(rect.x), y: Math.round(rect.y) };
     })
   );
-  // M6 phone layout: Odometer and Fuel share the first row; the tire card spans the next.
+  // One column on phones, 2 × 2 at the 768 px tablet, all four side by side at 1440 px.
   if (testInfo.project.name === "mobile") {
+    expect(new Set(boxes.map(({ y }) => y)).size).toBe(4);
+    expect(new Set(boxes.map(({ x }) => x)).size).toBe(1);
+  } else if (testInfo.project.name === "tablet") {
     expect(boxes[0]?.y).toBe(boxes[1]?.y);
+    expect(boxes[2]?.y).toBe(boxes[3]?.y);
     expect((boxes[2]?.y ?? 0) > (boxes[0]?.y ?? 0)).toBe(true);
   } else expect(new Set(boxes.map(({ y }) => y)).size).toBe(1);
+
+  // Column count per breakpoint: four from 1280 px, 2 × 2 from 768 px, one on phones.
+  if (testInfo.project.name === "desktop") {
+    const original = page.viewportSize();
+    for (const [width, columns] of [
+      [1440, 4],
+      [1280, 4],
+      [1024, 2],
+      [768, 2],
+      [390, 1],
+      [320, 1]
+    ] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await primaryColumns(page), `${width}px`).toBe(columns);
+      await expectNoHorizontalOverflow(page, `${width}px primary cards`);
+      if (process.env.MBOARD_CAPTURE_REVIEW === "1" && [1440, 1024, 390].includes(width))
+        await page.screenshot({
+          animations: "disabled",
+          fullPage: true,
+          path: `test-results/review-m6f-overview-mock-${width}.png`
+        });
+    }
+    if (original) await page.setViewportSize(original);
+  }
 
   await expectQuickActionMenu(page, testInfo);
   await checkWidths(page, testInfo, "mock");
@@ -261,13 +305,13 @@ test("disconnected mock keeps last received values under one disconnected status
   const main = page.getByRole("main");
   await expect(main.getByText(/Disconnected/)).toHaveCount(1);
   await expect(main).not.toContainText(/Historical|values received before/);
-  await expect(
-    main.getByText("Synthetic mock measurements for development. These are not BMW data.")
-  ).toBeVisible();
+  await expect(main.getByText("Your car at a glance", { exact: true })).toBeVisible();
   const fuel = page.getByRole("region", { name: "Fuel" });
   await expect(fuel).toContainText("31 L");
   await expect(fuel).toContainText("Synthetic mock");
   await expect(fuel).toContainText("250 km range");
-  await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(3);
+  // M6 follow-up: the retained battery voltage is the fourth primary card.
+  await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(4);
+  await expect(page.getByRole("region", { name: "12 V battery" })).toContainText("Synthetic mock");
   await checkWidths(page, testInfo, "disconnected");
 });

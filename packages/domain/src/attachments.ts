@@ -26,6 +26,16 @@ export type AttachmentTargetKind = (typeof ATTACHMENT_TARGET_KINDS)[number];
 export type AttachmentTarget = { kind: AttachmentTargetKind; id: string };
 
 export type AttachmentKind = "document" | "image";
+
+/**
+ * Targets that accept images only (M6 follow-up): tire-set photos are JPEG, PNG or WebP. Every
+ * other target also accepts PDFs.
+ */
+export const IMAGE_ONLY_TARGET_KINDS: readonly AttachmentTargetKind[] = ["tire_set"];
+
+export function targetAcceptsKind(target: AttachmentTargetKind, kind: AttachmentKind): boolean {
+  return kind === "image" || !IMAGE_ONLY_TARGET_KINDS.includes(target);
+}
 /** The only media types ever stored: PDF originals and processed WebP images. */
 export const STORED_MEDIA_TYPES = ["application/pdf", "image/webp"] as const;
 export type StoredMediaType = (typeof STORED_MEDIA_TYPES)[number];
@@ -124,6 +134,11 @@ export function detectFileType(bytes: Uint8Array): DetectedFileType {
   if (head.startsWith("<?xml") || head.startsWith("<svg") || head.startsWith("<!doctype svg"))
     return { accepted: false, reason: "svg" };
   return { accepted: false, reason: "unknown" };
+}
+
+/** The stored kind of an accepted upload type. */
+export function kindOfDetected(type: "pdf" | "jpeg" | "png" | "webp"): AttachmentKind {
+  return type === "pdf" ? "document" : "image";
 }
 
 /**
@@ -268,6 +283,8 @@ export type UploadRejectionCode =
   | "file_too_large"
   | "heic_not_supported"
   | "unsupported_file_type"
+  /** A PDF (or other document) for a target that accepts images only, such as tire-set photos. */
+  | "image_required"
   | "invalid_pdf"
   | "invalid_image"
   | "image_dimensions_too_large";
@@ -487,8 +504,15 @@ export class AttachmentService {
     const used = await this.repository.usage(principal.userId);
     if (used >= this.options.quotaBytes) return { ok: false, error: "quota_exceeded" };
 
+    // Image-only targets refuse a PDF before any processing or storage (M6 follow-up).
+    const detected = detectFileType(input.bytes);
+    if (detected.accepted && !targetAcceptsKind(input.target.kind, kindOfDetected(detected.type)))
+      return { ok: false, error: "image_required" };
+
     const processed = await this.processor.process(input.bytes, input.originalName);
     if (!processed.ok) return processed;
+    if (!targetAcceptsKind(input.target.kind, processed.value.kind))
+      return { ok: false, error: "image_required" };
     if (processed.value.bytes.length > ATTACHMENT_MAX_BYTES)
       return { ok: false, error: "file_too_large" };
 
@@ -525,6 +549,11 @@ export class AttachmentService {
     target: AttachmentTarget
   ): Promise<AttachmentResult<{ record: AttachmentRecord; created: boolean }>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    // A file's kind never changes, so checking it before the link is race-free.
+    const existing = await this.repository.find(principal.userId, vehicleId, attachmentId);
+    if (!existing) return notFound;
+    if (!targetAcceptsKind(target.kind, existing.kind))
+      return { ok: false, error: "image_required" };
     return this.repository.link(principal.userId, vehicleId, attachmentId, target);
   }
 

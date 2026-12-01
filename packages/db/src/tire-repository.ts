@@ -21,6 +21,8 @@ import {
   type TireSetCreateInput,
   type TireSetCreateOutcome,
   type TireSetRecord,
+  type TireSetArchiveOptions,
+  type TireSetArchiveOutcome,
   type TireSetUnarchiveOutcome,
   type TireSetUpdateInput,
   type TireUsagePeriodRecord,
@@ -839,36 +841,88 @@ export class TireRepository implements TireRepositoryPort {
   async archiveTireSet(
     ownerId: string,
     vehicleId: string,
-    tireSetId: string
-  ): Promise<TireResult<TireSetRecord>> {
+    tireSetId: string,
+    options: TireSetArchiveOptions
+  ): Promise<TireResult<TireSetArchiveOutcome>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockVehicleTires(tx, ownerId, vehicleId))) return fail("not_found");
       const existing = await this.tireSetIn(tx, ownerId, vehicleId, tireSetId);
       if (!existing) return fail("not_found");
       const open = await this.openPeriodOf(tx, ownerId, vehicleId);
       if (open?.tireSetId === tireSetId) return fail("tire_set_on_car");
-      if (existing.archivedAt !== null) return { ok: true, value: existing };
-      const [row] = await tx
-        .update(tireSets)
-        .set({ archivedAt: new Date(), updatedAt: new Date() })
-        .where(
-          and(
-            eq(tireSets.ownerId, ownerId),
-            eq(tireSets.vehicleId, vehicleId),
-            eq(tireSets.id, tireSetId)
+      let record = existing;
+      if (existing.archivedAt === null) {
+        const [row] = await tx
+          .update(tireSets)
+          .set({ archivedAt: new Date(), updatedAt: new Date() })
+          .where(
+            and(
+              eq(tireSets.ownerId, ownerId),
+              eq(tireSets.vehicleId, vehicleId),
+              eq(tireSets.id, tireSetId)
+            )
           )
-        )
-        .returning();
-      if (!row) throw new Error("Tire set archive did not return a row.");
-      await audit(tx, {
-        ownerId,
-        vehicleId,
-        action: "tire_set.archived",
-        entityType: "tire_set",
-        entityId: tireSetId,
-        safeSummary: "Owner archived a tire set."
-      });
-      return { ok: true, value: toTireSet(row) };
+          .returning();
+        if (!row) throw new Error("Tire set archive did not return a row.");
+        await audit(tx, {
+          ownerId,
+          vehicleId,
+          action: "tire_set.archived",
+          entityType: "tire_set",
+          entityId: tireSetId,
+          safeSummary: "Owner archived a tire set."
+        });
+        record = toTireSet(row);
+      }
+      // M6 follow-up: optionally archive the set's current wheels in the same transaction. The
+      // wheels must not be on the car or another non-archived set's wheels (a failure here rolls
+      // the set's archive back too, so both or neither happen).
+      let wheelsArchived = false;
+      if (options.alsoArchiveWheels && existing.wheelSetId) {
+        const wheels = await this.wheelSetIn(tx, ownerId, vehicleId, existing.wheelSetId);
+        if (!wheels) return fail("invalid_wheel_set");
+        if (open?.wheelSetId === wheels.id) return fail("wheel_set_in_use");
+        const [user] = await tx
+          .select({ id: tireSets.id, brand: tireSets.brand, model: tireSets.model })
+          .from(tireSets)
+          .where(
+            and(
+              eq(tireSets.ownerId, ownerId),
+              eq(tireSets.vehicleId, vehicleId),
+              eq(tireSets.wheelSetId, wheels.id),
+              isNull(tireSets.archivedAt)
+            )
+          )
+          .limit(1);
+        if (user)
+          return fail("wheel_set_in_use", {
+            otherTireSet: { id: user.id, name: tireSetName(user) }
+          });
+        if (wheels.archivedAt === null) {
+          const [row] = await tx
+            .update(wheelSets)
+            .set({ archivedAt: new Date(), updatedAt: new Date() })
+            .where(
+              and(
+                eq(wheelSets.ownerId, ownerId),
+                eq(wheelSets.vehicleId, vehicleId),
+                eq(wheelSets.id, wheels.id)
+              )
+            )
+            .returning({ id: wheelSets.id });
+          if (!row) throw new Error("Wheel set archive did not return a row.");
+          await audit(tx, {
+            ownerId,
+            vehicleId,
+            action: "wheel_set.archived",
+            entityType: "wheel_set",
+            entityId: wheels.id,
+            safeSummary: "Owner archived a wheel set with its tire set."
+          });
+          wheelsArchived = true;
+        }
+      }
+      return { ok: true, value: { record, wheelsArchived } };
     });
   }
 

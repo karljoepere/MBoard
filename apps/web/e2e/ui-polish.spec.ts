@@ -466,17 +466,27 @@ test("Maintenance: Issues and Tasks, priority order, badges and keyboard-expanda
   await checkWidths(page, testInfo, "actions");
 });
 
-test("Overview: Maintenance, Open action items, Recent history, then 12 V battery", async ({
+test("Overview: Next service | Open action items, then Recent history at full width", async ({
   page
 }, testInfo) => {
   await page.goto("/");
-  await expect(page.getByTestId("battery-section")).toBeVisible();
+  // M6 follow-up: the 12 V battery is a primary card, no longer in the secondary grid.
+  await expect(
+    page.getByTestId("primary-metrics").getByRole("region", { name: "12 V battery" })
+  ).toBeVisible();
   await expectSecondaryGrid(page, testInfo, [
     "overview-maintenance",
     "overview-action-items",
-    "overview-history",
-    "battery-section"
+    "overview-history"
   ]);
+  // Recent history: one line per entry (date, title, cost when known).
+  const entries = page.getByTestId("overview-history-entry");
+  expect(await entries.count()).toBeGreaterThan(0);
+  for (const entry of await entries.all()) {
+    const link = entry.getByRole("link");
+    const box = await link.boundingBox();
+    expect(box?.height ?? 0).toBeLessThanOrEqual(48);
+  }
   // The top three open items (priority, then deadline), each with the shared priority badge.
   const items = page.getByTestId("overview-action-item");
   await expect(items).toHaveCount(3);

@@ -1,6 +1,7 @@
 import { RadioTower } from "lucide-react";
 
 import { Card } from "@/components/ui/card";
+import { vehicleMetaLine } from "@/lib/overview-presentation";
 
 export function OverviewHero({
   vehicle,
@@ -14,10 +15,8 @@ export function OverviewHero({
   };
   modeLabel: string;
 }) {
-  // M6: no " · " separators on Overview cards; each identity fact is its own line.
-  const identity = [vehicle.chassis, vehicle.modelYear, vehicle.engine]
-    .filter((value) => value !== null)
-    .map(String);
+  // M6 follow-up: the known model metadata on one dense line, "F87 · 2020 · S55".
+  const meta = vehicleMetaLine(vehicle);
   return (
     <Card className="relative isolate mb-3 overflow-hidden p-4 sm:min-h-40 sm:p-6">
       <div
@@ -39,12 +38,10 @@ export function OverviewHero({
         <h2 className="mt-2 max-w-[85%] text-2xl font-bold tracking-tight sm:text-3xl">
           {vehicle.model}
         </h2>
-        {identity.length > 0 ? (
-          <ul className="mt-1.5 text-sm text-muted" data-testid="vehicle-identity">
-            {identity.map((fact) => (
-              <li key={fact}>{fact}</li>
-            ))}
-          </ul>
+        {meta ? (
+          <p className="mt-1.5 text-sm text-muted" data-testid="vehicle-identity">
+            {meta}
+          </p>
         ) : (
           <p className="mt-1.5 text-sm text-muted">Identity details not recorded</p>
         )}

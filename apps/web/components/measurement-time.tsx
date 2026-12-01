@@ -17,9 +17,10 @@ export function MeasurementTime({ stamp }: { stamp: MeasurementStamp }) {
 }
 
 /**
- * Text that ends with a measurement age, for example "BMW · 2 h ago"; the trailing age is rendered
- * as a `<time>` element. With `announceExact` (for text that screen readers read directly, without
- * a separate accessible version) the exact time follows as screen-reader-only text.
+ * Text that contains a measurement age, for example "BMW (2 h ago)" (M6 follow-up) or "BMW · 2 h
+ * ago"; the (last) age is rendered as a `<time>` element. With `announceExact` (for text that
+ * screen readers read directly, without a separate accessible version) the exact time follows as
+ * screen-reader-only text.
  */
 export function StampedText({
   text,
@@ -30,11 +31,13 @@ export function StampedText({
   stamp?: MeasurementStamp | null | undefined;
   announceExact?: boolean;
 }) {
-  if (!stamp || !text.endsWith(stamp.text)) return <>{text}</>;
+  const at = stamp ? text.lastIndexOf(stamp.text) : -1;
+  if (!stamp || at < 0) return <>{text}</>;
   return (
     <>
-      {text.slice(0, text.length - stamp.text.length)}
+      {text.slice(0, at)}
       <MeasurementTime stamp={stamp} />
+      {text.slice(at + stamp.text.length)}
       {announceExact ? (
         <span className="sr-only">{`, measured ${stamp.exact} Tallinn time`}</span>
       ) : null}

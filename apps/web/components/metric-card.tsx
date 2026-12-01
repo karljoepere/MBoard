@@ -8,8 +8,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * An Overview primary card. Each fact is its own line (no " · " separators, M6): the main value,
- * an optional sub-line and the detail lines, where an age line renders as `<time>` with the exact
- * time as its tooltip. With `accessibleDetail` the visible lines are hidden from screen readers in
+ * optional sub-lines and the detail lines, where the age in "BMW (2 h ago)" renders as `<time>`
+ * with the exact time as its tooltip. With `accessibleDetail` the visible lines are hidden from screen readers in
  * favour of that one exact sentence.
  */
 export function MetricCard({
@@ -17,7 +17,7 @@ export function MetricCard({
   lines = [],
   icon: Icon,
   label,
-  subline,
+  sublines = [],
   value,
   corner,
   children,
@@ -28,7 +28,8 @@ export function MetricCard({
   lines?: DetailLine[];
   icon: LucideIcon;
   label: string;
-  subline?: string | null;
+  /** Lines directly below the value, for example "226 km range". */
+  sublines?: readonly string[];
   value?: string;
   /** For example the season icon of the Current tire setup card. */
   corner?: ReactNode;
@@ -51,9 +52,11 @@ export function MetricCard({
           {value}
         </p>
       ) : null}
-      {subline ? (
-        <p className="mt-0.5 text-xs font-medium leading-4 text-foreground/90">{subline}</p>
-      ) : null}
+      {sublines.map((line) => (
+        <p key={line} className="mt-0.5 text-xs font-medium leading-4 text-foreground/90">
+          {line}
+        </p>
+      ))}
       {children}
       {lines.length > 0 ? (
         <div className="mt-0.5 break-words text-[11px] leading-4 text-muted">

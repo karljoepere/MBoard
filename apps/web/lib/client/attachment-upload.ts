@@ -14,6 +14,9 @@ export type UploadOutcome =
 /** Accept list for the file picker; it also lets phones offer the camera. */
 export const ATTACHMENT_ACCEPT = "application/pdf,.pdf,image/jpeg,image/png,image/webp";
 
+/** Accept list for image-only targets (tire-set photos, M6 follow-up). */
+export const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
+
 export function precheckFile(file: { size: number }): { ok: true } | { ok: false; code: string } {
   if (file.size === 0) return { ok: false, code: "empty_file" };
   if (file.size > ATTACHMENT_MAX_BYTES) return { ok: false, code: "file_too_large" };

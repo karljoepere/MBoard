@@ -165,6 +165,10 @@ export type TireSetCreateOutcome = TireCreated<TireSetRecord> & {
 
 export type TireSetUnarchiveOutcome = { record: TireSetRecord; wheelsCleared: boolean };
 
+/** Archiving a set can archive its current wheels in the same transaction (M6 follow-up). */
+export type TireSetArchiveOptions = { alsoArchiveWheels: boolean };
+export type TireSetArchiveOutcome = { record: TireSetRecord; wheelsArchived: boolean };
+
 /** Repository-side inputs carry today's local date for the placement rules. */
 type WithToday<T> = T & { today: string };
 
@@ -210,11 +214,16 @@ export interface TireRepositoryPort {
     tireSetId: string,
     input: TireSetUpdateInput
   ): Promise<TireResult<TireSetRecord>>;
+  /**
+   * Archives a set that is not on the car; with `alsoArchiveWheels` its current wheels are
+   * archived in the same transaction (both or neither).
+   */
   archiveTireSet(
     ownerId: string,
     vehicleId: string,
-    tireSetId: string
-  ): Promise<TireResult<TireSetRecord>>;
+    tireSetId: string,
+    options: TireSetArchiveOptions
+  ): Promise<TireResult<TireSetArchiveOutcome>>;
   unarchiveTireSet(
     ownerId: string,
     vehicleId: string,
@@ -262,10 +271,17 @@ export type TireSetView = {
   deletable: boolean;
 };
 
+export type WheelSetUser = { id: string; name: string; status: TireSetStatus };
+
 export type WheelSetView = {
   wheels: WheelSetRecord;
-  /** The non-archived tire set these are the current wheels of. */
-  usedBy: { id: string; name: string; status: TireSetStatus } | null;
+  /** The non-archived tire set these are the current wheels of (it blocks archiving them). */
+  usedBy: WheelSetUser | null;
+  /**
+   * Every tire set whose current wheels these are, archived ones included (M6 follow-up "Used
+   * by"): the non-archived user first, then archived sets by name.
+   */
+  referencedBy: WheelSetUser[];
   /** Never referenced by any tire set or period. */
   deletable: boolean;
 };
@@ -463,9 +479,23 @@ export class TireService {
       const user = views.find(
         (view) => view.status !== "archived" && view.set.wheelSetId === wheels.id
       );
+      const referencedBy = views
+        .filter((view) => view.set.wheelSetId === wheels.id)
+        .map((view): WheelSetUser => ({
+          id: view.set.id,
+          name: tireSetName(view.set),
+          status: view.status
+        }))
+        .sort(
+          (a, b) =>
+            Number(a.status === "archived") - Number(b.status === "archived") ||
+            a.name.localeCompare(b.name) ||
+            a.id.localeCompare(b.id)
+        );
       return {
         wheels,
         usedBy: user ? { id: user.set.id, name: tireSetName(user.set), status: user.status } : null,
+        referencedBy,
         deletable:
           !tireSets.some((set) => set.wheelSetId === wheels.id) &&
           !periods.some((period) => period.wheelSetId === wheels.id)
@@ -643,10 +673,11 @@ export class TireService {
   async archiveTireSet(
     principal: ApplicationPrincipal,
     vehicleId: string,
-    tireSetId: string
-  ): Promise<TireResult<TireSetRecord>> {
+    tireSetId: string,
+    options: TireSetArchiveOptions = { alsoArchiveWheels: false }
+  ): Promise<TireResult<TireSetArchiveOutcome>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    return this.repository.archiveTireSet(principal.userId, vehicleId, tireSetId);
+    return this.repository.archiveTireSet(principal.userId, vehicleId, tireSetId, options);
   }
 
   async unarchiveTireSet(

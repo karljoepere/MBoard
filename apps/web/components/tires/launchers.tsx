@@ -2,7 +2,7 @@
 
 import { Repeat2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "@/components/maintenance/form-dialog";
 import { Launcher } from "@/components/maintenance/launchers";
@@ -223,6 +223,68 @@ export function TireActionButton({
         return { ok: true };
       }}
     />
+  );
+}
+
+/**
+ * Archive a stored tire set (M6 follow-up). When the set is on wheels the dialog offers "Also
+ * archive the {wheels} wheels" (unticked by default); the server archives both in one
+ * transaction, or neither.
+ */
+export function ArchiveTireSetButton({
+  vehicleId,
+  tireSetId,
+  wheelsName
+}: {
+  vehicleId: string;
+  tireSetId: string;
+  /** The set's current wheels, or `null` when it is not mounted on wheels. */
+  wheelsName: string | null;
+}) {
+  const router = useRouter();
+  const checkboxId = useId();
+  const [alsoWheels, setAlsoWheels] = useState(false);
+  return (
+    <ConfirmDialog
+      triggerLabel="Archive"
+      title="Archive this tire set?"
+      description={
+        <p>
+          For retired, sold or worn-out tires. Its usage history, distance and costs are kept; add
+          any detail to the notes.
+        </p>
+      }
+      confirmLabel="Archive"
+      destructive={false}
+      onOpen={() => setAlsoWheels(false)}
+      onConfirm={async () => {
+        const result = await sendTireRequest(
+          tireApiPath(vehicleId, "tire-sets", tireSetId, "archive"),
+          "POST",
+          wheelsName && alsoWheels ? { alsoArchiveWheels: true } : undefined
+        );
+        if (!result.ok) return { ok: false, message: result.message };
+        router.refresh();
+        return { ok: true };
+      }}
+    >
+      {wheelsName ? (
+        <label
+          htmlFor={checkboxId}
+          className="flex min-h-11 items-center gap-2 text-sm"
+          data-testid="archive-wheels-option"
+        >
+          <input
+            id={checkboxId}
+            type="checkbox"
+            className="size-4"
+            checked={alsoWheels}
+            onChange={(event) => setAlsoWheels(event.target.checked)}
+          />
+          {`Also archive the ${wheelsName} wheels`}
+        </label>
+      ) : null}
+    </ConfirmDialog>
   );
 }
 

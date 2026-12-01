@@ -82,6 +82,28 @@ export function spacerLine(mm: number): string {
   return formatSpacer(mm);
 }
 
+/**
+ * Both spacers of a wheel set in one cell (M6 follow-up): "12 mm" when front and rear match,
+ * "F 12 mm / R 15 mm" when they differ (a missing spacer then reads "0 mm"), "None" when both
+ * are 0.
+ */
+export function spacersLine(frontMm: number, rearMm: number): string {
+  if (frontMm === rearMm) return formatSpacer(frontMm);
+  return `F ${frontMm} mm / R ${rearMm} mm`;
+}
+
+/**
+ * The "Used by" text of a wheel set: every tire set whose current wheels these are, with its
+ * status ("Pirelli P Zero (on car)", "Michelin X-Ice Snow (archived)"); "No tire set" only when
+ * no set references them.
+ */
+export function wheelUsedByLines(
+  sets: ReadonlyArray<{ name: string; status: TireSetStatus }>
+): string[] {
+  if (sets.length === 0) return ["No tire set"];
+  return sets.map((set) => `${set.name} (${tireStatusLabel(set.status).toLowerCase()})`);
+}
+
 /** A boundary date: "6 Nov 2024" or, for month precision, "Nov 2024". */
 export function formatBoundaryDate(boundary: Pick<PeriodBoundary, "on" | "precision">): string {
   if (boundary.precision === "month") {
@@ -205,15 +227,18 @@ export function tireSetCostsLine(costs: {
   )} (${parts.join(", ")})`;
 }
 
-/** The Overview "Current tire setup" card lines; sizes stay on the Wheels & Tires page. */
+/**
+ * The Overview "Current tire setup" card values; the card labels them "Tires" and "Wheels" (muted
+ * labels, primary-colour values, as in the setup boxes). Sizes stay on the Wheels & Tires page.
+ */
 export function currentSetupCardLines(setup: {
   set: { brand: string; model: string };
   wheels: { brand: string | null; model: string | null } | null;
   distance: TireDistance;
 }): { tires: string; wheels: string; distance: string; note: string | null } {
   return {
-    tires: `Tires: ${setup.set.brand} ${setup.set.model}`,
-    wheels: `Wheels: ${setup.wheels ? wheelSetName(setup.wheels) : "Not mounted on wheels"}`,
+    tires: `${setup.set.brand} ${setup.set.model}`,
+    wheels: setup.wheels ? wheelSetName(setup.wheels) : "Not mounted on wheels",
     distance: distanceOnTiresLine(setup.distance),
     note: distanceNote(setup.distance)
   };

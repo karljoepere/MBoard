@@ -215,3 +215,8 @@ export const periodUpdateSchema = z
   .strict();
 
 export const nearestReadingQuery = z.object({ date: calendarDate });
+
+/** `POST …/tire-sets/{id}/archive`: an optional body; no body archives only the set. */
+export const tireSetArchiveSchema = z
+  .object({ alsoArchiveWheels: z.boolean().optional() })
+  .strict();

@@ -2,7 +2,7 @@ export const navigationItems = [
   { href: "/", icon: "LayoutDashboard", label: "Overview" },
   { href: "/maintenance", icon: "Wrench", label: "Maintenance" },
   { href: "/history", icon: "Clock3", label: "History" },
-  { href: "/wheels-tires", icon: "Disc3", label: "Wheels & Tires" },
+  { href: "/wheels-tires", icon: "Tire", label: "Wheels & Tires" },
   { href: "/fuel-consumption", icon: "Fuel", label: "Fuel & Consumption" },
   {
     href: "/statistics-expenses",

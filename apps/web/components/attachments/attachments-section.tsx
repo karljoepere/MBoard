@@ -15,6 +15,7 @@ import {
 } from "@/lib/attachment-presentation";
 import {
   ATTACHMENT_ACCEPT,
+  IMAGE_ACCEPT,
   precheckFile,
   uploadAttachment,
   type UploadUsage
@@ -240,7 +241,8 @@ export function AttachmentsSection({
   headingLevel = 3,
   collapsible = false,
   id,
-  title = "Attachments"
+  title = "Attachments",
+  imagesOnly = false
 }: {
   vehicleId: string;
   data: AttachmentPanelData;
@@ -251,6 +253,8 @@ export function AttachmentsSection({
   id?: string;
   /** The section heading (M6: "Photos" on tire sets). */
   title?: string;
+  /** Images only (JPEG, PNG, WebP), for tire-set photos; the server enforces the same rule. */
+  imagesOnly?: boolean;
 }) {
   const router = useRouter();
   const inputId = useId();
@@ -312,7 +316,7 @@ export function AttachmentsSection({
           ref={input}
           id={inputId}
           type="file"
-          accept={ATTACHMENT_ACCEPT}
+          accept={imagesOnly ? IMAGE_ACCEPT : ATTACHMENT_ACCEPT}
           className="sr-only"
           tabIndex={-1}
           aria-label={`Attach file to ${recordLabel}`}
@@ -341,7 +345,8 @@ export function AttachmentsSection({
         />
       </div>
       <p className="mt-2 text-xs text-muted" data-testid="attachment-usage">
-        PDF, JPEG, PNG or WebP up to 20 MB · {usageLine(usage.usedBytes, usage.quotaBytes)}
+        {imagesOnly ? "JPEG, PNG or WebP" : "PDF, JPEG, PNG or WebP"} up to 20 MB ·{" "}
+        {usageLine(usage.usedBytes, usage.quotaBytes)}
       </p>
       <div
         id={statusId}

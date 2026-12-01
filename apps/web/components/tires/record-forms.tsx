@@ -44,22 +44,27 @@ const errorState = (failure: Failure | null, state: MutationState): MutationStat
 
 function WheelAxleFields({
   legend,
+  hintId,
   value,
   onChange
 }: {
   legend: string;
+  hintId: string;
   value: WheelAxleDraft;
   onChange: (value: WheelAxleDraft) => void;
 }) {
   return (
-    <fieldset className="grid grid-cols-3 gap-2">
+    <fieldset
+      className="grid grid-cols-3 gap-2"
+      aria-describedby={hintId}
+      data-testid="wheel-axle-fields"
+    >
       <legend className="mb-1 text-sm font-medium">{legend}</legend>
       <label className="block text-xs font-medium">
         Diameter (in)
         <input
           className={fieldClassName}
           inputMode="decimal"
-          placeholder="18"
           value={value.diameter}
           onChange={(event) => onChange({ ...value, diameter: event.target.value })}
         />
@@ -69,7 +74,6 @@ function WheelAxleFields({
         <input
           className={fieldClassName}
           inputMode="decimal"
-          placeholder="9.5"
           value={value.width}
           onChange={(event) => onChange({ ...value, width: event.target.value })}
         />
@@ -79,7 +83,6 @@ function WheelAxleFields({
         <input
           className={fieldClassName}
           inputMode="numeric"
-          placeholder="35"
           value={value.offset}
           onChange={(event) => onChange({ ...value, offset: event.target.value })}
         />
@@ -159,11 +162,7 @@ export function WheelSetForm({
       <p className="text-xs text-muted">
         Brand or model is required; every size field is optional.
       </p>
-      <WheelAxleFields
-        legend={draft.sameAxles ? "Front and rear" : "Front"}
-        value={draft.front}
-        onChange={(front) => setDraft({ ...draft, front })}
-      />
+      {/* M6 follow-up: the checkbox comes first, so Front and Rear are never split by it. */}
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -175,9 +174,19 @@ export function WheelSetForm({
         />
         Same front and rear
       </label>
+      <p id={`${statusId}-size-hint`} className="-mt-2 text-xs text-muted">
+        Diameter and width in inches (width in 0.5 steps), offset ET in mm (may be negative).
+      </p>
+      <WheelAxleFields
+        legend={draft.sameAxles ? "Front and rear" : "Front"}
+        hintId={`${statusId}-size-hint`}
+        value={draft.front}
+        onChange={(front) => setDraft({ ...draft, front })}
+      />
       {!draft.sameAxles ? (
         <WheelAxleFields
           legend="Rear"
+          hintId={`${statusId}-size-hint`}
           value={draft.rear}
           onChange={(rear) => setDraft({ ...draft, rear })}
         />
@@ -275,14 +284,17 @@ function TireSizeFields({
   onChange: (value: TireSizeDraft) => void;
 }) {
   return (
-    <fieldset className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <fieldset
+      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+      aria-describedby="tire-size-hint"
+      data-testid="tire-size-fields"
+    >
       <legend className="mb-1 text-sm font-medium">{legend}</legend>
       <label className="block text-xs font-medium">
         Width (mm)
         <input
           className={fieldClassName}
           inputMode="numeric"
-          placeholder="255"
           required
           value={value.width}
           onChange={(event) => onChange({ ...value, width: event.target.value })}
@@ -293,7 +305,6 @@ function TireSizeFields({
         <input
           className={fieldClassName}
           inputMode="numeric"
-          placeholder="35"
           required
           value={value.aspect}
           onChange={(event) => onChange({ ...value, aspect: event.target.value })}
@@ -304,7 +315,6 @@ function TireSizeFields({
         <input
           className={fieldClassName}
           inputMode="decimal"
-          placeholder="18"
           required
           value={value.rim}
           onChange={(event) => onChange({ ...value, rim: event.target.value })}
@@ -315,7 +325,6 @@ function TireSizeFields({
         <input
           className={fieldClassName}
           maxLength={16}
-          placeholder="94Y"
           value={value.marking}
           onChange={(event) => onChange({ ...value, marking: event.target.value })}
         />
@@ -578,11 +587,7 @@ export function TireSetForm({
           </label>
         </div>
       </fieldset>
-      <TireSizeFields
-        legend={draft.sameSizes ? "Size (front and rear)" : "Front size"}
-        value={draft.front}
-        onChange={(front) => setDraft({ ...draft, front })}
-      />
+      {/* M6 follow-up: the checkbox comes first, so Front and Rear are never split by it. */}
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -594,6 +599,15 @@ export function TireSetForm({
         />
         Same front and rear
       </label>
+      <p id="tire-size-hint" className="-mt-2 text-xs text-muted">
+        As printed on the sidewall: width in mm, aspect ratio and rim in inches. The load and speed
+        marking is optional.
+      </p>
+      <TireSizeFields
+        legend={draft.sameSizes ? "Size (front and rear)" : "Front size"}
+        value={draft.front}
+        onChange={(front) => setDraft({ ...draft, front })}
+      />
       {!draft.sameSizes ? (
         <TireSizeFields
           legend="Rear size"

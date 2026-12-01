@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
+import { syntheticPdf } from "@mboard/integrations/testing";
+
 import { accountEmail, signIn } from "./helpers";
 
 // Milestone 6: Wheels & Tires, the switch flows, the expense link and the Overview cards. One
@@ -73,6 +75,37 @@ async function gotoWheelsTires(page: Page) {
   await expect(page.getByRole("heading", { level: 1, name: "Wheels & Tires" })).toBeVisible();
 }
 
+/**
+ * M6 follow-up: "Same front and rear" sits above the front fields; unticked, the rear fields
+ * follow the front fields directly (never split by the checkbox). Numeric fields carry no example
+ * placeholders that look like real values.
+ */
+async function expectAxleFieldOrder(form: Locator, groupTestId: string) {
+  const checkbox = form.getByLabel("Same front and rear");
+  await expect(checkbox).toBeChecked();
+  const groups = form.getByTestId(groupTestId);
+  await expect(groups).toHaveCount(1);
+  const checkboxBox = await checkbox.boundingBox();
+  const frontBox = await groups.first().boundingBox();
+  expect((checkboxBox?.y ?? 0) < (frontBox?.y ?? 0)).toBe(true);
+  for (const input of await groups.first().locator("input").all())
+    expect(await input.getAttribute("placeholder")).toBeNull();
+  await checkbox.uncheck();
+  await expect(groups).toHaveCount(2);
+  // The rear group is the front group's next sibling element.
+  expect(
+    await groups
+      .first()
+      .evaluate(
+        (element, id) => element.nextElementSibling?.getAttribute("data-testid") === id,
+        groupTestId
+      )
+  ).toBe(true);
+  await expect(groups.nth(1).locator("legend")).toHaveText(/^Rear/);
+  await checkbox.check();
+  await expect(groups).toHaveCount(1);
+}
+
 async function fillSize(group: Locator, width: string, aspect: string, rim: string, marking = "") {
   await group.getByLabel("Width (mm)").fill(width);
   await group.getByLabel("Aspect ratio").fill(aspect);
@@ -92,6 +125,7 @@ test("adds wheels, a staggered set and a square set with new wheels inline", asy
   // Wheels with the same front and rear spec and no spacers.
   await page.getByRole("button", { name: "Add wheels" }).click();
   const addWheels = dialog(page, "Add wheels");
+  await expectAxleFieldOrder(addWheels, "wheel-axle-fields");
   await addWheels.getByLabel("Brand").fill("Synthetic");
   await addWheels.getByLabel("Model").fill("Apex 1");
   await addWheels.getByLabel("Diameter (in)").fill("18");
@@ -102,12 +136,13 @@ test("adds wheels, a staggered set and a square set with new wheels inline", asy
   await expect(addWheels).toBeHidden({ timeout: MUTATION_TIMEOUT });
   const wheelRow = page.getByTestId("wheel-set-row").filter({ hasText: "Synthetic Apex 1" });
   await expect(wheelRow).toContainText("18×9.5 ET35");
-  await expect(wheelRow).toContainText("Front spacerNone");
-  await expect(wheelRow).toContainText("No tire set");
+  await expect(wheelRow.getByTestId("wheel-spacers")).toHaveText("None");
+  await expect(wheelRow.getByTestId("wheel-used-by")).toHaveText("No tire set");
 
   // A staggered winter set on those wheels, not on the car yet.
   await page.getByTestId("page-actions").getByRole("button", { name: "Add tire set" }).click();
   const addSet = dialog(page, "Add tire set");
+  await expectAxleFieldOrder(addSet, "tire-size-fields");
   await addSet.getByLabel("Brand").fill("Synthetic");
   await addSet.getByLabel("Model").fill("Winter Grip");
   await addSet.getByLabel("Type").selectOption({ label: "Winter – friction" });
@@ -150,8 +185,121 @@ test("adds wheels, a staggered set and a square set with new wheels inline", asy
   await expect(rows.filter({ hasText: "Synthetic Summer Sport" })).toContainText(
     "On Synthetic Apex 2 wheels"
   );
+  // Spacers in one cell: "F 12 mm / R 0 mm" when front and rear differ.
+  await expect(
+    page
+      .getByTestId("wheel-set-row")
+      .filter({ hasText: "Synthetic Apex 2" })
+      .getByTestId("wheel-spacers")
+  ).toHaveText("F 12 mm / R 0 mm");
+  await expectWheelsTable(page, testInfo);
   await checkWidths(page, testInfo, "wheels-tires-stored");
 });
+
+/**
+ * M6 follow-up wheels list: from 768 px one row per wheel set with aligned columns Name | Front |
+ * Rear | Spacers | Used by | actions under visible column headers; below 768 px compact stacked
+ * blocks with their own labels.
+ */
+async function expectWheelsTable(page: Page, testInfo: TestInfo) {
+  const table = page.getByRole("table", { name: "Wheels", exact: true });
+  await expect(table).toBeVisible();
+  // The header row is hidden (and not exposed) below 768 px, where each value has its own label.
+  const headers = table.getByRole("columnheader", { includeHidden: true });
+  await expect(headers).toHaveCount(6);
+  const rows = table.getByTestId("wheel-set-row");
+  const firstRow = rows.first();
+  const name = firstRow.getByRole("rowheader");
+  const cells = firstRow.getByRole("cell");
+  await expect(cells).toHaveCount(5);
+  if (testInfo.project.name === "mobile") {
+    await expect(headers.first()).toBeHidden();
+    // Stacked: each value below the name, at the same left edge, with its own visible label.
+    const nameBox = await name.boundingBox();
+    const frontBox = await cells.nth(0).boundingBox();
+    expect((frontBox?.y ?? 0) > (nameBox?.y ?? 0)).toBe(true);
+    expect(Math.abs((frontBox?.x ?? 0) - (nameBox?.x ?? 0))).toBeLessThanOrEqual(1);
+    await expect(cells.nth(0)).toContainText("Front");
+    return;
+  }
+  await expect(headers).toHaveText(["Name", "Front", "Rear", "Spacers", "Used by", "Actions"]);
+  // One line per wheel set: name and values share the row; the columns line up with the headers
+  // in every row.
+  const headerXs = await headers.evaluateAll((elements) =>
+    elements.slice(0, 5).map((element) => Math.round(element.getBoundingClientRect().x))
+  );
+  for (const row of await rows.all()) {
+    const xs = await row
+      .locator(":scope > [role=rowheader], :scope > [role=cell]")
+      .evaluateAll((elements) =>
+        elements.slice(0, 5).map((element) => Math.round(element.getBoundingClientRect().x))
+      );
+    expect(xs).toEqual(headerXs);
+  }
+  const nameBox = await name.boundingBox();
+  const frontBox = await cells.nth(0).boundingBox();
+  expect(Math.abs((frontBox?.y ?? 0) - (nameBox?.y ?? 0))).toBeLessThan(
+    (nameBox?.height ?? 0) + 24
+  );
+  // Light separators only: no heavy table borders.
+  expect(await table.evaluate((element) => getComputedStyle(element).borderTopWidth)).toBe("0px");
+}
+
+/**
+ * M6 follow-up: from 1280 px Current setup and Tire sets sit side by side with equal heights, the
+ * actions sit next to the Current setup title and the setup boxes size to their content; below
+ * 1280 px the cards stack. The redrawn outline keeps about 1 : 2.4 proportions.
+ */
+async function expectCurrentSetupLayout(page: Page, testInfo: TestInfo) {
+  const current = page.getByTestId("current-setup-card");
+  const sets = page.getByTestId("tire-sets-card");
+  const heading = current.getByRole("heading", { name: "Current setup" });
+  const actions = current.getByTestId("current-setup-actions");
+  await expect(actions.getByRole("link", { name: "Set details" })).toBeVisible();
+  // "Switch tires" is only in the page header, not repeated in the card.
+  await expect(current.getByRole("button", { name: "Switch tires" })).toHaveCount(0);
+  await expect(
+    page.getByTestId("page-actions").getByRole("button", { name: "Switch tires" })
+  ).toBeVisible();
+  const headingBox = await heading.boundingBox();
+  const actionsBox = await actions.boundingBox();
+  const sameRow = async () => {
+    const h = await heading.boundingBox();
+    const a = await actions.boundingBox();
+    return (
+      (a?.y ?? 0) < (h?.y ?? 0) + (h?.height ?? 0) && (a?.y ?? 0) + (a?.height ?? 0) > (h?.y ?? 0)
+    );
+  };
+  if (testInfo.project.name !== "mobile") {
+    expect(await sameRow()).toBe(true);
+    expect((actionsBox?.x ?? 0) > (headingBox?.x ?? 0) + (headingBox?.width ?? 0)).toBe(true);
+    const outlineBox = await page.getByTestId("car-outline").boundingBox();
+    const ratio = (outlineBox?.height ?? 0) / (outlineBox?.width ?? 1);
+    expect(ratio).toBeGreaterThan(2.3);
+    expect(ratio).toBeLessThan(2.5);
+  }
+  const original = page.viewportSize();
+  const widths = testInfo.project.name === "desktop" ? [1440, 1280, 1024] : [original?.width ?? 0];
+  for (const width of widths) {
+    if (original && width !== original.width)
+      await page.setViewportSize({ width, height: original.height });
+    const currentBox = await current.boundingBox();
+    const setsBox = await sets.boundingBox();
+    if (width >= 1280) {
+      expect(Math.abs((currentBox?.y ?? 0) - (setsBox?.y ?? -10))).toBeLessThanOrEqual(1);
+      expect(Math.abs((currentBox?.height ?? 0) - (setsBox?.height ?? -10))).toBeLessThanOrEqual(1);
+      expect((setsBox?.x ?? 0) > (currentBox?.x ?? 0) + (currentBox?.width ?? 0) - 1).toBe(true);
+      // The setup boxes size to their content: equal widths, narrower than the card's content.
+      const front = await page.getByTestId("setup-front").boundingBox();
+      const rear = await page.getByTestId("setup-rear").boundingBox();
+      expect(Math.abs((front?.width ?? 0) - (rear?.width ?? -10))).toBeLessThanOrEqual(1);
+      expect(front?.width ?? 0).toBeLessThan((currentBox?.width ?? 0) - 7 * 16);
+    } else {
+      expect((setsBox?.y ?? 0) >= (currentBox?.y ?? 0) + (currentBox?.height ?? 0) - 1).toBe(true);
+    }
+  }
+  if (original) await page.setViewportSize(original);
+}
 
 test("mounts a set first, then switches with a fitting cost recorded as an expense", async ({
   page
@@ -191,6 +339,7 @@ test("mounts a set first, then switches with a fitting cost recorded as an expen
 
   // The outline is shown beside the boxes from 768 px and not on phones.
   const outline = page.getByTestId("car-outline");
+  await expectCurrentSetupLayout(page, testInfo);
   if (testInfo.project.name === "mobile") {
     await expect(outline).toBeHidden();
     const frontBox = await front.boundingBox();
@@ -246,7 +395,12 @@ test("archives a stored set, changes wheels and links an expense to the set", as
   await expect(detail.getByTestId("usage-period")).toHaveCount(1);
   await expect(detail).toContainText("97V");
   await detail.getByRole("button", { name: "Archive", exact: true }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
+  // M6 follow-up: the set is on wheels, so the dialog offers archiving them too (unticked).
+  const archiveDialog = page.getByRole("alertdialog");
+  const alsoWheels = archiveDialog.getByLabel("Also archive the Synthetic Apex 1 wheels");
+  await expect(alsoWheels).not.toBeChecked();
+  await screenshot(page, `archive-dialog-${testInfo.project.name}`, false);
+  await archiveDialog.getByRole("button", { name: "Archive" }).click();
   await expect(detail.getByTestId("tire-set-status")).toHaveText("Archived", {
     timeout: MUTATION_TIMEOUT
   });
@@ -259,6 +413,14 @@ test("archives a stored set, changes wheels and links an expense to the set", as
   await summary.focus();
   await page.keyboard.press("Enter");
   await expect(archived.getByTestId("tire-set-row")).toBeVisible();
+  // The wheels stay active and name the archived set under Used by.
+  await expect(
+    page
+      .getByRole("table", { name: "Wheels", exact: true })
+      .getByTestId("wheel-set-row")
+      .filter({ hasText: "Synthetic Apex 1" })
+      .getByTestId("wheel-used-by")
+  ).toHaveText("Synthetic Winter Grip (archived)");
 
   // Change wheels on the mounted set: its distance continues on a new period.
   await page.getByRole("link", { name: "Synthetic Summer Sport, On car" }).click();
@@ -297,6 +459,24 @@ test("archives a stored set, changes wheels and links an expense to the set", as
   await page.getByRole("link", { name: "Synthetic Summer Sport, On car" }).click();
   await expect(detail.getByTestId("tire-set-costs")).toContainText("€85.00 (2 expenses)");
   await expect(detail).toContainText("Synthetic storage");
+
+  // Photos accept images only: the picker offers no PDF and the server refuses one.
+  const photos = detail.getByRole("region", { name: "Photos of this tire set" });
+  await expect(photos.getByTestId("attachment-usage")).toContainText(
+    "JPEG, PNG or WebP up to 20 MB"
+  );
+  const picker = photos.getByLabel("Attach file to this tire set");
+  await expect(picker).toHaveAttribute("accept", "image/jpeg,image/png,image/webp");
+  await picker.setInputFiles({
+    name: "Synthetic tire receipt.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(syntheticPdf("synthetic e2e tire receipt"))
+  });
+  await expect(photos.getByTestId("attachment-status")).toHaveText(
+    "Photos must be images. Attach a JPEG, PNG or WebP file.",
+    { timeout: MUTATION_TIMEOUT }
+  );
+  await expect(photos.getByTestId("attachment")).toHaveCount(0);
 });
 
 test("Overview shows the Fuel and Current tire setup cards and the Tire switch quick action", async ({
@@ -305,10 +485,35 @@ test("Overview shows the Fuel and Current tire setup cards and the Tire switch q
   test.setTimeout(90_000);
   await page.goto("/");
   const cards = page.getByTestId("primary-metrics").locator(":scope > section");
-  await expect(cards).toHaveCount(3);
+  // Odometer, Fuel, Current tire setup and (with a battery value) 12 V battery.
+  await expect(cards.nth(2)).toHaveAccessibleName("Current tire setup");
   const tireCard = page.getByRole("region", { name: "Current tire setup" });
-  await expect(tireCard).toContainText("Tires: Synthetic Summer Sport");
-  await expect(tireCard).toContainText("Wheels: Synthetic Apex 1");
+  // M6 follow-up: muted labels, values in the primary text colour, as in the setup boxes.
+  await expect(tireCard.locator("dt")).toHaveText(["Tires", "Wheels"]);
+  await expect(tireCard.getByTestId("overview-tires")).toHaveText("Synthetic Summer Sport");
+  await expect(tireCard.getByTestId("overview-wheels")).toHaveText("Synthetic Apex 1");
+  const colours = await tireCard.evaluate((card) => ({
+    label: getComputedStyle(card.querySelector("dt") as Element).color,
+    value: getComputedStyle(card.querySelector("dd") as Element).color
+  }));
+  expect(colours.label).toBe("rgb(161, 165, 175)");
+  expect(colours.value).toBe("rgb(244, 244, 245)");
+  // The custom tire icon in the card title and the Wheels & Tires navigation item.
+  await expect(tireCard.locator("svg.lucide-tire")).toHaveCount(1);
+  const nav =
+    testInfo.project.name === "mobile"
+      ? null
+      : page
+          .getByRole("navigation", { name: "Primary" })
+          .getByRole("link", { name: "Wheels & Tires" });
+  if (nav) await expect(nav.locator("svg.lucide-tire")).toHaveCount(1);
+  else {
+    await page.getByRole("button", { name: "Open more navigation" }).click();
+    const more = page.getByRole("dialog").getByRole("link", { name: "Wheels & Tires" });
+    await expect(more.locator("svg.lucide-tire")).toHaveCount(1);
+    await expect(more.locator("svg.lucide-tire")).toHaveCSS("color", "rgb(103, 185, 236)");
+    await page.keyboard.press("Escape");
+  }
   await expect(tireCard).toContainText("600 km on these tires");
   await expect(tireCard.getByRole("img", { name: "Summer" })).toBeVisible();
   await expect(tireCard).not.toContainText("255/35");
@@ -342,6 +547,75 @@ test("Overview shows the Fuel and Current tire setup cards and the Tire switch q
   await page.keyboard.press("Escape");
   await expect(quick).toBeHidden();
   await expect(trigger).toBeFocused();
+});
+
+test("archives a stored set together with its wheels in one step", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await gotoWheelsTires(page);
+  // A stored set on new wheels of its own.
+  await page.getByRole("button", { name: "Add wheels" }).click();
+  const addWheels = dialog(page, "Add wheels");
+  await addWheels.getByLabel("Brand").fill("Synthetic");
+  await addWheels.getByLabel("Model").fill("Apex 3");
+  await addWheels.getByRole("button", { name: "Add wheels" }).click();
+  await expect(addWheels).toBeHidden({ timeout: MUTATION_TIMEOUT });
+  await page.getByTestId("page-actions").getByRole("button", { name: "Add tire set" }).click();
+  const addSet = dialog(page, "Add tire set");
+  await addSet.getByLabel("Brand").fill("Synthetic");
+  await addSet.getByLabel("Model").fill("Spare Grip");
+  await fillSize(addSet.getByRole("group", { name: "Size (front and rear)" }), "245", "40", "18");
+  await addSet
+    .getByRole("combobox", { name: /^Wheels/ })
+    .selectOption({ label: "Synthetic Apex 3" });
+  await addSet.getByRole("button", { name: "Add tire set" }).click();
+  await expect(addSet).toBeHidden({ timeout: MUTATION_TIMEOUT });
+
+  await page.getByRole("link", { name: "Synthetic Spare Grip, Stored" }).click();
+  const detail = page.getByTestId("tire-set-detail");
+  await detail.getByRole("button", { name: "Archive", exact: true }).click();
+  const archiveDialog = page.getByRole("alertdialog");
+  const alsoWheels = archiveDialog.getByLabel("Also archive the Synthetic Apex 3 wheels");
+  await expect(alsoWheels).not.toBeChecked();
+  await alsoWheels.check();
+  await archiveDialog.getByRole("button", { name: "Archive" }).click();
+  await expect(detail.getByTestId("tire-set-status")).toHaveText("Archived", {
+    timeout: MUTATION_TIMEOUT
+  });
+  await detail.getByRole("link", { name: "Back to Wheels & Tires" }).click();
+  // Both were archived: the wheels moved to "Archived wheels" and name the archived set.
+  await expect(
+    page.getByRole("table", { name: "Wheels", exact: true }).getByText("Synthetic Apex 3")
+  ).toHaveCount(0);
+  const archivedWheels = page.getByTestId("archived-wheels");
+  await archivedWheels.locator("summary").click();
+  const row = page
+    .getByRole("table", { name: "Archived wheels" })
+    .getByTestId("wheel-set-row")
+    .filter({ hasText: "Synthetic Apex 3" });
+  await expect(row.getByTestId("wheel-used-by")).toHaveText("Synthetic Spare Grip (archived)");
+  await expect(row.getByRole("button", { name: "Unarchive" })).toBeVisible();
+  // One shared column layout: the archived table's columns line up with the active table's.
+  if (testInfo.project.name !== "mobile") {
+    const columnXs = (name: string) =>
+      page
+        .getByRole("table", { name, exact: true })
+        .getByRole("columnheader")
+        .evaluateAll((elements) =>
+          elements.map((element) => {
+            const rect = element.getBoundingClientRect();
+            return [Math.round(rect.x), Math.round(rect.width)];
+          })
+        );
+    const original = page.viewportSize();
+    const widths = testInfo.project.name === "desktop" ? [1440, 1024] : [original?.width ?? 0];
+    for (const width of widths) {
+      if (original && width !== original.width)
+        await page.setViewportSize({ width, height: original.height });
+      expect(await columnXs("Archived wheels"), `${width}px`).toEqual(await columnXs("Wheels"));
+    }
+    if (original) await page.setViewportSize(original);
+  }
+  await checkWidths(page, testInfo, "wheels-archived");
 });
 
 test("refuses forged and cross-tenant tire identifiers through the API", async ({
