@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, expectSecondaryGrid, signIn } from "./helpers";
+import { accountEmail, expectSecondaryGrid, openPage, reviewScreenshot, signIn } from "./helpers";
 
 // Milestone 5d: History panes, pagination and year headings; Maintenance action items; Overview
 // card order; My Garage. Every value is synthetic (see seedM5dRecords in seed.ts).
@@ -36,15 +36,8 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await context.close();
 });
 
-const capture = process.env.MBOARD_CAPTURE_REVIEW === "1";
-
 async function screenshot(page: Page, name: string) {
-  if (capture)
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m5d-${name}.png`
-    });
+  await reviewScreenshot(page, `m5d-${name}`);
 }
 
 async function expectNoHorizontalOverflow(page: Page, label: string) {
@@ -141,7 +134,7 @@ test("History: equal-height panes, Show more, sticky year headings, row text and
   playwright
 }, testInfo) => {
   const desktop = testInfo.project.name === "desktop";
-  await page.goto("/history");
+  await openPage(page, "/history");
   const id = await vehicleId(page, "Synthetic M5d car");
 
   const entries = page.getByTestId("history-entry");
@@ -308,7 +301,7 @@ test("History: equal-height panes, Show more, sticky year headings, row text and
   expect(api.meta).toMatchObject({ nextCursor: null, totalCount: 27 });
   const deep = api.data.slice(20).find((entry) => entry.kind === "event");
   if (!deep?.event) throw new Error("No event beyond the first page.");
-  await page.goto(`/history?entry=${encodeURIComponent(deep.key)}`);
+  await openPage(page, `/history?entry=${encodeURIComponent(deep.key)}`);
   await expect(detail).toContainText(deep.event.workItems[0]?.description ?? "missing");
   await expect(entries).toHaveCount(20);
   if (desktop) await expectEqualPanes(page, "deep link");
@@ -364,7 +357,7 @@ test("Maintenance: Issues and Tasks, priority order, badges and keyboard-expanda
   page
 }, testInfo) => {
   const desktop = testInfo.project.name === "desktop";
-  await page.goto("/maintenance");
+  await openPage(page, "/maintenance");
   const panel = page.locator("#action-items");
   await expect(panel.getByLabel("Type")).toHaveCount(0);
   await expect(panel.getByLabel("Status")).toHaveValue("active");
@@ -469,7 +462,7 @@ test("Maintenance: Issues and Tasks, priority order, badges and keyboard-expanda
 test("Overview: Next service | Open action items, then Recent history at full width", async ({
   page
 }, testInfo) => {
-  await page.goto("/");
+  await openPage(page, "/");
   // M6 follow-up: the 12 V battery is a primary card, no longer in the secondary grid.
   await expect(
     page.getByTestId("primary-metrics").getByRole("region", { name: "12 V battery" })
@@ -523,7 +516,7 @@ test("Shell: the logo links to Overview and enabled buttons show the pointer cur
   page
 }, testInfo) => {
   const mobile = testInfo.project.name === "mobile";
-  await page.goto("/history");
+  await openPage(page, "/history");
   const logo = page.getByRole("link", { name: "MBoard, go to Overview" });
   await expect(logo).toHaveCount(1);
   await expect(logo).toBeVisible();
@@ -547,7 +540,7 @@ test("Shell: the logo links to Overview and enabled buttons show the pointer cur
   await expect(disabled).toBeDisabled();
   await expect(disabled).not.toHaveCSS("cursor", "pointer");
   await page.keyboard.press("Escape");
-  await page.goto("/maintenance");
+  await openPage(page, "/maintenance");
   await expect(page.getByRole("button", { name: "Log maintenance" })).toHaveCSS(
     "cursor",
     "pointer"
@@ -557,7 +550,7 @@ test("Shell: the logo links to Overview and enabled buttons show the pointer cur
 test("My Garage: vehicles first and a collapsed Add vehicle form with a keyboard focus flow", async ({
   page
 }, testInfo) => {
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   const garage = page.locator('section[aria-labelledby="garage-heading"]');
   // The selected vehicle first (it was created after "Synthetic other car"), then the other
   // active one; archived vehicles last.

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
 
 // Milestone 5c: previous-owner jobs, date ranges, approximate values, coverage and provenance.
 // Every value is synthetic (see seedProvenanceFixtures in seed.ts).
@@ -13,25 +13,14 @@ async function expectNoHorizontalOverflow(page: Page, label: string) {
   expect(dimensions.scrollWidth, `${label} overflowed`).toBeLessThanOrEqual(dimensions.clientWidth);
 }
 
-/** Checks the project width and a 320 px phone, optionally capturing review screenshots. */
+/** Checks the project width and a 320 px phone, with opt-in review screenshots. */
 async function checkWidths(page: Page, testInfo: TestInfo, fixture: string) {
-  const capture = process.env.MBOARD_CAPTURE_REVIEW === "1";
   await expectNoHorizontalOverflow(page, `${testInfo.project.name} ${fixture}`);
-  if (capture)
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m5c-${fixture}-${testInfo.project.name}.png`
-    });
+  await reviewScreenshot(page, `m5c-${fixture}-${testInfo.project.name}`);
   const original = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 720 });
   await expectNoHorizontalOverflow(page, `320px ${fixture}`);
-  if (capture && testInfo.project.name === "mobile")
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m5c-${fixture}-320.png`
-    });
+  if (testInfo.project.name === "mobile") await reviewScreenshot(page, `m5c-${fixture}-320`);
   if (original) await page.setViewportSize(original);
 }
 
@@ -48,7 +37,7 @@ test("History keeps previous owners' jobs in a collapsed section and shows range
   page
 }, testInfo) => {
   await signIn(page, accountEmail("m5c-history", testInfo));
-  await page.goto("/history");
+  await openPage(page, "/history");
 
   // The main timeline: owner-period entries only, with ranges, ≈ markers and coverage.
   const timeline = page.getByRole("list", { name: "History timeline" });
@@ -111,7 +100,7 @@ test("History keeps previous owners' jobs in a collapsed section and shows range
   await checkWidths(page, testInfo, "history-previous-owner-detail");
 
   // An owner-period event shows its range, ≈ values and source line.
-  await page.goto("/history");
+  await openPage(page, "/history");
   await entries.nth(1).click();
   await expect(detail.getByRole("heading", { name: "Dec 2025" })).toBeVisible();
   await expect(detail).toContainText("≈61,500 km (event only)");
@@ -123,7 +112,7 @@ test("History keeps previous owners' jobs in a collapsed section and shows range
   await checkWidths(page, testInfo, "history-approximate-detail");
 
   // Filters never hide or count previous owners' jobs.
-  await page.goto("/history?type=expenses");
+  await openPage(page, "/history?type=expenses");
   await expect(entries).toHaveCount(1);
   await expect(page.getByTestId("history-costs")).toHaveText(
     "Recorded costs: €800.00 across 1 entry · for the current filter"
@@ -133,7 +122,7 @@ test("History keeps previous owners' jobs in a collapsed section and shows range
   ).toBeVisible();
 
   // Maintenance marks the approximate anchor; recent service lists the owner's own work only.
-  await page.goto("/maintenance");
+  await openPage(page, "/maintenance");
   const oil = page.getByTestId("schedule").filter({ hasText: "Engine oil and filter" });
   await expect(oil).toContainText("≈Dec 2025 at ≈61,500 km · service event");
   await expect(oil).toContainText("Next at ≈71,500 km · ≈7,500 km remaining");
@@ -148,7 +137,7 @@ test("the new form fields create approximate, covered and previous-owner records
 }, testInfo) => {
   await signIn(page, accountEmail("m5c-forms", testInfo));
   const api = await vehicleApi(page);
-  await page.goto("/history");
+  await openPage(page, "/history");
 
   // An approximate, warranty-covered visit with an approximate payment.
   await page.getByRole("button", { name: "Log maintenance", exact: true }).click();
@@ -252,7 +241,7 @@ test("the new form fields create approximate, covered and previous-owner records
   expect(forged.status()).toBe(400);
 
   // A standalone expense with an approximate amount; previous-owner jobs cannot be linked.
-  await page.goto("/history");
+  await openPage(page, "/history");
   await expect(
     page
       .getByTestId("previous-owners")

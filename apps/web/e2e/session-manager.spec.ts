@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, openPage, signIn } from "./helpers";
 
 const listSessionsPattern = "**/api/auth/list-sessions";
 
@@ -26,7 +26,7 @@ test("session manager separates loading, failure, retry, and empty states", asyn
     await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
   });
 
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   await expect(page.getByText("Loading active sessions…")).toBeVisible();
   releaseFirst();
   await expect(page.getByText("Sessions could not be loaded.")).toBeVisible();
@@ -47,7 +47,7 @@ test("stale sessions require secure sign-out and fresh sign-in", async ({ page }
     });
   });
 
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   await expect(
     page.getByText(/active sessions can only be viewed after a recent sign-in/i)
   ).toBeVisible();
@@ -56,7 +56,7 @@ test("stale sessions require secure sign-out and fresh sign-in", async ({ page }
 
   await page.unroute(listSessionsPattern);
   await signIn(page, email);
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   await expect(page.getByText("Current session").first()).toBeVisible();
 });
 
@@ -116,7 +116,7 @@ test("failed revocation keeps the row and successful revocation reloads server s
     });
   });
 
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   const target = page.getByRole("listitem").filter({ hasText: "Revocation target" });
   await target.getByRole("button", { name: "Revoke" }).click();
   await expect(target.getByRole("button", { name: "Revoking…" })).toBeDisabled();
@@ -131,7 +131,7 @@ test("failed revocation keeps the row and successful revocation reloads server s
 
 test("revoking the current session returns to sign-in", async ({ page }, testInfo) => {
   await signIn(page, accountEmail("sessions", testInfo));
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   const current = page.getByRole("listitem").filter({ hasText: "Current session" }).first();
   await current.getByRole("button", { name: "Revoke" }).click();
   await expect(page).toHaveURL(/\/login$/);
@@ -141,7 +141,7 @@ test("odometer history shows canonical provenance alongside review status", asyn
   page
 }, testInfo) => {
   await signIn(page, accountEmail("odometer", testInfo));
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   const history = page.getByRole("heading", { name: "Odometer history" }).locator("..");
   await expect(history.getByText("Manual", { exact: true })).toBeVisible();
   await expect(history.getByText("BMW", { exact: true })).toBeVisible();

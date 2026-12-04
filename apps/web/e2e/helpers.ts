@@ -1,5 +1,7 @@
+import { join } from "node:path";
+
 import type { Page, TestInfo } from "@playwright/test";
-import { expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 export const e2ePassword = "E2E-synthetic-password-123";
 
@@ -40,6 +42,54 @@ export function accountEmail(
 
 /** A cold `next dev` server may compile a route for this long on the first request. */
 const COLD_START_TIMEOUT = 60_000;
+
+/**
+ * Waits until React has hydrated the current document: the root layout's `HydrationMarker` sets
+ * `data-hydrated="true"` on `<html>` after hydration. A full load (`goto`, `reload`) fires its
+ * `load` event before Next has loaded and hydrated the page's client components, so a click in
+ * between lands on server-rendered HTML without handlers and is silently lost.
+ */
+export async function waitForInteractive(page: Page): Promise<void> {
+  await expect(page.locator("html")).toHaveAttribute("data-hydrated", "true", {
+    timeout: COLD_START_TIMEOUT
+  });
+}
+
+/**
+ * Per-test budget for a few genuinely long end-to-end flows (each such test states why). The
+ * global 30 s test timeout stays for everything else.
+ */
+export const LONG_FLOW_TIMEOUT = 60_000;
+
+/** Opens an application page with a full load and waits until it is interactive. */
+export async function openPage(page: Page, url: string): Promise<void> {
+  await page.goto(url);
+  await waitForInteractive(page);
+}
+
+/** Reloads the current page and waits until it is interactive again. */
+export async function reloadPage(page: Page): Promise<void> {
+  await page.reload();
+  await waitForInteractive(page);
+}
+
+/**
+ * Review screenshots for the owner's visual review are opt-in: they are written as
+ * `test-results/review-<name>.png` only when `MBOARD_REVIEW_SCREENSHOTS=1`. Default runs write
+ * none; Playwright's own failure screenshots and traces are configured separately.
+ */
+export async function reviewScreenshot(
+  page: Page,
+  name: string,
+  options: { fullPage?: boolean } = {}
+): Promise<void> {
+  if (process.env.MBOARD_REVIEW_SCREENSHOTS !== "1") return;
+  await page.screenshot({
+    animations: "disabled",
+    fullPage: options.fullPage ?? true,
+    path: join(test.info().project.outputDir, `review-${name}.png`)
+  });
+}
 
 /**
  * Signs in once the application is actually ready: the login form enables its submit button only

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, expectSecondaryGrid, signIn } from "./helpers";
+import { accountEmail, expectSecondaryGrid, reloadPage, reviewScreenshot, signIn } from "./helpers";
 
 function localInputValue(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -17,27 +17,16 @@ async function expectNoHorizontalOverflow(page: Page, label: string) {
   expect(dimensions.scrollWidth, `${label} overflowed`).toBeLessThanOrEqual(dimensions.clientWidth);
 }
 
-/** Checks the project width, then a 320 px phone, and optionally captures review screenshots. */
+/** Checks the project width, then a 320 px phone, with opt-in review screenshots. */
 async function checkWidths(page: Page, testInfo: TestInfo, fixture: string) {
-  const capture = process.env.MBOARD_CAPTURE_REVIEW === "1";
   await expectNoHorizontalOverflow(page, `${testInfo.project.name} ${fixture}`);
-  if (capture)
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m4-${fixture}-${testInfo.project.name}.png`
-    });
+  await reviewScreenshot(page, `m4-${fixture}-${testInfo.project.name}`);
   const original = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.reload();
+  await reloadPage(page);
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expectNoHorizontalOverflow(page, `320px ${fixture}`);
-  if (capture && testInfo.project.name === "mobile")
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m4-${fixture}-320.png`
-    });
+  if (testInfo.project.name === "mobile") await reviewScreenshot(page, `m4-${fixture}-320`);
   if (original) await page.setViewportSize(original);
 }
 
@@ -279,12 +268,8 @@ test("mock connection shows synthetic labelling and four primary cards including
       await page.setViewportSize({ width, height: 900 });
       expect(await primaryColumns(page), `${width}px`).toBe(columns);
       await expectNoHorizontalOverflow(page, `${width}px primary cards`);
-      if (process.env.MBOARD_CAPTURE_REVIEW === "1" && [1440, 1024, 390].includes(width))
-        await page.screenshot({
-          animations: "disabled",
-          fullPage: true,
-          path: `test-results/review-m6f-overview-mock-${width}.png`
-        });
+      if ([1440, 1024, 390].includes(width))
+        await reviewScreenshot(page, `m6f-overview-mock-${width}`);
     }
     if (original) await page.setViewportSize(original);
   }

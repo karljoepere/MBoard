@@ -35,7 +35,14 @@ export default defineConfig({
   globalTeardown: "./e2e/global-teardown.ts",
   reporter: "list",
   testDir: "./e2e",
-  workers: process.env.CI ? 1 : 4,
+  // All projects share one `next dev` server, whose rendering runs on a single JavaScript thread
+  // (measured at about one saturated core), so more workers only queue behind it: on mains power
+  // the full suite took 4.8 min with four workers and 4.5–5.1 min with two, but with four each
+  // response took twice as long (Overview median 0.99 s vs 0.49 s) and the longest flows needed
+  // 22–25 s of their 30 s budget instead of 10–13 s. On a throttled CPU (battery saver) four
+  // workers failed 14 of 27 Maintenance/History tests. The four-connection test pool remains the
+  // upper bound. CI runs one worker.
+  workers: process.env.CI ? 1 : 2,
   use: {
     baseURL: testBaseUrl,
     ...(localChannel ? { channel: localChannel } : {}),
