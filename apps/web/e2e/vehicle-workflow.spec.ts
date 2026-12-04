@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
 
 test("login, empty garage onboarding, vehicle creation, and manual odometer work", async ({
   page
@@ -24,30 +24,18 @@ test("login, empty garage onboarding, vehicle creation, and manual odometer work
   await page.getByLabel("Measured at").fill("2026-11-26T12:30");
   await page.getByRole("button", { name: "Add reading" }).click();
   await expect(page.getByText("12,345 km")).toBeVisible();
-  await page.goto("/");
+  await openPage(page, "/");
   await expect(page.getByRole("heading", { name: "M2" })).toBeVisible();
   await expect(page.getByText("12,345 km")).toBeVisible();
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   await page.getByRole("button", { name: "Connect deterministic mock" }).click();
   await expect(page.getByText("Deterministic mock", { exact: true })).toBeVisible();
   await expect(page.getByText(/ready · stream stopped/i)).toBeVisible();
-  if (process.env.MBOARD_CAPTURE_REVIEW === "1") {
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-settings-${testInfo.project.name}.png`
-    });
-  }
-  await page.goto("/");
+  await reviewScreenshot(page, `settings-${testInfo.project.name}`);
+  await openPage(page, "/");
   await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
   await expect(page.getByTestId("connection-status")).toContainText(
     "Synthetic mock · snapshots only"
   );
-  if (process.env.MBOARD_CAPTURE_REVIEW === "1") {
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-overview-${testInfo.project.name}.png`
-    });
-  }
+  await reviewScreenshot(page, `overview-${testInfo.project.name}`);
 });

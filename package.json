@@ -12,6 +12,7 @@
   "scripts": {
     "admin:bootstrap": "pnpm --filter @mboard/web admin:bootstrap",
     "build": "pnpm -r --if-present build",
+    "clean": "node --import tsx scripts/clean.ts",
     "db:down": "docker compose --env-file .env.local down",
     "db:generate": "pnpm --filter @mboard/db db:generate",
     "db:migrate": "node --env-file=.env.local --import tsx packages/db/src/cli/migrate.ts",

@@ -9,7 +9,7 @@ import {
   syntheticPdf
 } from "@mboard/integrations/testing";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
 
 /** All files are synthetic and generated here; nothing real is uploaded. */
 const pdfFile = (name: string, padding = 0) => ({
@@ -28,7 +28,7 @@ async function vehicleBase(page: Page): Promise<string> {
 }
 
 async function openEvent(page: Page) {
-  await page.goto("/history");
+  await openPage(page, "/history");
   await page.getByTestId("history-entry").filter({ hasText: "Synthetic oil service" }).click();
   await expect(page.getByTestId("history-detail")).toBeVisible();
   return page.getByRole("region", { name: "Attachments of this service event" });
@@ -41,17 +41,14 @@ async function expectNoOverflow(page: Page, label: string) {
   expect(overflow, label).toBeLessThanOrEqual(0);
 }
 
-/** Screenshots for the visual review at the project width and at 320 px (test data only). */
+/** No overflow at the project width and at 320 px, with opt-in review screenshots of both. */
 async function captureWidths(page: Page, testInfo: TestInfo, name: string) {
   await expectNoOverflow(page, `${testInfo.project.name} ${name}`);
-  await page.screenshot({
-    path: testInfo.outputPath(`${name}-${testInfo.project.name}.png`),
-    fullPage: true
-  });
+  await reviewScreenshot(page, `m5b-${name}-${testInfo.project.name}`);
   const original = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 720 });
   await expectNoOverflow(page, `320px ${name}`);
-  await page.screenshot({ path: testInfo.outputPath(`${name}-320.png`), fullPage: true });
+  await reviewScreenshot(page, `m5b-${name}-320-${testInfo.project.name}`);
   if (original) await page.setViewportSize(original);
 }
 
@@ -138,7 +135,7 @@ test("uploads a PDF and a JPEG to an event, views and downloads them, shares one
   await captureWidths(page, testInfo, "history-attachments");
 
   // Attach the same PDF to an action item (shared by reference, not copied).
-  await page.goto("/maintenance");
+  await openPage(page, "/maintenance");
   const item = page.getByTestId("action-item").filter({ hasText: "Synthetic attachment task" });
   // M5d: the compact row expands in place to show its attachments section.
   await expect(item.getByTestId("action-item-files")).toHaveCount(0);

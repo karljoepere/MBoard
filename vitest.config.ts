@@ -12,7 +12,7 @@ export default defineConfig({
       enabled: false
     },
     exclude: ["**/*.integration.test.ts", "**/node_modules/**"],
-    include: ["apps/**/*.test.ts", "packages/**/*.test.ts"],
+    include: ["apps/**/*.test.ts", "packages/**/*.test.ts", "scripts/**/*.test.ts"],
     passWithNoTests: false
   }
 });

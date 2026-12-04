@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–5b are approved and merged (M5b through PR #8); Milestone 5c — history provenance, precision and the one-off history import — is implemented on `feat/m5c-history-import` and awaits owner review. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md).
+Milestones 0–6 are approved and merged (M5c history provenance and import through PR #9, M5d UI polish through PR #10, M6 Wheels & Tires through PR #11). Milestone 7 — Fuel & Consumption is next on the roadmap. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Windows local startup
 
@@ -34,6 +34,16 @@ pnpm.cmd db:down
 ```
 
 Never add `-v` to the shutdown command unless you explicitly intend to destroy local database data.
+
+Before `pnpm.cmd test:e2e`, stop the development server (Ctrl+C in its terminal): Next.js allows one `next dev` per project (`apps/web/.next/dev/lock`), so the isolated E2E server on port 3100 cannot start while it runs, and the two would compete for the same machine.
+
+To free disk space, stop the development server and any Playwright run, then:
+
+```powershell
+pnpm.cmd clean
+```
+
+It removes only regenerable output — `apps/web/.next/`, `apps/web/test-results/` and `apps/web/playwright-report/` — and prints each folder and the space freed. It never touches `private/`, `.mboard-storage/`, `.env*` files, `node_modules/`, the Docker volume or any database, and it refuses symbolic links or junctions. Files held open by a running server cannot be removed on Windows; they are reported and the rest is cleaned. The next `pnpm.cmd dev`, `build` or E2E run recompiles from scratch and is slower once.
 
 ## Attachment storage
 
@@ -120,6 +130,14 @@ pnpm.cmd build
 pnpm.cmd exec playwright install chromium
 pnpm.cmd test:e2e
 git diff --check
+```
+
+E2E review screenshots (`apps/web/test-results/review-*.png`) are written only on request:
+
+```powershell
+$env:MBOARD_REVIEW_SCREENSHOTS = "1"
+pnpm.cmd test:e2e
+Remove-Item Env:MBOARD_REVIEW_SCREENSHOTS
 ```
 
 To use installed Chrome on Windows:

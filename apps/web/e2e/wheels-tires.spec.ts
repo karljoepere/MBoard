@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 
 import { syntheticPdf } from "@mboard/integrations/testing";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
 
 // Milestone 6: Wheels & Tires, the switch flows, the expense link and the Overview cards. One
 // mock-connected synthetic account per project (`e2e-m6-<project>`) runs the steps below in order;
@@ -29,18 +29,11 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await context.close();
 });
 
-const capture = process.env.MBOARD_CAPTURE_REVIEW === "1";
-
 /** A cold `next dev` server compiles each new route on its first request. */
 const MUTATION_TIMEOUT = 30_000;
 
 async function screenshot(page: Page, name: string, fullPage = true) {
-  if (capture)
-    await page.screenshot({
-      animations: "disabled",
-      fullPage,
-      path: `test-results/review-m6-${name}.png`
-    });
+  await reviewScreenshot(page, `m6-${name}`, { fullPage });
 }
 
 async function expectNoHorizontalOverflow(page: Page, label: string) {
@@ -71,7 +64,7 @@ function dialog(page: Page, name: string): Locator {
 }
 
 async function gotoWheelsTires(page: Page) {
-  await page.goto("/wheels-tires");
+  await openPage(page, "/wheels-tires");
   await expect(page.getByRole("heading", { level: 1, name: "Wheels & Tires" })).toBeVisible();
 }
 
@@ -378,7 +371,7 @@ test("mounts a set first, then switches with a fitting cost recorded as an expen
   await expect(page.getByTestId("setup-rear")).toContainText("SpacersNone");
 
   // The fitting is an ordinary expense in History; the swap itself is not a History entry.
-  await page.goto("/history");
+  await openPage(page, "/history");
   const timeline = page.getByRole("main");
   await expect(timeline).not.toContainText(/switch|Summer Sport|Winter Grip/i);
   await expect(timeline).toContainText("Expense · Wheels & Tires · €60.00");
@@ -445,7 +438,7 @@ test("archives a stored set, changes wheels and links an expense to the set", as
   await checkWidths(page, testInfo, "tire-set-detail");
 
   // Link a standalone expense to the set from History's expense form.
-  await page.goto("/history");
+  await openPage(page, "/history");
   await page.getByTestId("page-actions").getByRole("button", { name: "Add expense" }).click();
   const expense = dialog(page, "Add expense");
   await expense.getByLabel("Category").selectOption({ label: "Wheels & Tires" });
@@ -483,7 +476,7 @@ test("Overview shows the Fuel and Current tire setup cards and the Tire switch q
   page
 }, testInfo) => {
   test.setTimeout(90_000);
-  await page.goto("/");
+  await openPage(page, "/");
   const cards = page.getByTestId("primary-metrics").locator(":scope > section");
   // Odometer, Fuel, Current tire setup and (with a battery value) 12 V battery.
   await expect(cards.nth(2)).toHaveAccessibleName("Current tire setup");
@@ -622,7 +615,7 @@ test("refuses forged and cross-tenant tire identifiers through the API", async (
   page
 }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "The API checks run once.");
-  await page.goto("/wheels-tires");
+  await openPage(page, "/wheels-tires");
   const origin = new URL(page.url()).origin;
   const vehicles = await page.request.get("/api/v1/vehicles");
   const vehicleId = ((await vehicles.json()) as { data: Array<{ id: string }> }).data[0]?.id ?? "";

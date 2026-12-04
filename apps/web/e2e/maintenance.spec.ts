@@ -1,6 +1,15 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, expectPageActionRow, expectSecondaryGrid, signIn } from "./helpers";
+import {
+  accountEmail,
+  expectPageActionRow,
+  expectSecondaryGrid,
+  LONG_FLOW_TIMEOUT,
+  openPage,
+  reloadPage,
+  reviewScreenshot,
+  signIn
+} from "./helpers";
 
 async function expectNoHorizontalOverflow(page: Page, label: string) {
   const dimensions = await page.evaluate(() => ({
@@ -10,29 +19,18 @@ async function expectNoHorizontalOverflow(page: Page, label: string) {
   expect(dimensions.scrollWidth, `${label} overflowed`).toBeLessThanOrEqual(dimensions.clientWidth);
 }
 
-/** Checks the project width and a 320 px phone, optionally capturing review screenshots. */
+/** Checks the project width and a 320 px phone, with opt-in review screenshots. */
 async function checkWidths(page: Page, testInfo: TestInfo, fixture: string, heading: string) {
-  const capture = process.env.MBOARD_CAPTURE_REVIEW === "1";
   await expectNoHorizontalOverflow(page, `${testInfo.project.name} ${fixture}`);
-  if (capture)
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m5a-${fixture}-${testInfo.project.name}.png`
-    });
+  await reviewScreenshot(page, `m5a-${fixture}-${testInfo.project.name}`);
   const original = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.reload();
+  await reloadPage(page);
   await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
   await expectNoHorizontalOverflow(page, `320px ${fixture}`);
-  if (capture && testInfo.project.name === "mobile")
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m5a-${fixture}-320.png`
-    });
+  if (testInfo.project.name === "mobile") await reviewScreenshot(page, `m5a-${fixture}-320`);
   if (original) await page.setViewportSize(original);
-  await page.reload();
+  await reloadPage(page);
 }
 
 /**
@@ -64,8 +62,13 @@ function quickActionsTrigger(page: Page, testInfo: TestInfo) {
 test("creates a schedule with a baseline, logs maintenance and shows it in History and Overview", async ({
   page
 }, testInfo) => {
+  // A genuinely long flow: two schedules and a logged event (three saves, each re-rendering the
+  // page) plus nine full page loads of Maintenance, History and Overview, six of them the 320 px
+  // width checks' reloads. It took 17–22 s with a single worker on a warm `next dev` server and
+  // 17–31 s across five runs with two, beyond the global 30 s budget.
+  test.setTimeout(LONG_FLOW_TIMEOUT);
   await signIn(page, accountEmail("m5-maintenance", testInfo));
-  await page.goto("/maintenance");
+  await openPage(page, "/maintenance");
   await expect(page.getByTestId("maintenance-empty")).toContainText("No maintenance schedules yet");
   await expect(page.getByTestId("maintenance-odometer")).toContainText("64,000 km · Manual");
   await expectPageActionRow(page, testInfo, ["Log maintenance", "Add schedule"]);
@@ -124,7 +127,7 @@ test("creates a schedule with a baseline, logs maintenance and shows it in Histo
   await expect(oil).toContainText("64,000 km · service event");
   await expect(page.getByRole("link", { name: /Engine oil and filter \+1/ })).toBeVisible();
 
-  await page.goto("/history");
+  await openPage(page, "/history");
   const entry = page.getByTestId("history-entry").first();
   await expect(entry).toContainText("Engine oil and filter +1 more");
   await expect(page.getByTestId("history-costs")).toHaveText(
@@ -140,7 +143,7 @@ test("creates a schedule with a baseline, logs maintenance and shows it in Histo
   await expect(detail).toContainText("€189.90 · Maintenance");
   await checkWidths(page, testInfo, "history-detail", "History");
 
-  await page.goto("/");
+  await openPage(page, "/");
   const maintenance = page.getByTestId("overview-maintenance");
   await expect(maintenance).toContainText("Next service");
   await expect(maintenance).toContainText(/Engine oil and filter|Cabin filter/);
@@ -153,10 +156,15 @@ test("creates a schedule with a baseline, logs maintenance and shows it in Histo
 test("edits and deletes an event with confirmation, records an unknown expense and filters History", async ({
   page
 }, testInfo) => {
+  // A genuinely long flow: an edit, a delete, a new expense and three filter applications, each
+  // re-rendering History on the server, plus the 320 px reloads (about thirteen History renders
+  // in all). It took about 18 s with a single worker on a warm `next dev` server and 12–35 s
+  // across five runs with two, beyond the global 30 s budget.
+  test.setTimeout(LONG_FLOW_TIMEOUT);
   await signIn(page, accountEmail("m5-history", testInfo));
-  await page.goto("/");
+  await openPage(page, "/");
   await expect(page.getByTestId("overview-maintenance")).toContainText("Brake fluid");
-  await page.goto("/history");
+  await openPage(page, "/history");
   await page
     .getByTestId("history-entry")
     .filter({ hasText: "Synthetic brake fluid flush" })
@@ -244,7 +252,7 @@ test("History filters collapse behind a keyboard-operable Filters toggle below t
 }, testInfo) => {
   await signIn(page, accountEmail("m5-history", testInfo));
   // Two active filters taken from the URL; the data shown does not matter here.
-  await page.goto("/history?type=expenses&category=insurance");
+  await openPage(page, "/history?type=expenses&category=insurance");
   const form = page.getByRole("form", { name: "History filters" });
   await expectPageActionRow(page, testInfo, ["Log maintenance", "Add expense"]);
   if (testInfo.project.name === "desktop") {
@@ -287,12 +295,7 @@ test("History filters collapse behind a keyboard-operable Filters toggle below t
   await expect(form.getByLabel("Type")).toBeFocused();
   await expect(form.getByLabel("Type")).toHaveValue("expenses");
   await expect(form.getByLabel("Category")).toHaveValue("insurance");
-  if (process.env.MBOARD_CAPTURE_REVIEW === "1")
-    await page.screenshot({
-      animations: "disabled",
-      fullPage: true,
-      path: `test-results/review-m5a-history-filters-open-${testInfo.project.name}.png`
-    });
+  await reviewScreenshot(page, `m5a-history-filters-open-${testInfo.project.name}`);
 
   // Escape collapses the form and returns focus to the toggle.
   await page.keyboard.press("Escape");
@@ -324,8 +327,12 @@ test("History filters collapse behind a keyboard-operable Filters toggle below t
 test("creates, filters and closes action items with a resolving event", async ({
   page
 }, testInfo) => {
+  // A genuinely long flow: three saves (two items and the close), each re-rendering Maintenance,
+  // plus six full page loads (Maintenance, Overview and the four 320 px width-check reloads).
+  // It took 10–26 s across five runs with two workers, too close to the global 30 s budget.
+  test.setTimeout(LONG_FLOW_TIMEOUT);
   await signIn(page, accountEmail("m5-actions", testInfo));
-  await page.goto("/maintenance");
+  await openPage(page, "/maintenance");
   const panel = page.locator("#action-items");
   const items = panel.getByTestId("action-item");
   await expect(panel).toContainText("No action items yet.");
@@ -379,7 +386,7 @@ test("creates, filters and closes action items with a resolving event", async ({
   await expect(page.getByTestId("history-costs")).toHaveCount(0);
   await checkWidths(page, testInfo, "action-items", "Maintenance");
 
-  await page.goto("/");
+  await openPage(page, "/");
   const open = page.getByTestId("overview-action-items");
   await expect(open).toContainText("Synthetic wax");
   await expect(open).not.toContainText("Synthetic brake squeal");
@@ -449,7 +456,7 @@ test("confirms an unverified VIN correction and shows a BMW-verified VIN read-on
   page
 }, testInfo) => {
   await signIn(page, accountEmail("m5-vin", testInfo));
-  await page.goto("/settings");
+  await openPage(page, "/settings");
   const unverified = page
     .getByRole("heading", { name: "Synthetic M5 car", exact: true })
     .locator("xpath=ancestor::section[1]");
