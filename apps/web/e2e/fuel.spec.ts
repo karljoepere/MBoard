@@ -156,7 +156,6 @@ test("the empty Fuel page offers Add refuel without charts or statistics", async
 test("the Add refuel quick action records the first refuel at a new station", async ({
   page
 }, testInfo) => {
-  test.setTimeout(90_000);
   const menu = await openQuickActions(page, testInfo);
   const action = menu.getByRole("button", { name: /Add refuel/ });
   await expect(action).toBeEnabled();
@@ -192,7 +191,6 @@ test("the Add refuel quick action records the first refuel at a new station", as
 test("chips, statistics, top stations, charts and the year filter follow the refuels", async ({
   page
 }, testInfo) => {
-  test.setTimeout(120_000);
   await gotoFuel(page);
   // The second refuel uses the station chip, which is preselected.
   await page.getByTestId("fuel-actions").getByRole("button", { name: "Add refuel" }).click();
@@ -283,7 +281,6 @@ test("chips, statistics, top stations, charts and the year filter follow the ref
 });
 
 test("a refuel is edited, its station renamed and a refuel deleted", async ({ page }) => {
-  test.setTimeout(90_000);
   await gotoFuel(page);
   const march = rows(page).filter({ hasText: "10 Mar 2026" });
   await march
@@ -365,7 +362,6 @@ test("History keeps standalone fuel expenses and never shows refuels", async ({ 
 test("diesel offers only Diesel; an electric car records no refuels", async ({
   page
 }, testInfo) => {
-  test.setTimeout(120_000);
   await selectVehicle(page, "Synthetic M7 diesel car");
   await gotoFuel(page);
   await expect(page.getByTestId("fuel-empty")).toBeVisible();
