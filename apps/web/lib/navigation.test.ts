@@ -14,6 +14,10 @@ describe("approved navigation contract", () => {
     expect(navigationItems.map(({ label }) => label)).not.toContain("Diagnostics");
   });
 
+  it("labels the fuel route Fuel (M7) without changing its path", () => {
+    expect(navigationItems.find(({ href }) => href === "/fuel-consumption")?.label).toBe("Fuel");
+  });
+
   it("keeps Overview, Maintenance and History persistent on mobile", () => {
     expect(persistentMobileItems.map(({ label }) => label)).toEqual([
       "Overview",

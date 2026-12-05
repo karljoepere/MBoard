@@ -53,6 +53,10 @@ const MAINTENANCE_ERRORS: Record<MaintenanceErrorCode, { status: number; message
     status: 409,
     message:
       "Work done by a previous owner cannot carry costs. Expenses cannot be linked to it, and an event with expenses cannot be marked as a previous owner's."
+  },
+  refuel_owned: {
+    status: 409,
+    message: "This expense belongs to a refuel. Edit or delete the refuel on the Fuel page."
   }
 };
 

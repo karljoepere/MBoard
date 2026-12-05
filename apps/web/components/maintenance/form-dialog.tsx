@@ -64,6 +64,7 @@ export function MutationStatus({ id, state }: { id: string; state: MutationState
  */
 export function ConfirmDialog({
   triggerLabel,
+  triggerAccessibleName,
   triggerVariant = "outline",
   triggerClassName,
   title,
@@ -75,6 +76,11 @@ export function ConfirmDialog({
   children
 }: {
   triggerLabel: string;
+  /**
+   * A unique accessible name for the trigger when several share the visible label (for example
+   * "Delete refuel 2 Apr 2026, 18:40, Circle K Kvissentali"). It should start with the label.
+   */
+  triggerAccessibleName?: string;
   triggerVariant?: "outline" | "ghost" | "subtle" | "default";
   triggerClassName?: string;
   title: string;
@@ -97,6 +103,7 @@ export function ConfirmDialog({
         size="sm"
         variant={triggerVariant}
         className={triggerClassName}
+        aria-label={triggerAccessibleName}
         onClick={() => {
           setState({ kind: "idle" });
           onOpen?.();

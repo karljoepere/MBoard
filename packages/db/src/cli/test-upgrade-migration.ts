@@ -122,6 +122,7 @@ try {
   await verifyMilestone5bUpgrade();
   await verifyMilestone5cUpgrade();
   await verifyMilestone6Upgrade();
+  await verifyMilestone7Upgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -644,6 +645,131 @@ async function verifyMilestone6Upgrade(): Promise<void> {
     if (indexes.rowCount !== 2) throw new Error("Milestone 6 partial unique indexes are missing.");
     process.stdout.write(
       "Verified guarded 0012 → current upgrade: maintenance, history and attachment rows preserved; expenses without a tire set; M6 tables empty with forced RLS and constraints.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 7 upgrade: apply the applied history 0000–0013, seed synthetic M5a–M6 rows (an event
+ * with a linked expense, a standalone fuel expense, a tire set with a linked expense), then apply
+ * the current forward migrations. Every existing value must survive unchanged (existing fuel
+ * expenses stay ordinary expenses), and the two new tables arrive empty with forced RLS, their
+ * constraints and the web grants.
+ */
+async function verifyMilestone7Upgrade(): Promise<void> {
+  const pool = new Pool({ connectionString, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0013-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 13);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    const eventId = randomUUID();
+    const tireSetId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0013 Owner', 'upgrade-0013-owner@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query(
+      "insert into vehicles (id, owner_id, model, fuel_type, preferred_fuel_grade) values ($1, $2, 'Synthetic 0013 Model', 'gasoline', '98')",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into service_events (id, owner_id, vehicle_id, occurred_on, odometer_km, odometer_precision, performer, idempotency_key) values ($1, $2, $3, '2026-02-01', 64000, 'exact', 'Synthetic Garage', $4)",
+      [eventId, ownerId, vehicleId, randomUUID()]
+    );
+    await pool.query(
+      "insert into tire_sets (id, owner_id, vehicle_id, brand, model, type, front_width_mm, front_aspect_ratio, front_rim_in, rear_width_mm, rear_aspect_ratio, rear_rim_in, distance_before_kind, distance_before_km, idempotency_key) values ($1, $2, $3, 'Synthetic', 'Grip', 'summer', 245, 40, 18, 265, 35, 18, 'new', 0, $4)",
+      [tireSetId, ownerId, vehicleId, randomUUID()]
+    );
+    await pool.query(
+      "insert into expenses (id, owner_id, vehicle_id, occurred_on, category, amount_cents, description, event_id, tire_set_id, idempotency_key) values ($1, $2, $3, '2026-02-01', 'maintenance', 21000, 'Synthetic service', $4, null, $5), ($6, $2, $3, '2026-03-02', 'fuel', 7350, 'Synthetic fuel receipt', null, null, $7), ($8, $2, $3, '2026-04-03', 'wheels_tires', 4000, 'Synthetic fitting', null, $9, $10)",
+      [
+        randomUUID(),
+        ownerId,
+        vehicleId,
+        eventId,
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        tireSetId,
+        randomUUID()
+      ]
+    );
+    const snapshotQuery = `select concat_ws('|',
+         (select row(v.id, v.model, v.fuel_type, v.preferred_fuel_grade, v.updated_at)::text from vehicles v where v.id = $1),
+         (select string_agg(row(e.id, e.occurred_on, e.odometer_km, e.performer, e.updated_at)::text, ';' order by e.id) from service_events e where e.vehicle_id = $1),
+         (select string_agg(row(x.id, x.occurred_on, x.category, x.amount_cents, x.amount_precision, x.description, x.event_id, x.tire_set_id, x.idempotency_key, x.source, x.created_at, x.updated_at)::text, ';' order by x.id) from expenses x where x.vehicle_id = $1),
+         (select string_agg(row(t.id, t.brand, t.model, t.updated_at)::text, ';' order by t.id) from tire_sets t where t.vehicle_id = $1)
+       ) as snapshot`;
+    const before = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const after = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+    if (!before.rows[0]?.snapshot || before.rows[0].snapshot !== after.rows[0]?.snapshot)
+      throw new Error("Milestone 7 upgrade did not preserve the Milestone 5a–6 rows.");
+    const tables = ["fuel_stations", "refuels"];
+    const forced = await pool.query(
+      "select relname from pg_class where relname = any($1::text[]) and relrowsecurity and relforcerowsecurity",
+      [tables]
+    );
+    if (forced.rowCount !== 2)
+      throw new Error("Milestone 7 tables are missing or lack forced row-level security.");
+    const seeded = await pool.query<{ count: string }>(
+      "select (select count(*) from fuel_stations) + (select count(*) from refuels) as count"
+    );
+    if (seeded.rows[0]?.count !== "0")
+      throw new Error("Milestone 7 migration must not seed station or refuel rows.");
+    const constraints = await pool.query(
+      "select conname from pg_constraint where conname = any($1::text[])",
+      [
+        [
+          "expenses_owner_vehicle_id_category_unique",
+          "refuels_owner_vehicle_fk",
+          "refuels_owner_station_fk",
+          "refuels_owner_expense_fk",
+          "refuels_expense_unique",
+          "refuels_owner_idempotency_unique",
+          "refuels_expense_category_fuel",
+          "refuels_litres_valid",
+          "refuels_total_valid",
+          "fuel_stations_location_valid"
+        ]
+      ]
+    );
+    if (constraints.rowCount !== 10) throw new Error("Milestone 7 constraints are missing.");
+    const indexes = await pool.query(
+      "select indexname from pg_indexes where indexname = any($1::text[])",
+      [["fuel_stations_owner_chain_location_unique", "refuels_owner_vehicle_time_idx"]]
+    );
+    if (indexes.rowCount !== 2) throw new Error("Milestone 7 indexes are missing.");
+    process.stdout.write(
+      "Verified guarded 0013 → current upgrade: vehicles, events, expenses (including a standalone fuel expense) and tire sets preserved; M7 tables empty with forced RLS and constraints.\n"
     );
   } finally {
     await pool.end();

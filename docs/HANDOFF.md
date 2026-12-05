@@ -21,12 +21,14 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M5a — Maintenance & History core | Approved and merged through [PR #7](https://github.com/karljoepere/MBoard/pull/7) (feature `2bd1c45`, review corrections `9b2ca85`, layout polish `f628ea2`) | `4e80c18e9bb8ec064a712fede7765006b9157713` |
 | M5b — private file storage and attachments | Approved and merged through [PR #8](https://github.com/karljoepere/MBoard/pull/8) (feature `f1f4b99`, sign-in form follow-up `b20bbf8`) | `d5c0fcbfef4ea669dcecd0d1aa751ac95de2bb02` |
 | M5c — history provenance, precision and one-off import | Approved and merged through [PR #9](https://github.com/karljoepere/MBoard/pull/9) (feature `9ea6a2d`) | `9bd7a28965f21a6664abeac966d6f1451df626b5` |
-| M5d — UI polish (History, Maintenance action items, Overview order, My Garage) | Approved and merged through [PR #10](https://github.com/karljoepere/MBoard/pull/10) (feature `fc327cd`) | Current `main` `c827c6f80fe03a1ee285f7c4d4fed2ada7776edf` |
-| M6 — Wheels & Tires | Implemented on `feat/m6-wheels-tires` from `c827c6f`; awaiting owner review | See `docs/PROGRESS.md` |
+| M5d — UI polish (History, Maintenance action items, Overview order, My Garage) | Approved and merged through [PR #10](https://github.com/karljoepere/MBoard/pull/10) (feature `fc327cd`) | `c827c6f80fe03a1ee285f7c4d4fed2ada7776edf` |
+| M6 — Wheels & Tires | Approved and merged through [PR #11](https://github.com/karljoepere/MBoard/pull/11) | `3b15d55` |
+| Chore — test infrastructure (E2E stability, `pnpm clean`) | Approved and merged through [PR #12](https://github.com/karljoepere/MBoard/pull/12) | Current `main` `9971a71` |
+| M7 — Fuel | `feat: M7 fuel log` (`fb793df`) pushed on `feat/m7-fuel-log` from `9971a71`; owner UI-test follow-ups committed as "fix: M7 follow-ups"; PR pending | See `docs/PROGRESS.md` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
-All eleven routes exist. Overview (M4), the Maintenance and History core (M5a), private attachments (M5b), history provenance and the one-off import (M5c) and the UI polish (M5d) are complete and merged; M6 adds wheels, tire sets, usage periods and the Wheels & Tires page (pending review). Fuel records, statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
+All eleven routes exist. Overview (M4), the Maintenance and History core (M5a), private attachments (M5b), history provenance and the one-off import (M5c) the UI polish (M5d) and Wheels & Tires (M6) are complete and merged; M7 adds the manual fuel log and the Fuel page (pending review). Statistics/expenses, modifications, track days, factory details, gallery storage, sharing, notifications, exports, PWA hardening, deployment, and friends beta are not complete merely because their routes or specifications exist.
 
 The successful M3 GitHub Actions run is [46151222176](https://github.com/karljoepere/MBoard/actions/runs/46151222176).
 
@@ -48,7 +50,7 @@ Direct versions are pinned in tracked manifests and the lockfile. The establishe
 
 Server services derive `ownerId` from the authenticated principal. Repositories combine explicit owner predicates, composite tenant keys, transaction-local RLS context, and scoped worker privileges. The migration owner is never an application runtime. Database claims, generation leases, token-version compare-and-swap, and connection-first locking coordinate work without Redis.
 
-Migrations `0000` through `0012` in `packages/db/migrations` are applied history (see `docs/PROGRESS.md` for development application status); M6 adds forward migration `0013_m6_wheels_tires`, applied to `mboard_dev` with owner approval on 2026-12-01. Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
+Migrations `0000` through `0012` in `packages/db/migrations` are applied history (see `docs/PROGRESS.md` for development application status); M6 added forward migration `0013_m6_wheels_tires`, applied to `mboard_dev` with owner approval on 2026-12-01. M7 added forward migration `0014_m7_fuel_log`, applied to `mboard_dev` with owner approval on 2026-12-05 (`pnpm db:migrate`). Generate only a new forward migration for an approved schema change; never edit an applied migration. `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API.md`, and ADR-010 through ADR-014 provide the detailed boundary decisions.
 
 ## D. Local development environment
 
@@ -143,7 +145,7 @@ These observations do not reopen M3. Personal BMW production/friend use, remote 
 
 ## I. Product and design continuity
 
-The approved navigation is Overview; Maintenance; History; Wheels & Tires; Fuel & Consumption; Statistics & Expenses; Modifications; Track Days; Factory Specification; Gallery; Settings. Desktop uses the sidebar. Mobile keeps Overview, Maintenance, quick-add, History, and More. The design remains dark-first, responsive, accessible, and MBoard-branded.
+The approved navigation is Overview; Maintenance; History; Wheels & Tires; Fuel (labelled "Fuel & Consumption" before M7; route `/fuel-consumption`); Statistics & Expenses; Modifications; Track Days; Factory Specification; Gallery; Settings. Desktop uses the sidebar. Mobile keeps Overview, Maintenance, quick-add, History, and More. The design remains dark-first, responsive, accessible, and MBoard-branded.
 
 Mockups under `design/mockups` are visual references, not data or definitive functional contracts. Text specifications and documented corrections take precedence. Canonical events, expenses, files, and records must be reused across views rather than copied. Unknown, estimated, approximate, and observed states remain visibly distinct.
 
@@ -156,7 +158,7 @@ Reference map:
 - `docs/WORKFLOWS.md`: user interaction flows.
 - `docs/ROADMAP.md`: milestone boundaries and sequencing.
 - `docs/SECURITY.md`: tenant, auth, privacy, provider, and deployment boundaries.
-- `docs/adr/ADR-010` through `ADR-018`: implemented architecture decisions (ADR-015: maintenance and history model; ADR-016: file storage and attachments; ADR-017: history provenance, precision, ownership and the one-off import; ADR-018: wheels, tire sets, usage periods, distance states and the Overview primary cards).
+- `docs/adr/ADR-010` through `ADR-019`: implemented architecture decisions (ADR-015: maintenance and history model; ADR-016: file storage and attachments; ADR-017: history provenance, precision, ownership and the one-off import; ADR-018: wheels, tire sets, usage periods, distance states and the Overview primary cards; ADR-019: the fuel log, stations and refuel-owned expenses).
 - `docs/IMPORT_FORMAT.md`: the history import file format (version 1) with a synthetic example.
 
 ## J. Milestone 4 — Overview
@@ -198,6 +200,10 @@ M5d was approved and merged through PR #10 (baseline `c827c6f`). It adds no migr
 
 M6 is implemented on `feat/m6-wheels-tires` (from `c827c6f`) and awaits owner review. Owner-approved model (1 Dec 2026, ADR-018): wheels and tires are separate records and distance follows the tire set. Forward migration `0013_m6_wheels_tires` adds `wheel_sets`, `tire_sets`, `tire_usage_periods` (wheel snapshot, exact/month dates, exact/approximate km, one open period per vehicle) and `tire_set_attachments` with forced RLS, web grants and no worker grant, plus `expenses.tire_set_id`. The domain adds `tires.ts` (distance states, placement, nearest reading) and `TireService`; `TireRepository` serializes a vehicle's tire mutations with an advisory lock (no exclusion constraint; `btree_gist` is not installed). The web app adds the Wheels & Tires page, switch/change-wheels/tire-set/wheel/period dialogs, the Tire switch quick action, the expense form's Tire set, and the Overview primary cards Odometer, Fuel (with range) and Current tire setup without " · " separators. No dependency was added. The owner enters the real tire sets by hand; nothing owner-specific is seeded or used in tests. See UI_SPECIFICATION §04, BUSINESS_LOGIC (Tires), WORKFLOWS, API, DATABASE_SCHEMA, DESIGN_SYSTEM, TESTING, DECISIONS (M6) and `docs/PROGRESS.md`.
 
+## J7. Milestone 7 — Fuel
+
+M7 is committed as `fb793df` ("feat: M7 fuel log", pushed on `feat/m7-fuel-log` from `9971a71`); the owner's UI-test follow-ups (empty state without its own button, single chart spanning the card, aligned side-by-side charts, "Fuel" removed from the generic expense picker and, unless standalone fuel expenses exist, from History's category filter) follow as "fix: M7 follow-ups". Migration `0014` is applied to `mboard_dev` (2026-12-05). PR and merge pending. The owner reduced the scope on 5 Dec 2026 to a simple manual fuel log with spending statistics (ADR-019): no fuel prices, chain logos, BMW refuel candidates, consumption, odometer/full-tank fields, receipts or Overview fuel card. Forward migration `0014_m7_fuel_log` adds owner-level `fuel_stations` and `refuels`; each refuel owns exactly one fuel expense, enforced by a constant-category composite FK, and the generic expense routes refuse to change it (`409 refuel_owned`). The maintenance repository's expense listing hides refuel expenses, so History, Overview Recent history and Maintenance never show them; Milestone 8 must read them through the fuel repository when totalling costs. The domain adds `fuel.ts` and `FuelService`; `FuelRepository` writes refuel, expense and implicit station in one transaction. The web app adds the Fuel page at `/fuel-consumption` (page title and navigation label "Fuel"), the Add/Edit refuel dialog, Manage stations, and the enabled "Add refuel" quick action. Recharts `3.11.3` was added to `apps/web` (exact pin). Local E2E needs `PLAYWRIGHT_CHANNEL=chrome` when Playwright's bundled browser is not installed. See UI_SPECIFICATION §05, BUSINESS_LOGIC (Refuel, Fuel prices), WORKFLOWS, API, DATABASE_SCHEMA, DESIGN_SYSTEM, TESTING, DECISIONS (M7) and `docs/PROGRESS.md`.
+
 ## K. Remaining roadmap
 
 - M4: real/mock Overview and freshness presentation (merged).
@@ -205,8 +211,8 @@ M6 is implemented on `feat/m6-wheels-tires` (from `c827c6f`) and awaits owner re
 - M5b: private file storage and attachments on events, expenses and action items (merged).
 - M5c: history provenance, precision, ownership and the one-off owner-run history import (merged). CBS UI is deferred until descriptor data is verified; reminder delivery is M11.
 - M5d: UI polish of History, Maintenance action items, the Overview order and My Garage (merged).
-- M6: wheels, tire sets, usage periods, switching, change wheels and known/unknown distance (implemented, pending review).
-- M7: manual fuel records, candidate matching/deduplication, consumption, and a separately verified price-provider/logo strategy.
+- M6: wheels, tire sets, usage periods, switching, change wheels and known/unknown distance (merged).
+- M7: manual fuel log with stations, refuel-owned expenses and spending statistics (implemented, pending review). Candidates, consumption and receipts are deferred; fuel prices and logos dropped.
 - M8: coverage-aware statistics and expenses derived from canonical records.
 - M9: modifications and track days with flexible fields, snapshots, optional timing, and rights-cleared map assets.
 - M10: factory specification and private gallery with verified sources, optimization, quota, and external-video metadata.

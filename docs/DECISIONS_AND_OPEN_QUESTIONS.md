@@ -10,7 +10,7 @@ Current phase: M0–M5d are approved and merged; the current `main` baseline is 
 - Custom editable distance/time intervals OR, CBS informational. Email approaching/due and optional overdue, no fuel/fault spam. Use actual timestamps and sources. Canonical events/costs shared across all views.
 - History: left timeline/right details, cost and attachments first; optional photos last. Recorded and estimated expenses distinguished, no lifetime ownership claim. Parts derived only from recorded work, not inventory.
 - Unlimited tire sets including track, one set on the car at a time; mileage/usage periods only, no tread/pressure/temp. Wheels are a separate record since M6 (owner decision 1 Dec 2026, ADR-018); distance follows the tires. Modifications flexible fields, no weight estimates or Stage 0. No guessed power or current configuration duplicate.
-- Fuel: five main Estonian chains + Other; same original logo across themes and initials fallback. Preferred grade separate from fuel type, default gasoline M 98, compatible alternatives allowed. Auto refuel candidates only; manual record wins; dedup and ambiguous review.
+- Fuel: five main Estonian chains + Other with coloured initial badges (logos dropped in M7). Preferred grade separate from fuel type, default gasoline 98, 95 allowed; diesel Diesel only. Auto refuel candidates deferred (M7 decisions below).
 - Track: user supplies optional lap times and reports, no live GPS, no assumed timing data, circuit aliases, setup snapshot. Actual track distance subset of tire mileage. Factory: Overview/Option Codes/Build Sheet only.
 - Gallery single page, 500MB photos/user, 20MB input, max 2560px optimized WebP, no video blobs, URL links + supported thumbnail/fallback. Documents separate 250MB initial proposal; adjust after measuring. Guest links scoped and revocable, no sensitive default access. Invite-only admin and manual-first friends.
 - Stack: Next.js/React/TS, pnpm, Tailwind/shadcn, Lucide, Recharts, optional Motion, PostgreSQL/Drizzle, Better Auth, Zod, MQTT.js worker, Sharp, Resend, Docker Compose/Caddy, Vitest/Playwright. API boundary for future app. Local dev first; one EU VPS (4–8GB, prefer 8GB) later. No purchase yet.
@@ -25,7 +25,7 @@ Current phase: M0–M5d are approved and merged; the current `main` baseline is 
 | Four optional approved BMW descriptors | 3+ | battery replacement descriptor name independently documented; CBS and short/long weekly-distance wire semantics remain candidates pending authoritative/live verification; do not request them live yet |
 | Invoice/AIR import, dates, ownership and missing costs | 5+ | private draft only; check originals, user notes and duplicates; no guessed fields |
 | Actual tire usage periods | 6 | resolved by M6: the owner enters the real sets, wheels and periods by hand (month precision and unknown km allowed); nothing is seeded |
-| Fuel price provider / logo rights | 7 | verify API access, attribution, freshness, terms and permitted assets; fallback if unavailable |
+| Fuel price provider / logo rights | 7 | Closed 5 Dec 2026: fuel prices and logos dropped (no licence, user-reported and stale data); chains use coloured initial badges (ADR-019) |
 | Circuit maps | 9 | find rights-cleared/authorized SVG or user uploads; fallback flag icon; no generated inaccurate geometry |
 | Complete factory codes and BMW vehicle image rights | 10 | source verification, no paid VIN decoder solely for this purpose |
 | Guest link expiry defaults, quota, retention, privacy | 11–12 | proposed settings (7 day default, separate docs quota, data retention) refine with owner and legal checks |
@@ -118,6 +118,16 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Tire-set photos are images only** (JPEG, PNG, WebP), enforced server-side on upload and on linking an existing file (`415 image_required`); PDFs stay allowed on every M5b target.
 - **Forms.** "Same front and rear" sits above the axle fields; example placeholders that look like real values were replaced by hints.
 - **M10 (recorded, not scheduled): vehicle image on the Overview vehicle card.** An image of the owner's car on the right side of the vehicle card, like the MyBMW app, in the owner's real colour. Use a BMW-provided image only if CarData offers one and its terms allow storing it — this needs verification and a separately approved live request; otherwise the owner's own photo through the gallery.
+
+## Milestone 7 decisions (owner-approved, 5 Dec 2026)
+
+- **Scope.** A simple manual fuel log with spending statistics (ADR-019). Dropped: the Fuel Prices tab and price adapter (Liitrihind.ee is user-reported, had no fresh 98 price nationally on 4 Dec 2026 and has no licence; prices vary by up to 35 c and change several times a day; no permitted chain feed) and original chain logos (coloured initial badges instead). Deferred: BMW refuel candidates, consumption (l/100 km), full-to-full, fuel €/km, odometer and full-tank fields, receipt attachments, the Overview fuel summary card (the BMW Fuel primary card is unchanged). No "log may be incomplete" disclaimer.
+- **Refuel fields.** Station, grade, litres, total paid, date and time; price per litre derived (3 decimals), averages weighted.
+- **Grades.** Gasoline/hybrid 98 and 95 (default the preferred grade, else 98); diesel Diesel; electric/other/unset no refuels, with the reason shown.
+- **Stations.** Owner-level, created implicitly from chain + location, unique case- and whitespace-insensitively, renamable everywhere with collisions refused; no delete.
+- **Expenses.** One fuel expense per refuel, written in the same transaction and enforced by the database; the generic expense UI/API refuses to change it. Refuels stay out of History, Overview Recent history and Maintenance; M8 reads them as canonical expense rows.
+- **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
+- **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
 ## Test infrastructure chore (4 Dec 2026, branch `chore/test-infrastructure`)
 

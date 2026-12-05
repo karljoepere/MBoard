@@ -20,6 +20,7 @@ import {
   auditRecords,
   expenseAttachments,
   expenses,
+  refuels,
   serviceEventAttachments,
   serviceEvents,
   tireSetAttachments,
@@ -127,7 +128,9 @@ async function lockTarget(
           and(
             eq(expenses.ownerId, ownerId),
             eq(expenses.vehicleId, vehicleId),
-            eq(expenses.id, target.id)
+            eq(expenses.id, target.id),
+            // M7: a refuel's own expense takes no attachments (receipts are out of scope).
+            sql`not exists (select 1 from ${refuels} where ${refuels.ownerId} = ${expenses.ownerId} and ${refuels.expenseId} = ${expenses.id})`
           )
         )
         .for("share")

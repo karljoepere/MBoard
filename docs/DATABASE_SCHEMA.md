@@ -27,8 +27,9 @@ The implemented Milestone 2–3 subset is executable through committed Drizzle m
 | wheel_sets (M6) | vehicle_id, brand/model, per-axle rim diameter/width/offset, per-axle spacers, archived_at; see the Milestone 6 section |
 | tire_sets | vehicle_id, brand/model, type, F/R dimensions, current wheel set, distance before tracking (kind + km), archived_at; acquisition cost via expense (M6 as built below) |
 | tire_usage_periods | vehicle_id, set_id, wheel snapshot, start/end date (exact or month) and km with precision; no overlap, one open period per vehicle (partial unique index), end >= start; transactional switch |
-| refuels | vehicle_id, event_id, date/time, odometer, chain, station optional, grade, liters decimal, price decimal, total_minor, full_tank boolean nullable, status, expense_id, manual/confirmed source; unique request id |
-| refuel_candidates | vehicle_id, before/after sample IDs, interval, delta, status pending/matched/dismissed, matched_refuel_id; unique detection fingerprint |
+| refuels (M7) | vehicle_id, station_id, refuelled_at, grade, litres, total cents, expense_id (exactly one fuel expense); see the Milestone 7 section. Odometer, full tank, price and status are not stored (deferred) |
+| fuel_stations (M7) | owner-level chain + location, unique per owner; see the Milestone 7 section |
+| refuel_candidates | Deferred with BMW refuel candidates (ADR-019); not created |
 | modifications | vehicle_id, name/category/brand/model/part number, status, installed/removed dates/km, install/remove event links, replaced_by optional, original_retained nullable, URL, notes, custom_fields JSONB array [{label,value}], validated size |
 | circuits | owner_id, canonical name, country, aliases, optional authorized map asset; track layouts separate |
 | circuit_layouts | circuit_id, name, length optional, configuration identifier |
@@ -44,7 +45,7 @@ The implemented Milestone 2–3 subset is executable through committed Drizzle m
 | notification_preferences | owner/vehicle scope, email enabled, near km/days, due/overdue, timezone |
 | notification_outbox | owner_id, schedule/cycle, threshold kind, dedup key unique, status, attempts, next_attempt_at, provider id |
 | jobs / sync_runs | scope, job key, status, lease, timestamps, retry; sanitized error, no tokens |
-| fuel_stations/prices | provider external id, chain, address, grade, price decimal, reported_at/fetched_at; shared public non-owner data |
+| fuel price tables | Dropped with the fuel price provider (ADR-019); not created |
 | audit_log | actor, owner/vehicle, action, entity id, timestamp, safe change summary; exclude secrets/private file contents |
 
 Indexes: owner/vehicle + date, type/status, source external IDs, job claim status/time, guest token hash, telemetry descriptor/time. Constraints for nonnegative amounts except refund adjustment, valid statuses, km >=0, liters >0, UTC normalization, reasonable limits. Use decimal/cent rounding rules. Costs and history one canonical write; link records instead of repeated copies. File deletion reference-aware; quota reservation transactional, release on failed processing. Test migrations on empty and upgrade DB. No real VIN in fixtures. Decide retention and account deletion before beta. Full SQL and repository contracts milestone 2 deliverables.
@@ -127,3 +128,16 @@ Forward migration `0013_m6_wheels_tires` adds three enums, four owner-scoped tab
 | `expenses` | `tire_set_id` uuid null with `expenses_owner_tire_set_fk (owner_id, vehicle_id, tire_set_id)` → tire_sets (RESTRICT) and index `expenses_owner_tire_set_idx` |
 
 All four tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: SELECT, INSERT, UPDATE, DELETE on wheel sets, tire sets and periods; SELECT, INSERT, DELETE on `tire_set_attachments`; USAGE on the three enums. Worker roles receive nothing (explicit REVOKE). Period overlap across rows is enforced by the repository under a per-vehicle advisory lock (no exclusion constraint: `btree_gist` is not installed).
+
+## Milestone 7 physical additions
+
+Forward migration `0014_m7_fuel_log` adds two enums, two owner-scoped tables and one unique constraint on `expenses`, without altering applied migrations or existing rows (ADR-019). It seeds no rows.
+
+| Table | Key columns and constraints |
+|---|---|
+| enums | `fuel_chain` (`circle_k`, `neste`, `olerex`, `alexela`, `terminal`, `other`), `fuel_grade` (`98`, `95`, `diesel`) |
+| `expenses` | unique `expenses_owner_vehicle_id_category_unique (owner_id, vehicle_id, id, category)`, the target of the refuel expense FK |
+| `fuel_stations` | `owner_id` → users (RESTRICT); `chain`; `location` (CHECK `fuel_stations_location_valid`: 1–60 characters, trimmed with single spaces, no control characters); unique index `fuel_stations_owner_chain_location_unique (owner_id, chain, lower(location))`; unique `(owner_id, id)` |
+| `refuels` | `(owner_id, vehicle_id)` → vehicles (`refuels_owner_vehicle_fk`); `(owner_id, station_id)` → fuel_stations (`refuels_owner_station_fk`, RESTRICT); `refuelled_at` timestamptz (≥ 1900, `refuels_time_plausible`); `grade`; `litres` numeric(5,2) in (0, 200] (`refuels_litres_valid`); `total_cents` 1–100,000 (`refuels_total_valid`); `expense_id` unique (`refuels_expense_unique`) with the constant `expense_category = 'fuel'` (`refuels_expense_category_fuel`) and `refuels_owner_expense_fk (owner_id, vehicle_id, expense_id, expense_category)` → expenses `(owner_id, vehicle_id, id, category)` RESTRICT, so the expense stays a fuel expense of the same vehicle and cannot be deleted alone (SQLSTATE 23001; a category change is 23503); `idempotency_key` unique per owner; unique `(owner_id, vehicle_id, id)`; indexes `refuels_owner_vehicle_time_idx` and `refuels_owner_station_idx` |
+
+Both tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: USAGE on both enums; SELECT, INSERT, UPDATE on `fuel_stations` (no DELETE); SELECT, INSERT, UPDATE, DELETE on `refuels`. Worker roles receive nothing (explicit REVOKE). `refuel_candidates` and the fuel price tables of the logical schema are not created.

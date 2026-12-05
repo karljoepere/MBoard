@@ -747,6 +747,53 @@ async function seedTireFixtures() {
   }
 }
 
+const m7Accounts = (["desktop", "mobile"] as const).map((project) => ({
+  email: `e2e-m7-${project}@example.invalid`
+}));
+
+/**
+ * M7 (fuel.spec.ts): one owner per project with a petrol car (selected first, no refuels yet), a
+ * diesel car and an electric car, plus one standalone fuel expense on the petrol car that History
+ * must keep showing. Every amount and name is synthetic.
+ */
+async function seedFuelFixtures() {
+  const garage = new GarageRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  for (const account of m7Accounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const petrol = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M7 petrol car",
+      fuelType: "gasoline",
+      preferredFuelGrade: "98"
+    });
+    await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M7 diesel car",
+      fuelType: "diesel"
+    });
+    await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M7 electric car",
+      fuelType: "electric"
+    });
+    const expense = await maintenance.createExpense(ownerId, petrol.id, {
+      occurredOn: "2026-02-14",
+      occurredOnLatest: null,
+      category: "fuel",
+      amountCents: 2_500,
+      amountPrecision: "exact",
+      description: "Synthetic canister fuel",
+      eventId: null,
+      tireSetId: null,
+      source: "owner_record",
+      sourceReference: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!expense.ok) throw new Error("Synthetic M7 fuel expense could not be created.");
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -787,6 +834,7 @@ async function main() {
     await seedProvenanceFixtures();
     await seedUiPolishFixtures();
     await seedTireFixtures();
+    await seedFuelFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

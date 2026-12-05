@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–6 are approved and merged (M5c history provenance and import through PR #9, M5d UI polish through PR #10, M6 Wheels & Tires through PR #11). Milestone 7 — Fuel & Consumption is next on the roadmap. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Milestones 0–6 are approved and merged (M5c history provenance and import through PR #9, M5d UI polish through PR #10, M6 Wheels & Tires through PR #11). Milestone 7 — Fuel (a manual fuel log with spending statistics) is implemented on `feat/m7-fuel-log` and awaits owner review. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Windows local startup
 

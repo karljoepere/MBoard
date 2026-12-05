@@ -20,6 +20,7 @@ export function accountEmail(
     | "m5d-other"
     | "m6"
     | "m6-other"
+    | "m7"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"

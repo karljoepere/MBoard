@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
+import { QuickRefuelDialog } from "@/components/fuel/launchers";
 import { QuickRecordDialog, type QuickRecordKind } from "@/components/maintenance/quick-record";
 import { QuickTireSwitchDialog } from "@/components/tires/quick-switch";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,6 @@ const recordActions = [
 ] as const satisfies ReadonlyArray<{ kind: QuickRecordKind; [key: string]: unknown }>;
 
 const unavailableActions = [
-  { icon: Fuel, label: "Add refuel", milestone: "Milestone 7" },
   { icon: Camera, label: "Add photo", milestone: "Milestone 10" }
 ] as const;
 
@@ -146,6 +146,8 @@ export function QuickActionsMenu({
   const [recordSession, setRecordSession] = useState(0);
   const [tireOpen, setTireOpen] = useState(false);
   const [tireSession, setTireSession] = useState(0);
+  const [refuelOpen, setRefuelOpen] = useState(false);
+  const [refuelSession, setRefuelSession] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Set while the menu closes to open a follow-up dialog, so focus moves there, not to the trigger.
   const openingOdometer = useRef(false);
@@ -243,6 +245,27 @@ export function QuickActionsMenu({
                 </span>
               </span>
             </Button>
+            <Button
+              type="button"
+              variant="subtle"
+              className="h-auto min-h-14 justify-start px-3 py-2 text-left"
+              disabled={vehicleId === null}
+              title={vehicleId === null ? "Add or select a vehicle first" : undefined}
+              onClick={() => {
+                openingOdometer.current = true;
+                setRefuelSession((session) => session + 1);
+                setMenuOpen(false);
+                setRefuelOpen(true);
+              }}
+            >
+              <Fuel className="size-5 shrink-0 text-accent" aria-hidden="true" />
+              <span>
+                <span className="block">Add refuel</span>
+                <span className="block text-[10px] font-normal text-muted">
+                  {vehicleId === null ? "Add or select a vehicle first" : "Litres and total paid"}
+                </span>
+              </span>
+            </Button>
             {unavailableActions.map(({ icon: Icon, label, milestone }) => (
               <Button
                 key={label}
@@ -288,6 +311,19 @@ export function QuickActionsMenu({
           vehicleId={vehicleId}
           session={tireSession}
           onOpenChange={setTireOpen}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            openingOdometer.current = false;
+            triggerRef.current?.focus();
+          }}
+        />
+      ) : null}
+      {vehicleId !== null ? (
+        <QuickRefuelDialog
+          open={refuelOpen}
+          vehicleId={vehicleId}
+          session={refuelSession}
+          onOpenChange={setRefuelOpen}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             openingOdometer.current = false;

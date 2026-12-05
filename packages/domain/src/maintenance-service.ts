@@ -151,7 +151,9 @@ export type MaintenanceErrorCode =
   | "invalid_precision"
   | "invalid_source_reference"
   /** Previous-owner work never carries expenses (M5c, D1). */
-  | "previous_owner_costs";
+  | "previous_owner_costs"
+  /** M7: the expense belongs to a refuel and changes only with it (Fuel page). */
+  | "refuel_owned";
 
 export type MaintenanceResult<T> =
   { ok: true; value: T } | { ok: false; error: MaintenanceErrorCode };

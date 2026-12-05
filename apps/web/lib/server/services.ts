@@ -4,6 +4,7 @@ import {
   ATTACHMENT_QUOTA_BYTES,
   AttachmentService,
   BmwService,
+  FuelService,
   MaintenanceService,
   OverviewService,
   TireService,
@@ -14,6 +15,7 @@ import {
 import {
   AttachmentRepository,
   BmwConnectionRepository,
+  FuelRepository,
   GarageRepository,
   MaintenanceRepository,
   OdometerRepository,
@@ -63,6 +65,9 @@ export const tireService = new TireService(
   new TireRepository(database.db),
   (ownerId, vehicleId) => maintenanceRepository.listEvents(ownerId, vehicleId)
 );
+
+/** Milestone 7: refuels, their fuel expenses and the owner's stations. */
+export const fuelService = new FuelService(garageRepository, new FuelRepository(database.db));
 
 export const attachmentService = new AttachmentService(
   garageRepository,
