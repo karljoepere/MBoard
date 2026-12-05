@@ -146,7 +146,8 @@ function Charts({ view }: { view: FuelPageView }) {
   if (!months && !dots) return null;
   return (
     <Card className="min-w-0 p-4 sm:p-5" aria-label="Charts" data-testid="fuel-charts">
-      <div className="grid gap-6 lg:grid-cols-2 lg:gap-8">
+      {/* Side by side from 1024 px only when both charts are shown; a single chart spans the card. */}
+      <div className={cn("grid gap-6 lg:gap-8", months && dots && "lg:grid-cols-2")}>
         {months ? <MonthlySpendingChart months={months} /> : null}
         {dots ? <PricePerLitreChart dots={dots} /> : null}
       </div>
@@ -228,10 +229,8 @@ export default async function FuelPage({
       {!anyRefuels ? (
         supported ? (
           <Card data-testid="fuel-empty">
-            <CardContent className="flex flex-wrap items-center gap-3 p-5 text-sm">
-              <p className="text-muted">No refuels yet.</p>
-              <AddRefuelLauncher context={context} />
-            </CardContent>
+            {/* One line only; the page header's "Add refuel" is the single add action. */}
+            <CardContent className="p-5 text-sm text-muted">No refuels yet.</CardContent>
           </Card>
         ) : null
       ) : (

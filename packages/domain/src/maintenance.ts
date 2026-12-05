@@ -58,6 +58,30 @@ export function expenseCategoryLabel(key: ExpenseCategory): string {
   return EXPENSE_CATEGORIES.find((entry) => entry.key === key)?.label ?? key;
 }
 
+export type ExpenseCategoryChoice = (typeof EXPENSE_CATEGORIES)[number];
+
+/**
+ * The generic Add/Edit expense category picker (M7 follow-up). Fuel spending is recorded through
+ * refuels, so "Fuel" is offered only when the expense being edited already is a standalone fuel
+ * expense (`current`); a new expense (`null`) never offers it. The stored enum is unchanged.
+ */
+export function expenseCategoryChoices(current: ExpenseCategory | null): ExpenseCategoryChoice[] {
+  return EXPENSE_CATEGORIES.filter((entry) => entry.key !== "fuel" || current === "fuel");
+}
+
+/**
+ * History's category filter (M7 follow-up): "Fuel" is listed only when the vehicle has standalone
+ * (non-refuel) fuel expenses, or when it is the active filter (a link may still carry it).
+ */
+export function historyCategoryChoices(
+  hasStandaloneFuelExpenses: boolean,
+  active: ExpenseCategory | null
+): ExpenseCategoryChoice[] {
+  return EXPENSE_CATEGORIES.filter(
+    (entry) => entry.key !== "fuel" || hasStandaloneFuelExpenses || active === "fuel"
+  );
+}
+
 // ---------------------------------------------------------------------------------------------
 // Milestone 5c: provenance, precision, ownership and coverage
 

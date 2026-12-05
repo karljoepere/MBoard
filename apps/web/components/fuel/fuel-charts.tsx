@@ -44,6 +44,11 @@ const AXIS_TEXT = "#A1A5AF";
 const SURFACE = "#171A21";
 const axisTick = { fill: AXIS_TEXT, fontSize: 11 };
 const chartStyle = { width: "100%", height: 224 };
+/**
+ * One header line per chart: the title with the legend (or the single grade) beside it, at the
+ * same height for both charts so side-by-side plots and "Show as table" links line up.
+ */
+const headerClassName = "flex min-h-5 flex-wrap items-center justify-between gap-x-4 gap-y-1";
 
 function TooltipCard({ value, label }: { value: string; label: string }) {
   // Values lead, labels follow (values are the strong element, labels secondary).
@@ -103,7 +108,9 @@ const tdClassName = "border-t border-border/60 px-3 py-1.5";
 export function MonthlySpendingChart({ months }: { months: MonthlyBar[] }) {
   return (
     <figure className="min-w-0" data-testid="monthly-spending-chart">
-      <figcaption className="text-sm font-semibold">Spending per month</figcaption>
+      <figcaption className={headerClassName}>
+        <span className="text-sm font-semibold">Spending per month</span>
+      </figcaption>
       <div className="mt-3 min-w-0" aria-hidden="true">
         <BarChart
           responsive
@@ -194,22 +201,24 @@ export function PricePerLitreChart({ dots }: { dots: PriceDot[] }) {
   const yAxis = priceAxis(dots.map((dot) => dot.priceMilli));
   return (
     <figure className="min-w-0" data-testid="price-chart">
-      <figcaption className="text-sm font-semibold">Price paid per litre</figcaption>
-      {grades.length > 1 ? (
-        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" aria-hidden="true">
-          {grades.map((grade) => (
-            <li key={grade} className="inline-flex items-center gap-1.5">
-              <span
-                className="inline-block h-0.5 w-4 rounded-full"
-                style={{ backgroundColor: GRADE_COLOURS[grade] }}
-              />
-              {fuelGradeLabel(grade)}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-1 text-xs text-muted">{fuelGradeLabel(grades[0] ?? "98")}</p>
-      )}
+      <figcaption className={headerClassName}>
+        <span className="text-sm font-semibold">Price paid per litre</span>
+        {grades.length > 1 ? (
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" aria-hidden="true">
+            {grades.map((grade) => (
+              <li key={grade} className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-0.5 w-4 rounded-full"
+                  style={{ backgroundColor: GRADE_COLOURS[grade] }}
+                />
+                {fuelGradeLabel(grade)}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <span className="text-xs text-muted">{fuelGradeLabel(grades[0] ?? "98")}</span>
+        )}
+      </figcaption>
       <div className="mt-3 min-w-0" aria-hidden="true">
         <ScatterChart
           responsive

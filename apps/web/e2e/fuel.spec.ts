@@ -135,7 +135,12 @@ test("the empty Fuel page offers Add refuel without charts or statistics", async
   await gotoFuel(page);
   const empty = page.getByTestId("fuel-empty");
   await expect(empty).toContainText("No refuels yet.");
-  await expect(empty.getByRole("button", { name: "Add refuel" })).toBeVisible();
+  // The page header's "Add refuel" is the only add action (no inline button in the empty state).
+  await expect(empty.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add refuel" })).toHaveCount(1);
+  await expect(
+    page.getByTestId("fuel-actions").getByRole("button", { name: "Add refuel" })
+  ).toBeVisible();
   await expect(page.getByTestId("fuel-summary")).toHaveCount(0);
   await expect(page.getByTestId("fuel-charts")).toHaveCount(0);
   await expect(page.getByTestId("fuel-year-filter")).toHaveCount(0);
@@ -249,6 +254,16 @@ test("chips, statistics, top stations, charts and the year filter follow the ref
   await expect(chart).toContainText("Apr 26");
   await expect(monthly.locator(".recharts-bar-rectangle")).toHaveCount(3);
   await monthly.getByText("Show as table").click();
+  if (testInfo.project.name === "desktop") {
+    // Side by side, the two plot areas and their "Show as table" links line up.
+    const top = async (locator: Locator) => Math.round((await locator.boundingBox())?.y ?? -1);
+    const monthlyPlot = await top(monthly.locator("svg.recharts-surface"));
+    const pricePlot = await top(price.locator("svg.recharts-surface"));
+    expect(Math.abs(monthlyPlot - pricePlot), "plot tops differ").toBeLessThanOrEqual(1);
+    const monthlyLink = await top(monthly.getByText("Show as table"));
+    const priceLink = await top(price.getByText("Show as table"));
+    expect(Math.abs(monthlyLink - priceLink), "table links differ").toBeLessThanOrEqual(1);
+  }
   await checkWidths(page, testInfo, "fuel-data");
 
   // The year filter narrows every statistic and the list.
@@ -318,6 +333,33 @@ test("History keeps standalone fuel expenses and never shows refuels", async ({ 
   await expect(timeline).toContainText("Synthetic canister fuel");
   await expect(timeline).not.toContainText("Circle K");
   await expect(timeline).not.toContainText("Kvissentali");
+
+  // M7 follow-up: the category filter lists Fuel because a standalone fuel expense exists.
+  const filterCategories = page.locator(
+    'form[aria-label="History filters"] select[name="category"]'
+  );
+  await expect(filterCategories.locator("option", { hasText: /^Fuel$/ })).toHaveCount(1);
+
+  // A new expense never offers Fuel (fuel spending is recorded through refuels).
+  await page.getByRole("button", { name: "Add expense", exact: true }).click();
+  const add = dialog(page, "Add expense");
+  await expect(add.getByLabel("Category")).toHaveValue("maintenance");
+  await expect(add.getByLabel("Category").locator("option", { hasText: /^Fuel$/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(add).toBeHidden();
+
+  // Editing the standalone fuel expense keeps its category.
+  await timeline
+    .getByTestId("history-entry")
+    .filter({ hasText: "Synthetic canister fuel" })
+    .click();
+  const detail = page.getByTestId("history-detail");
+  await detail.getByRole("button", { name: "Edit expense" }).click();
+  const edit = dialog(page, "Edit expense");
+  await expect(edit.getByLabel("Category")).toHaveValue("fuel");
+  await expect(edit.getByLabel("Category").locator("option", { hasText: /^Fuel$/ })).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeHidden();
 });
 
 test("diesel offers only Diesel; an electric car records no refuels", async ({
@@ -337,9 +379,36 @@ test("diesel offers only Diesel; an electric car records no refuels", async ({
     form
       .getByTestId("station-chips")
       .getByRole("radio", { name: "Circle K Synthetic Kvissentali tee" })
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(form).toBeHidden();
+  ).toBeChecked();
+  await fillAmounts(form, "50", "85.50", "€1.710/L");
+  await form.getByLabel("Date and time").fill("2026-05-04T08:00");
+  await saveRefuel(page, form);
+  await expect(rows(page)).toHaveCount(1, { timeout: MUTATION_TIMEOUT });
+  await page.getByTestId("fuel-actions").getByRole("button", { name: "Add refuel" }).click();
+  const second = dialog(page, "Add refuel");
+  await fillAmounts(second, "40", "70", "€1.750/L");
+  await second.getByLabel("Date and time").fill("2026-05-20T17:30");
+  await saveRefuel(page, second);
+  await expect(rows(page)).toHaveCount(2, { timeout: MUTATION_TIMEOUT });
+
+  // Two refuels in one month: only the price chart, spanning the whole charts card.
+  const charts = page.getByTestId("fuel-charts");
+  await expect(charts.getByTestId("monthly-spending-chart")).toHaveCount(0);
+  const price = charts.getByTestId("price-chart");
+  await expect(price).toContainText("Diesel");
+  const cardBox = await charts.boundingBox();
+  const priceBox = await price.boundingBox();
+  // The card has at most 20 px padding on each side.
+  expect((priceBox?.width ?? 0) >= (cardBox?.width ?? 0) - 42).toBe(true);
+  await checkWidths(page, testInfo, "fuel-single-chart");
+
+  // This car's refuel expenses are not standalone fuel expenses: History offers no Fuel filter.
+  await openPage(page, "/history");
+  await expect(
+    page
+      .locator('form[aria-label="History filters"] select[name="category"]')
+      .locator("option", { hasText: /^Fuel$/ })
+  ).toHaveCount(0);
 
   await selectVehicle(page, "Synthetic M7 electric car");
   await gotoFuel(page);

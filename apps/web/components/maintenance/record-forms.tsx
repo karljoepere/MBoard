@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  EXPENSE_CATEGORIES,
   MAINTENANCE_CATALOGUE,
+  expenseCategoryChoices,
   type ActionItemKind,
   type ActionItemPriority,
   type ActionItemStatus,
@@ -72,6 +72,10 @@ export function ExpenseForm({
   const [state, setState] = useState<MutationState>({ kind: "idle" });
   const [idempotencyKey] = useState(newIdempotencyKey);
   const [detailsInitiallyOpen] = useState(() => expenseDetailsSet(draft));
+  // M7 follow-up: "Fuel" is offered only when editing an expense that already is a fuel expense.
+  const [categoryChoices] = useState(() =>
+    expenseCategoryChoices(expenseId ? (initial?.draft.category ?? null) : null)
+  );
   const pending = state.kind === "pending";
   const summary =
     [
@@ -135,7 +139,7 @@ export function ExpenseForm({
               setDraft({ ...draft, category: event.target.value as ExpenseCategory })
             }
           >
-            {EXPENSE_CATEGORIES.map((category) => (
+            {categoryChoices.map((category) => (
               <option key={category.key} value={category.key}>
                 {category.label}
               </option>

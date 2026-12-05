@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  EXPENSE_CATEGORIES,
   addCalendarMonths,
   buildHistory,
   compareActionItems,
@@ -14,6 +15,8 @@ import {
   sourceLine,
   daysBetween,
   evaluateDueStatus,
+  expenseCategoryChoices,
+  historyCategoryChoices,
   lastPerformed,
   localCalendarDate,
   performedWorkForSchedule,
@@ -786,5 +789,23 @@ describe("M5c provenance, precision and previous-owner rules", () => {
     });
     expect(filtered.entries).toEqual([]);
     expect(filtered.previousOwnerEvents).toHaveLength(1);
+  });
+});
+
+describe("expense category choices (M7 follow-up)", () => {
+  const keys = (choices: readonly { key: string }[]) => choices.map((choice) => choice.key);
+
+  it("never offers Fuel for a new expense or another category, but keeps it when editing one", () => {
+    expect(keys(expenseCategoryChoices(null))).not.toContain("fuel");
+    expect(keys(expenseCategoryChoices("maintenance"))).not.toContain("fuel");
+    expect(keys(expenseCategoryChoices(null))).toHaveLength(EXPENSE_CATEGORIES.length - 1);
+    expect(keys(expenseCategoryChoices("fuel"))).toEqual(keys(EXPENSE_CATEGORIES));
+  });
+
+  it("lists Fuel in History only with standalone fuel expenses or as the active filter", () => {
+    expect(keys(historyCategoryChoices(false, null))).not.toContain("fuel");
+    expect(keys(historyCategoryChoices(false, "repairs"))).not.toContain("fuel");
+    expect(keys(historyCategoryChoices(true, null))).toContain("fuel");
+    expect(keys(historyCategoryChoices(false, "fuel"))).toContain("fuel");
   });
 });

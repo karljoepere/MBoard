@@ -1,8 +1,8 @@
 import {
-  EXPENSE_CATEGORIES,
   HISTORY_PAGE_SIZE,
   coverageLabel,
   expenseCategoryLabel,
+  historyCategoryChoices,
   sourceLine,
   type ExpenseRecord,
   type ServiceEventRecord,
@@ -282,7 +282,7 @@ export default async function HistoryPage({
 
   const filter = parseHistoryFilter(params);
   const selectedKey = typeof params.entry === "string" ? params.entry : null;
-  const [history, view, allEvents, files, tireSets] = await Promise.all([
+  const [history, view, allEvents, files, tireSets, expenses] = await Promise.all([
     maintenanceService.historyPage(
       principal,
       vehicle.id,
@@ -293,8 +293,11 @@ export default async function HistoryPage({
     maintenanceService.view(principal, vehicle.id),
     maintenanceService.events(principal, vehicle.id),
     attachmentService.vehicleAttachments(principal, vehicle.id),
-    tireService.tireSetChoices(principal, vehicle.id)
+    tireService.tireSetChoices(principal, vehicle.id),
+    // Refuel expenses are already excluded; only standalone fuel expenses count here.
+    maintenanceService.expenses(principal, vehicle.id)
   ]);
+  const hasStandaloneFuelExpenses = expenses.some((expense) => expense.category === "fuel");
   if (!history || !view || !files) return null;
   // The deep-linked entry is found in the whole filtered timeline, even beyond the first page.
   const selected = history.selected;
@@ -346,7 +349,7 @@ export default async function HistoryPage({
           Category
           <select name="category" className={fieldClassName} defaultValue={filter.category ?? ""}>
             <option value="">All categories</option>
-            {EXPENSE_CATEGORIES.map((category) => (
+            {historyCategoryChoices(hasStandaloneFuelExpenses, filter.category).map((category) => (
               <option key={category.key} value={category.key}>
                 {category.label}
               </option>
