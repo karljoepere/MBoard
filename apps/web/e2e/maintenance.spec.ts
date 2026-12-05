@@ -411,14 +411,14 @@ test("quick actions enable the record forms and keep later actions disabled", as
     /Log maintenance/,
     /Add expense/,
     /Add action item/,
-    /Tire switch/
+    /Tire switch/,
+    /Add refuel/
   ])
     await expect(menu.getByRole("button", { name })).toBeEnabled();
-  for (const name of [/Add refuel/, /Add photo/]) {
-    const button = menu.getByRole("button", { name });
-    await expect(button).toBeDisabled();
-    await expect(button).toContainText(/Available in Milestone \d+/);
-  }
+  // M7 enabled Add refuel; Add photo stays disabled until Milestone 10.
+  const photo = menu.getByRole("button", { name: /Add photo/ });
+  await expect(photo).toBeDisabled();
+  await expect(photo).toContainText(/Available in Milestone \d+/);
 
   await menu.getByRole("button", { name: /Add action item/ }).click();
   const add = page.getByRole("dialog", { name: "Add action item" });

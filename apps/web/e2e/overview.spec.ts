@@ -70,13 +70,19 @@ async function expectQuickActionMenu(page: Page, testInfo: TestInfo) {
   await expect(menu.getByRole("button", { name: /Record odometer/ })).toBeEnabled();
   // M5a enables three record actions and M6 the Tire switch; the two later-milestone actions
   // stay disabled.
-  for (const name of [/Log maintenance/, /Add expense/, /Add action item/, /Tire switch/])
+  for (const name of [
+    /Log maintenance/,
+    /Add expense/,
+    /Add action item/,
+    /Tire switch/,
+    /Add refuel/
+  ])
     await expect(menu.getByRole("button", { name })).toBeEnabled();
+  // M7 enabled Add refuel; only Add photo still waits for its milestone.
   const unavailable = menu.getByRole("button").filter({ hasText: /Available in Milestone \d+/ });
-  await expect(unavailable).toHaveCount(2);
-  for (const button of await unavailable.all()) await expect(button).toBeDisabled();
-  for (const name of [/Add refuel/, /Add photo/])
-    await expect(unavailable.filter({ hasText: name })).toHaveCount(1);
+  await expect(unavailable).toHaveCount(1);
+  await expect(unavailable).toBeDisabled();
+  await expect(unavailable).toContainText("Add photo");
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();

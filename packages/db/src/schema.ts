@@ -1272,6 +1272,13 @@ export const expenses = pgTable(
     unique("expenses_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
     // M5b: target of the owner+vehicle composite FK from expense_attachments.
     unique("expenses_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    // M7: target of `refuels_owner_expense_fk`, which keeps a refuel's expense a fuel expense.
+    unique("expenses_owner_vehicle_id_category_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.id,
+      table.category
+    ),
     index("expenses_owner_vehicle_date_idx").on(table.ownerId, table.vehicleId, table.occurredOn),
     index("expenses_owner_event_idx").on(table.ownerId, table.vehicleId, table.eventId),
     check(
@@ -1612,6 +1619,100 @@ export const tireSetAttachments = pgTable(
       name: "tire_set_attachments_tire_set_fk"
     }).onDelete("restrict"),
     index("tire_set_attachments_target_idx").on(table.ownerId, table.vehicleId, table.tireSetId)
+  ]
+);
+
+// ---------------------------------------------------------------------------------------------
+// Milestone 7: fuel log (ADR-019). Stations are owner-scoped and shared by the owner's vehicles;
+// each refuel owns exactly one `fuel` expense, written in the same transaction.
+
+export const fuelChain = pgEnum("fuel_chain", [
+  "circle_k",
+  "neste",
+  "olerex",
+  "alexela",
+  "terminal",
+  "other"
+]);
+export const fuelGrade = pgEnum("fuel_grade", ["98", "95", "diesel"]);
+
+export const fuelStations = pgTable(
+  "fuel_stations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    chain: fuelChain("chain").notNull(),
+    /** Trimmed, inner whitespace collapsed, for example "Kvissentali". */
+    location: text("location").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    unique("fuel_stations_owner_id_unique").on(table.ownerId, table.id),
+    // One station per owner, chain and case-insensitive location.
+    uniqueIndex("fuel_stations_owner_chain_location_unique").on(
+      table.ownerId,
+      table.chain,
+      sql`lower(${table.location})`
+    ),
+    check(
+      "fuel_stations_location_valid",
+      sql`length(${table.location}) between 1 and 60 and ${table.location} = regexp_replace(btrim(${table.location}), '[[:space:]]+', ' ', 'g') and ${table.location} !~ '[[:cntrl:]]'`
+    )
+  ]
+);
+
+export const refuels = pgTable(
+  "refuels",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    stationId: uuid("station_id").notNull(),
+    refuelledAt: utcTimestamp("refuelled_at").notNull(),
+    grade: fuelGrade("grade").notNull(),
+    litres: numeric("litres", { precision: 5, scale: 2 }).notNull(),
+    totalCents: integer("total_cents").notNull(),
+    /** The refuel's own expense; amount, date and description follow the refuel. */
+    expenseId: uuid("expense_id").notNull(),
+    /** Always 'fuel' (CHECK); part of the expense FK. Never written by code. */
+    expenseCategory: expenseCategory("expense_category").default("fuel").notNull(),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "refuels_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.stationId],
+      foreignColumns: [fuelStations.ownerId, fuelStations.id],
+      name: "refuels_owner_station_fk"
+    }).onDelete("restrict"),
+    // RESTRICT: the expense is deleted with its refuel, never on its own; and its category can
+    // never change away from fuel while the refuel exists.
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.expenseId, table.expenseCategory],
+      foreignColumns: [expenses.ownerId, expenses.vehicleId, expenses.id, expenses.category],
+      name: "refuels_owner_expense_fk"
+    }).onDelete("restrict"),
+    unique("refuels_expense_unique").on(table.expenseId),
+    unique("refuels_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    unique("refuels_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    index("refuels_owner_vehicle_time_idx").on(table.ownerId, table.vehicleId, table.refuelledAt),
+    index("refuels_owner_station_idx").on(table.ownerId, table.stationId),
+    check("refuels_expense_category_fuel", sql`${table.expenseCategory} = 'fuel'`),
+    check("refuels_litres_valid", sql`${table.litres} > 0 and ${table.litres} <= 200`),
+    check("refuels_total_valid", sql`${table.totalCents} between 1 and 100000`),
+    check(
+      "refuels_time_plausible",
+      sql`${table.refuelledAt} >= timestamptz '1900-01-01 00:00:00+00'`
+    )
   ]
 );
 

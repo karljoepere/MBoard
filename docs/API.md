@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 6
+# Internal HTTP API — through Milestone 7
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -148,3 +148,16 @@ Owner-scoped like the maintenance routes: session required (`401`), UUID path ID
 - `POST …/tire-sets/{tireSetId}/change-wheels` — `{ wheelSetId, date, km, kmPrecision, expectedOpenPeriodId, idempotencyKey, confirmChronology?, detachWheelsFromOtherSet? }`; the same outcome and conflicts, plus `409 not_on_car` and `400 same_wheels`.
 - `POST …/tire-sets/{tireSetId}/periods` — a past period `{ wheelSetId, start, end, idempotencyKey }` where a boundary is `{ on, precision: "exact" | "month", km, kmPrecision }` (a month is normalized to its first day). `PATCH/DELETE …/tire-periods/{periodId}` — `{ wheelSetId, start, end }`; an edit never opens or closes a period (`400 period_end_change`) and the open period's wheels change only through change-wheels.
 - `GET …/odometer-nearest?date=YYYY-MM-DD` — the nearest known reading within 60 days `{ km, precision, date, dateExact, source: { kind: "odometer", provenance } | { kind: "service", performer } }` or `null`; read-only (no Origin check); `400` for a malformed date.
+
+## Fuel (Milestone 7)
+
+Owner-scoped like the maintenance routes: session required (`401`, checked before any other work, also on GET), UUID path IDs (`400`), the exact same Origin on mutations (`403 invalid_origin`), strict bodies, private/no-store responses; a foreign, unknown or guessed vehicle, refuel or station behaves like a nonexistent one (`404`, or `400 invalid_station` for a station in a body). Every mutation writes a safe audit row (no locations or amounts).
+
+- `GET /api/v1/vehicles/{vehicleId}/fuel?year=2026` — the Fuel page view: `{ vehicle, options, year, years, summary: { totalCents, centilitres, count, averageMilli }, topStations, monthly | null (only months with refuels), prices | null, list: { entries, nextCursor, totalCount, version }, stations }`. `year` absent, empty or `all` is All time; an invalid year is `400`.
+- `GET …/refuels?year=&cursor=&limit=` — newest first, `limit` 1–100 (default 20); `{ data: entries, meta: { nextCursor, totalCount, version } }`; `400 invalid_cursor` for a malformed cursor. Each entry is the refuel with its `station` and derived `priceMilli`.
+- `POST …/refuels` — `{ station: { stationId } | { chain, location }, refuelledAt (ISO 8601 with offset), grade, litres, totalCents, idempotencyKey }`; `201`, or `200` with `meta.duplicate=true` on replay; `409 idempotency_conflict` for a key used elsewhere.
+- `PATCH …/refuels/{refuelId}` — the same fields without the key; `DELETE …/refuels/{refuelId}` deletes the refuel and its expense.
+- `GET …/refuel-form` — the dialog context `{ vehicleId, options, now, chips, stations }`.
+- `GET /api/v1/fuel-stations` — the owner's stations with refuel counts; `PATCH /api/v1/fuel-stations/{stationId}` — `{ chain, location }`; `409 station_exists`.
+- Errors: `400 future_time`, `invalid_time`, `invalid_litres`, `invalid_total`, `invalid_grade`, `invalid_station`, `invalid_location`; `409 refuels_unsupported` (electric, other or unset fuel type).
+- The expense routes return `409 refuel_owned` for PATCH or DELETE of a refuel's expense, `GET …/expenses` omits refuel expenses, and attachments to them are refused like a missing target.

@@ -7,7 +7,8 @@ const routes = [
   ["/maintenance", "Maintenance"],
   ["/history", "History"],
   ["/wheels-tires", "Wheels & Tires"],
-  ["/fuel-consumption", "Fuel & Consumption"],
+  // M7: the page title and the navigation label are "Fuel" (route unchanged).
+  ["/fuel-consumption", "Fuel"],
   ["/statistics-expenses", "Statistics & Expenses"],
   ["/modifications", "Modifications"],
   ["/track-days", "Track Days"],
@@ -67,9 +68,10 @@ test("mobile navigation changes routes and closes dialogs", async ({ page }, tes
   await expect(page).toHaveURL(/\/history$/);
   await page.getByRole("button", { name: "Open quick actions" }).click();
   const quickActions = page.getByRole("dialog");
-  // M5a enabled Log maintenance; later-milestone actions such as Add refuel stay disabled.
+  // Log maintenance (M5a) and Add refuel (M7) are enabled; Add photo stays disabled (M10).
   await expect(quickActions.getByRole("button", { name: /Log maintenance/ })).toBeEnabled();
-  await expect(quickActions.getByRole("button", { name: /Add refuel/ })).toBeDisabled();
+  await expect(quickActions.getByRole("button", { name: /Add refuel/ })).toBeEnabled();
+  await expect(quickActions.getByRole("button", { name: /Add photo/ })).toBeDisabled();
   await quickActions.getByRole("button", { name: "Close" }).click();
   await expect(quickActions).toBeHidden();
   await page.getByRole("button", { name: "Open more navigation" }).click();

@@ -32,6 +32,7 @@ import {
   auditRecords,
   expenses,
   maintenanceCustomTypes,
+  refuels,
   maintenanceSchedules,
   serviceEventWorkItems,
   serviceEvents,
@@ -166,6 +167,20 @@ function provenanceAuditSuffix(input: {
   ].join("");
 }
 
+/** M7: true for an expense owned by a refuel (edited and deleted only through the refuel). */
+function notRefuelOwned() {
+  return sql`not exists (select 1 from ${refuels} where ${refuels.ownerId} = ${expenses.ownerId} and ${refuels.expenseId} = ${expenses.id})`;
+}
+
+async function isRefuelOwned(tx: Transaction, ownerId: string, expenseId: string) {
+  const [row] = await tx
+    .select({ id: refuels.id })
+    .from(refuels)
+    .where(and(eq(refuels.ownerId, ownerId), eq(refuels.expenseId, expenseId)))
+    .limit(1);
+  return Boolean(row);
+}
+
 type ActionItemRow = typeof actionItems.$inferSelect;
 
 function toActionItemRecord(row: ActionItemRow): ActionItemRecord {
@@ -219,6 +234,13 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       // An expense on a previous-owner event, or an event with expenses becoming one (M5c).
       if (details.code === "23503" && details.constraint === "expenses_owner_event_scope_fk")
         return { ok: false, error: "previous_owner_costs" };
+      // M7: a refuel's expense is deleted only with its refuel (backstop for the service check).
+      // RESTRICT reports 23001 on delete; 23503 covers a key change (NO ACTION) on update.
+      if (
+        (details.code === "23001" || details.code === "23503") &&
+        details.constraint === "refuels_owner_expense_fk"
+      )
+        return { ok: false, error: "refuel_owned" };
       // M6: a tire set of another vehicle or owner (or one deleted meanwhile).
       if (details.code === "23503" && details.constraint === "expenses_owner_tire_set_fk")
         return { ok: false, error: "invalid_tire_set" };
@@ -1071,7 +1093,9 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       const rows = await tx
         .select()
         .from(expenses)
-        .where(and(eq(expenses.ownerId, ownerId), eq(expenses.vehicleId, vehicleId)))
+        .where(
+          and(eq(expenses.ownerId, ownerId), eq(expenses.vehicleId, vehicleId), notRefuelOwned())
+        )
         .orderBy(desc(expenses.occurredOn), desc(expenses.createdAt));
       return rows.map(toExpenseRecord);
     });
@@ -1159,6 +1183,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         .for("update")
         .limit(1);
       if (!existing) return { ok: false, error: "not_found" };
+      if (await isRefuelOwned(tx, ownerId, expenseId)) return { ok: false, error: "refuel_owned" };
       const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
       if (eventError) return { ok: false, error: eventError };
       if (!(await this.tireSetBelongs(tx, ownerId, vehicleId, input.tireSetId)))
@@ -1228,6 +1253,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         .for("update")
         .limit(1);
       if (!existing) return { ok: false, error: "not_found" };
+      if (await isRefuelOwned(tx, ownerId, expenseId)) return { ok: false, error: "refuel_owned" };
       const detached = await detachRecordsInTransaction(
         tx,
         ownerId,

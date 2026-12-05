@@ -536,7 +536,7 @@ test("Shell: the logo links to Overview and enabled buttons show the pointer cur
     "pointer"
   );
   // Disabled actions do not.
-  const disabled = menu.getByRole("button", { name: /Add refuel/ });
+  const disabled = menu.getByRole("button", { name: /Add photo/ });
   await expect(disabled).toBeDisabled();
   await expect(disabled).not.toHaveCSS("cursor", "pointer");
   await page.keyboard.press("Escape");

@@ -7,3 +7,5 @@ export * from "./attachments";
 export * from "./history-import";
 export * from "./tires";
 export * from "./tire-service";
+export * from "./fuel";
+export * from "./fuel-service";
