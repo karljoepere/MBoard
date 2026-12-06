@@ -298,6 +298,11 @@ export type CostOfOwnership = {
   expensesCents: number;
   totalCents: number;
   approximate: boolean;
+  /** Whole-percent split of the total (largest remainder, sums to 100); `null` for a €0 total. */
+  purchaseSharePercent: number | null;
+  expensesSharePercent: number | null;
+  /** Expenses whose (known) amount is in `expensesCents`. */
+  expenseCount: number;
 };
 
 /** Purchase price + recorded expenses; `null` without a purchase price. */
@@ -306,11 +311,18 @@ export function costOfOwnership(
   expenses: AmountSummary
 ): CostOfOwnership | null {
   if (purchaseCents === null) return null;
+  const [purchaseSharePercent = null, expensesSharePercent = null] = wholePercentShares([
+    purchaseCents,
+    expenses.cents
+  ]);
   return {
     purchaseCents,
     expensesCents: expenses.cents,
     totalCents: purchaseCents + expenses.cents,
-    approximate: expenses.approximate
+    approximate: expenses.approximate,
+    purchaseSharePercent,
+    expensesSharePercent,
+    expenseCount: expenses.knownCount
   };
 }
 

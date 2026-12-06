@@ -2,6 +2,7 @@ import { expenseCategoryLabel, type ExpensesPageView } from "@mboard/domain";
 import { CalendarRange, ChartNoAxesCombined, ReceiptText, Wallet } from "lucide-react";
 import Link from "next/link";
 
+import { CostOfOwnershipCard } from "@/components/expenses/cost-of-ownership-card";
 import { YearlyTotalsChart, type YearBar } from "@/components/expenses/yearly-totals-chart";
 import { MetricCard } from "@/components/metric-card";
 import { PageHeader } from "@/components/page-header";
@@ -9,7 +10,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { YearFilter } from "@/components/year-filter";
 import {
   categoryHref,
-  costOfOwnershipLine,
   expenseHref,
   expenseTitle,
   expensesHref,
@@ -225,14 +225,10 @@ export default async function ExpensesPage({
                 </Card>
               ) : null}
               {view.ownership ? (
-                <Card className="min-w-0 p-4 sm:p-5" aria-labelledby="ownership-heading">
-                  <h2 id="ownership-heading" className="text-lg font-semibold">
-                    Cost of ownership
-                  </h2>
-                  <p className="mt-1 break-words text-sm" data-testid="cost-of-ownership">
-                    {costOfOwnershipLine(view.ownership)}
-                  </p>
-                </Card>
+                <CostOfOwnershipCard
+                  ownership={view.ownership}
+                  acquiredOn={view.vehicle.acquiredOn}
+                />
               ) : null}
             </>
           )}

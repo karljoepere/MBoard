@@ -10,7 +10,7 @@ import {
   type YearToDateComparison
 } from "@mboard/domain";
 
-import { fuelHref } from "./fuel-presentation";
+import { SPENDING_COLOUR, fuelHref } from "./fuel-presentation";
 import { historyHref } from "./history-presentation";
 import { APPROXIMATE_MARK, formatCalendarDate, formatEuroCents } from "./maintenance-presentation";
 
@@ -111,17 +111,23 @@ export function expenseTitle(expense: Pick<StatisticsExpense, "description" | "c
   return expense.description?.trim() || expenseCategoryLabel(expense.category);
 }
 
-/** "Purchase price €47,900.00 + recorded expenses €1,250.00 = €49,150.00". */
-export function costOfOwnershipLine(input: {
-  purchaseCents: number;
-  expensesCents: number;
-  totalCents: number;
-  approximate: boolean;
-}): string {
-  return `Purchase price ${formatEuroCents(input.purchaseCents)} + recorded expenses ${formatApproximateEuro(
-    input.expensesCents,
-    input.approximate
-  )} = ${formatApproximateEuro(input.totalCents, input.approximate)}`;
+/** Cost of ownership split: the purchase price in a neutral grey, expenses in the page accent. */
+export const PURCHASE_COLOUR = "#7A7F8A";
+export const EXPENSES_COLOUR = SPENDING_COLOUR;
+
+/**
+ * The muted line under a cost-of-ownership amount: its share and context, for example
+ * "93% · 1 Jan 2024" or "7% · 6 expenses"; without a share (a €0 total) only the context.
+ */
+export function ownershipShareLine(
+  sharePercent: number | null,
+  cents: number,
+  context: string | null
+): string | null {
+  const parts = [formatShare(sharePercent, cents), context].filter(
+    (part): part is string => part !== null
+  );
+  return parts.length ? parts.join(" · ") : null;
 }
 
 export type YearBar = {

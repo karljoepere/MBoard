@@ -49,6 +49,62 @@ async function checkWidths(page: Page, testInfo: TestInfo, label: string) {
   }
 }
 
+/** The acquisition date the seed uses: 1 January two years before the seeding year. */
+const acquired = `1 Jan ${thisYear - 2}`;
+
+async function box(locator: Locator) {
+  const value = await locator.boundingBox();
+  if (!value) throw new Error("The element has no layout box.");
+  return value;
+}
+
+/** Rows below 640 px (label left, amount right); columns side by side from 640 px. */
+async function expectOwnershipLayout(page: Page, layout: "rows" | "columns") {
+  const card = page.getByTestId("cost-of-ownership");
+  const purchase = card.getByTestId("ownership-purchase");
+  const expenses = card.getByTestId("ownership-expenses");
+  const heading = await box(card.getByRole("heading", { name: "Cost of ownership" }));
+  const since = await box(card.getByTestId("ownership-since"));
+  const purchaseBox = await box(purchase);
+  const expensesBox = await box(expenses);
+  const label = await box(purchase.getByText("Purchase price", { exact: true }));
+  const amount = await box(purchase.getByText("€20,000.00", { exact: true }));
+  if (layout === "columns") {
+    expect(Math.abs(purchaseBox.y - expensesBox.y)).toBeLessThan(2);
+    expect(expensesBox.x).toBeGreaterThan(purchaseBox.x + purchaseBox.width);
+    expect(amount.y).toBeGreaterThan(label.y);
+    expect(since.x).toBeGreaterThan(heading.x + heading.width);
+  } else {
+    expect(expensesBox.y).toBeGreaterThanOrEqual(purchaseBox.y + purchaseBox.height);
+    expect(amount.x).toBeGreaterThan(label.x + label.width);
+    expect(Math.abs(amount.x + amount.width - (purchaseBox.x + purchaseBox.width))).toBeLessThan(2);
+    expect(since.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+  }
+}
+
+async function expectCostOfOwnership(page: Page, testInfo: TestInfo) {
+  const card = page.getByTestId("cost-of-ownership");
+  await expect(card.getByTestId("ownership-since")).toHaveText(`Since ${acquired}`);
+  await expect(card.getByTestId("ownership-total")).toHaveText("≈€21,500.00");
+  await expect(card).toContainText("Purchase price and everything recorded since");
+  // 2,000,000 : 150,000 cents → 93 % and 7 % (largest remainder, sums to 100).
+  await expect(card.getByTestId("ownership-purchase")).toHaveText(
+    `Purchase price€20,000.0093% · ${acquired}`
+  );
+  await expect(card.getByTestId("ownership-expenses")).toHaveText(
+    "Recorded expenses≈€1,500.007% · 6 expenses"
+  );
+  const bar = card.getByTestId("ownership-bar");
+  await expect(bar).toHaveAttribute("aria-hidden", "true");
+  const segments = bar.locator("span");
+  await expect(segments).toHaveCount(2);
+  const [grey, blue] = [await box(segments.nth(0)), await box(segments.nth(1))];
+  // Proportional split with a 2 px gap.
+  expect(grey.width / (grey.width + blue.width)).toBeCloseTo(0.93, 1);
+  expect(Math.round(blue.x - (grey.x + grey.width))).toBe(2);
+  await expectOwnershipLayout(page, testInfo.project.name === "mobile" ? "rows" : "columns");
+}
+
 async function gotoExpenses(page: Page, url = "/statistics-expenses") {
   await openPage(page, url);
   await expect(page.getByRole("heading", { level: 1, name: "Expenses" })).toBeVisible();
@@ -153,10 +209,16 @@ test.describe("with expenses", () => {
     await expect(rows.nth(2)).toContainText(`${lastYear}`);
     await expect(rows.nth(2)).toContainText("€1,000.00");
 
-    await expect(page.getByTestId("cost-of-ownership")).toHaveText(
-      "Purchase price €20,000.00 + recorded expenses ≈€1,500.00 = ≈€21,500.00"
-    );
+    await expectCostOfOwnership(page, testInfo);
     await checkWidths(page, testInfo, "all-time");
+    // The breakdown is two columns from 640 px (also at 1024) and two rows below (also at 320).
+    const original = page.viewportSize();
+    if (original) {
+      const mobile = testInfo.project.name === "mobile";
+      await page.setViewportSize({ width: mobile ? 320 : 1024, height: original.height });
+      await expectOwnershipLayout(page, mobile ? "rows" : "columns");
+      await page.setViewportSize(original);
+    }
   });
 
   test("year chips scope the figures; the comparison, chart and ownership follow the rules", async ({

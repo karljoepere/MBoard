@@ -395,9 +395,32 @@ describe("costOfOwnership", () => {
       purchaseCents: 4_790_000,
       expensesCents: 120_000,
       totalCents: 4_910_000,
-      approximate: false
+      approximate: false,
+      // 97.56 % / 2.44 % → largest remainder gives the extra point to the purchase price.
+      purchaseSharePercent: 98,
+      expensesSharePercent: 2,
+      expenseCount: 1
     });
     expect(costOfOwnership(null, expenses)).toBeNull();
+    // The split always sums to 100 and counts only expenses whose amount is included.
+    const split = costOfOwnership(
+      2_000_000,
+      summarizeAmounts(
+        [expense({ amountCents: 150_000 }), expense({ amountCents: null })],
+        expensePeriod(null)
+      )
+    );
+    expect(split).toMatchObject({
+      totalCents: 2_150_000,
+      purchaseSharePercent: 93,
+      expensesSharePercent: 7,
+      expenseCount: 1
+    });
+    expect(costOfOwnership(0, summarizeAmounts([], expensePeriod(null)))).toMatchObject({
+      purchaseSharePercent: null,
+      expensesSharePercent: null,
+      expenseCount: 0
+    });
     expect(
       costOfOwnership(
         1_000,

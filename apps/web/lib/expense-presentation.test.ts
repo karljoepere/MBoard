@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   categoryHref,
-  costOfOwnershipLine,
+  EXPENSES_COLOUR,
   expenseCountLabel,
   expenseHref,
   expenseTitle,
   expensesHref,
   formatAmountSummary,
   formatShare,
+  ownershipShareLine,
   shareBarWidth,
   unknownAmountsLine,
   yearSlots,
@@ -77,15 +78,13 @@ describe("expense presentation", () => {
     expect(expenseTitle({ description: "Annual tax", category: "taxes_fees" })).toBe("Annual tax");
   });
 
-  it("writes the cost of ownership line", () => {
-    expect(
-      costOfOwnershipLine({
-        purchaseCents: 4_790_000,
-        expensesCents: 125_000,
-        totalCents: 4_915_000,
-        approximate: true
-      })
-    ).toBe("Purchase price €47,900.00 + recorded expenses ≈€1,250.00 = ≈€49,150.00");
+  it("writes the cost of ownership share lines", () => {
+    expect(ownershipShareLine(93, 2_000_000, "1 Jan 2024")).toBe("93% · 1 Jan 2024");
+    expect(ownershipShareLine(7, 150_000, expenseCountLabel(6))).toBe("7% · 6 expenses");
+    expect(ownershipShareLine(0, 1, expenseCountLabel(1))).toBe("<1% · 1 expense");
+    expect(ownershipShareLine(100, 2_000_000, null)).toBe("100%");
+    expect(ownershipShareLine(null, 0, null)).toBeNull();
+    expect(EXPENSES_COLOUR).toBe("#67B9EC");
   });
 
   it("keeps gap years on the axis without a value", () => {
