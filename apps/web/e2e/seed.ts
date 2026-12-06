@@ -1,5 +1,6 @@
 import {
   BmwConnectionRepository,
+  FuelRepository,
   GarageRepository,
   MaintenanceRepository,
   OdometerRepository,
@@ -794,6 +795,124 @@ async function seedFuelFixtures() {
   }
 }
 
+const m8Accounts = (["desktop", "mobile"] as const).map((project) => ({
+  email: `e2e-m8-${project}@example.invalid`,
+  emptyEmail: `e2e-m8-empty-${project}@example.invalid`
+}));
+
+/**
+ * M8 (expenses.spec.ts): one owner per project with a car acquired on 1 Jan two years ago for
+ * €20,000.00 and synthetic expenses in the current and the previous Europe/Tallinn year (dates are
+ * relative to the seeding day, so the current-year chip always exists): a refuel (€80.00), an
+ * approximate oil service (≈€250.00), a service event with a €120.00 inspection and €50.00
+ * detailing this year; €400.00 insurance, €600.00 brake repair and an unknown parking fee last
+ * year. A second owner's car has no expenses (empty state). Every amount and name is synthetic.
+ */
+async function seedExpenseFixtures() {
+  const garage = new GarageRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  const fuel = new FuelRepository(database.db);
+  const year = Number(localCalendarDate(new Date()).slice(0, 4));
+  const thisYear = `${year}-01-01`;
+  for (const account of m8Accounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const car = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M8 car",
+      fuelType: "gasoline",
+      preferredFuelGrade: "98",
+      acquiredOn: `${year - 2}-01-01`,
+      acquisitionPriceEurCents: 2_000_000
+    });
+    const refuel = await fuel.createRefuel(ownerId, car.id, {
+      station: { kind: "new", chain: "neste", location: "Synthetic M8 Road" },
+      // 00:30 on 1 January in Tallinn (UTC+2 in winter).
+      refuelledAt: new Date(Date.UTC(year - 1, 11, 31, 22, 30)),
+      grade: "98",
+      litres: 40,
+      totalCents: 8_000,
+      idempotencyKey: randomUUID()
+    });
+    if (!refuel.ok) throw new Error("Synthetic M8 refuel could not be created.");
+    const event = await maintenance.createEvent(ownerId, car.id, {
+      ownershipScope: "owner",
+      occurredOn: thisYear,
+      occurredOnLatest: null,
+      odometerKm: null,
+      odometerPrecision: null,
+      coverage: "none",
+      source: "app",
+      sourceReference: null,
+      performer: "Synthetic M8 Garage",
+      notes: null,
+      workItems: [{ description: "Synthetic M8 inspection", scheduleId: null, performed: true }],
+      idempotencyKey: randomUUID(),
+      expense: {
+        category: "maintenance",
+        amountCents: 12_000,
+        amountPrecision: "exact",
+        description: "Synthetic M8 inspection"
+      }
+    });
+    if (!event.ok) throw new Error("Synthetic M8 service event could not be created.");
+    const expenses = [
+      {
+        occurredOn: thisYear,
+        category: "maintenance",
+        amountCents: 25_000,
+        approximate: true,
+        description: "Synthetic M8 oil service"
+      },
+      {
+        occurredOn: thisYear,
+        category: "detailing",
+        amountCents: 5_000,
+        approximate: false,
+        description: "Synthetic M8 wash"
+      },
+      {
+        occurredOn: `${year - 1}-01-01`,
+        category: "insurance",
+        amountCents: 40_000,
+        approximate: false,
+        description: "Synthetic M8 insurance"
+      },
+      {
+        occurredOn: `${year - 1}-12-31`,
+        category: "repairs",
+        amountCents: 60_000,
+        approximate: false,
+        description: "Synthetic M8 brake repair"
+      },
+      {
+        occurredOn: `${year - 1}-06-15`,
+        category: "taxes_fees",
+        amountCents: null,
+        approximate: false,
+        description: "Synthetic M8 parking fee"
+      }
+    ] as const;
+    for (const entry of expenses) {
+      const created = await maintenance.createExpense(ownerId, car.id, {
+        occurredOn: entry.occurredOn,
+        occurredOnLatest: null,
+        category: entry.category,
+        amountCents: entry.amountCents,
+        amountPrecision: entry.approximate ? "approximate" : "exact",
+        description: entry.description,
+        eventId: null,
+        tireSetId: null,
+        source: "app",
+        sourceReference: null,
+        idempotencyKey: randomUUID()
+      });
+      if (!created.ok) throw new Error("Synthetic M8 expense could not be created.");
+    }
+    const emptyOwnerId = await createVerifiedUser(account.emptyEmail);
+    await garage.create(emptyOwnerId, { ...syntheticVehicle, model: "Synthetic M8 empty car" });
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -835,6 +954,7 @@ async function main() {
     await seedUiPolishFixtures();
     await seedTireFixtures();
     await seedFuelFixtures();
+    await seedExpenseFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

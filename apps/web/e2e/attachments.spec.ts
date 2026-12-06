@@ -55,7 +55,6 @@ async function captureWidths(page: Page, testInfo: TestInfo, name: string) {
 test("uploads a PDF and a JPEG to an event, views and downloads them, shares one and removes with confirmation", async ({
   page
 }, testInfo) => {
-  test.setTimeout(120_000);
   await signIn(page, accountEmail("m5b-attachments", testInfo));
   const section = await openEvent(page);
   await expect(section.getByText("No files attached yet.")).toBeVisible();
@@ -195,7 +194,6 @@ test("uploads a PDF and a JPEG to an event, views and downloads them, shares one
 });
 
 test("explains wrong types, over-size files and a full quota", async ({ page }, testInfo) => {
-  test.setTimeout(120_000);
   await signIn(page, accountEmail("m5b-messages", testInfo));
   const section = await openEvent(page);
   const picker = section.getByLabel("Attach file to this service event");

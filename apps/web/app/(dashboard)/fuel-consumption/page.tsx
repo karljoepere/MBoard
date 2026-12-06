@@ -14,6 +14,7 @@ import { RefuelList, type RefuelRow } from "@/components/fuel/refuel-list";
 import { MetricCard } from "@/components/metric-card";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
+import { YearFilter } from "@/components/year-filter";
 import { refuelFormProps } from "@/lib/fuel-context";
 import {
   formatEuroCents,
@@ -21,8 +22,7 @@ import {
   formatPricePerLitre,
   fuelHref,
   fuelStationName,
-  refuelCountLabel,
-  yearFilterOptions
+  refuelCountLabel
 } from "@/lib/fuel-presentation";
 import { parseYear } from "@/lib/server/fuel-validation";
 import { requirePrincipal } from "@/lib/server/session";
@@ -32,33 +32,6 @@ import { cn } from "@/lib/utils";
 const TITLE = "Fuel";
 const DESCRIPTION =
   "Your refuels: what you paid, where and for which grade. The price per litre is derived from litres and the total.";
-
-function YearFilter({ years, year }: { years: number[]; year: number | null }) {
-  return (
-    <nav aria-label="Year" className="mb-4" data-testid="fuel-year-filter">
-      <ul className="flex flex-wrap gap-2">
-        {yearFilterOptions(years).map((option) => {
-          const value = option.value === "" ? null : Number(option.value);
-          const active = value === year;
-          return (
-            <li key={option.value || "all"}>
-              <Link
-                href={fuelHref(value)}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "inline-flex min-h-11 items-center rounded-xl border border-border px-3 text-sm font-medium tabular-nums hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active && "border-accent bg-accent/10 text-foreground"
-                )}
-              >
-                {option.label}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
-  );
-}
 
 function Summary({ view }: { view: FuelPageView }) {
   const { summary } = view;
@@ -235,7 +208,12 @@ export default async function FuelPage({
         ) : null
       ) : (
         <>
-          <YearFilter years={view.years} year={view.year} />
+          <YearFilter
+            years={view.years}
+            year={view.year}
+            href={fuelHref}
+            testId="fuel-year-filter"
+          />
           {view.summary.count === 0 ? (
             <Card data-testid="fuel-empty-year">
               <CardContent className="p-5 text-sm text-muted">

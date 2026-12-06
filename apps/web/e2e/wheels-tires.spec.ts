@@ -109,7 +109,6 @@ async function fillSize(group: Locator, width: string, aspect: string, rim: stri
 test("adds wheels, a staggered set and a square set with new wheels inline", async ({
   page
 }, testInfo) => {
-  test.setTimeout(120_000);
   await gotoWheelsTires(page);
   await expect(page.getByTestId("no-current-setup")).toContainText(
     "No tire set is recorded on the car."
@@ -297,7 +296,6 @@ async function expectCurrentSetupLayout(page: Page, testInfo: TestInfo) {
 test("mounts a set first, then switches with a fitting cost recorded as an expense", async ({
   page
 }, testInfo) => {
-  test.setTimeout(120_000);
   await gotoWheelsTires(page);
 
   // First mount: no set on the car, so there is no removal step.
@@ -380,7 +378,6 @@ test("mounts a set first, then switches with a fitting cost recorded as an expen
 test("archives a stored set, changes wheels and links an expense to the set", async ({
   page
 }, testInfo) => {
-  test.setTimeout(120_000);
   await gotoWheelsTires(page);
   // Archive the stored winter set from its detail.
   await page.getByRole("link", { name: "Synthetic Winter Grip, Stored" }).click();
@@ -475,7 +472,6 @@ test("archives a stored set, changes wheels and links an expense to the set", as
 test("Overview shows the Fuel and Current tire setup cards and the Tire switch quick action", async ({
   page
 }, testInfo) => {
-  test.setTimeout(90_000);
   await openPage(page, "/");
   const cards = page.getByTestId("primary-metrics").locator(":scope > section");
   // Odometer, Fuel, Current tire setup and (with a battery value) 12 V battery.
@@ -543,7 +539,6 @@ test("Overview shows the Fuel and Current tire setup cards and the Tire switch q
 });
 
 test("archives a stored set together with its wheels in one step", async ({ page }, testInfo) => {
-  test.setTimeout(120_000);
   await gotoWheelsTires(page);
   // A stored set on new wheels of its own.
   await page.getByRole("button", { name: "Add wheels" }).click();

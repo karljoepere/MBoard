@@ -9,7 +9,8 @@ const routes = [
   ["/wheels-tires", "Wheels & Tires"],
   // M7: the page title and the navigation label are "Fuel" (route unchanged).
   ["/fuel-consumption", "Fuel"],
-  ["/statistics-expenses", "Statistics & Expenses"],
+  // M8: the page title and the navigation label are "Expenses" (route unchanged).
+  ["/statistics-expenses", "Expenses"],
   ["/modifications", "Modifications"],
   ["/track-days", "Track Days"],
   ["/factory-specification", "Factory Specification"],
