@@ -1,30 +1,7 @@
 import { modificationCategoryLabel, type ModificationCategory } from "@mboard/domain";
-import {
-  Armchair,
-  ArrowUpDown,
-  Car,
-  CircleDot,
-  Cpu,
-  Disc,
-  Filter,
-  Wind,
-  Wrench,
-  type LucideIcon
-} from "lucide-react";
 
+import { MODIFICATION_CATEGORY_ICONS } from "@/components/icons/modification-icons";
 import { cn } from "@/lib/utils";
-
-const CATEGORY_ICONS: Record<ModificationCategory, LucideIcon> = {
-  exhaust: Wind,
-  suspension: ArrowUpDown,
-  brakes: Disc,
-  intake_engine: Filter,
-  wheels_hubs: CircleDot,
-  exterior: Car,
-  interior: Armchair,
-  electronics_coding: Cpu,
-  other: Wrench
-};
 
 /** The category icon; the category label is its accessible name and tooltip. */
 export function ModificationCategoryIcon({
@@ -34,7 +11,7 @@ export function ModificationCategoryIcon({
   category: ModificationCategory;
   className?: string;
 }) {
-  const Icon = CATEGORY_ICONS[category];
+  const Icon = MODIFICATION_CATEGORY_ICONS[category];
   const label = modificationCategoryLabel(category);
   return (
     <span

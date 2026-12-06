@@ -177,13 +177,6 @@ export default async function ModificationsPage({
               Record parts fitted to the car, including those that came with it. Link their expenses
               from the expense form to see what each one cost.
             </p>
-            <ModificationLauncher
-              vehicleId={vehicle.id}
-              today={view.today}
-              label="Add modification"
-              variant="outline"
-              size="sm"
-            />
           </CardContent>
         </Card>
       ) : (

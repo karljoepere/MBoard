@@ -109,7 +109,11 @@ test("empty state, then add a modification with custom fields and month precisio
   await gotoModifications(page);
   const empty = page.getByTestId("modifications-empty");
   await expect(empty).toContainText("No modifications yet.");
+  await expect(empty).toContainText("Record parts fitted to the car");
   await expect(page.getByTestId("modification-filters")).toHaveCount(0);
+  // Exactly one Add button: the header's (the empty card has none of its own).
+  await expect(page.getByRole("button", { name: "Add modification" })).toHaveCount(1);
+  await expect(empty.getByRole("button")).toHaveCount(0);
   await checkWidths(page, testInfo, "empty");
 
   // Escape closes the dialog and focus returns to the trigger.
@@ -126,8 +130,7 @@ test("empty state, then add a modification with custom fields and month precisio
   await expect(add).toBeHidden();
   await expect(header).toBeFocused();
 
-  // Add from the empty state.
-  await empty.getByRole("button", { name: "Add modification" }).click();
+  await header.click();
   await expect(add).toBeVisible();
   await add.getByRole("textbox", { name: /^Name/ }).fill("Synthetic cat-back exhaust");
   await add.getByLabel("Category").selectOption({ label: "Exhaust" });
@@ -165,6 +168,14 @@ test("empty state, then add a modification with custom fields and month precisio
   );
   await expect(page.getByRole("link", { name: "Removed (0)" })).toBeVisible();
   await expect(page.getByRole("link", { name: "All (1)" })).toBeVisible();
+  // An empty chip is one line of text; the header button stays the only Add button.
+  await page.getByRole("link", { name: "Removed (0)" }).click();
+  await expect(page).toHaveURL(/status=removed/);
+  await expect(page.getByTestId("modifications-filter-empty")).toHaveText(
+    "No removed modifications."
+  );
+  await expect(page.getByRole("button", { name: "Add modification" })).toHaveCount(1);
+  await gotoModifications(page);
 
   await openDetail(page, "Synthetic cat-back exhaust");
   const detail = page.getByTestId("modification-detail");
@@ -275,6 +286,7 @@ test("mark as removed moves the modification to the Removed chip", async ({ page
   await expect(page.getByTestId("modifications-filter-empty")).toHaveText(
     "No installed modifications."
   );
+  await expect(page.getByRole("button", { name: "Add modification" })).toHaveCount(1);
   await page.getByRole("link", { name: "Removed (1)" }).click();
   await expect(page).toHaveURL(/status=removed/);
   await expect(row(page, "Synthetic cat-back exhaust").getByTestId("removed-label")).toHaveText(
@@ -449,4 +461,57 @@ test("refuses forged and cross-tenant modification identifiers through the API",
     (await anonymous.request.get(`/api/v1/vehicles/${vehicleId}/modifications`)).status()
   ).toBe(401);
   await anonymous.close();
+});
+
+test("each category shows its icon with the label as name and tooltip", async ({
+  page
+}, testInfo) => {
+  // One synthetic modification for each category but Exhaust (the removed exhaust is already
+  // there), so the All chip lists all nine category icons for the review screenshots.
+  await gotoModifications(page);
+  const origin = new URL(page.url()).origin;
+  const vehicles = await page.request.get("/api/v1/vehicles");
+  const vehicleId = ((await vehicles.json()) as { data: Array<{ id: string }> }).data[0]?.id ?? "";
+  const categories = [
+    ["suspension", "Suspension"],
+    ["brakes", "Brakes"],
+    ["intake_engine", "Intake and engine"],
+    ["wheels_hubs", "Wheels and hubs"],
+    ["exterior", "Exterior"],
+    ["interior", "Interior"],
+    ["electronics_coding", "Electronics and coding"],
+    ["other", "Other"]
+  ] as const;
+  for (const [category, label] of categories) {
+    const created = await page.request.post(`/api/v1/vehicles/${vehicleId}/modifications`, {
+      headers: { origin, "content-type": "application/json" },
+      data: {
+        name: `Synthetic ${label.toLowerCase()} part`,
+        category,
+        brand: null,
+        partNumber: null,
+        url: null,
+        notes: null,
+        status: "installed",
+        fittedBeforeOwnership: false,
+        installed: { on: null, precision: null, km: null, kmPrecision: null },
+        removed: { on: null, precision: null, km: null, kmPrecision: null },
+        originalPartKept: null,
+        customFields: [],
+        idempotencyKey: crypto.randomUUID()
+      }
+    });
+    expect(created.status(), category).toBe(201);
+  }
+
+  await gotoModifications(page, "?status=all");
+  const list = page.getByTestId("modifications-list");
+  await expect(list.getByTestId("modification-category-icon")).toHaveCount(9);
+  for (const label of ["Exhaust", ...categories.map(([, label]) => label)]) {
+    const icon = list.getByRole("img", { name: label, exact: true });
+    await expect(icon, label).toHaveCount(1);
+    await expect(icon, label).toHaveAttribute("title", label);
+    await expect(icon.locator("svg"), label).toHaveAttribute("aria-hidden", "true");
+  }
+  await checkWidths(page, testInfo, "list-categories");
 });
