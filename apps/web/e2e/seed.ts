@@ -3,6 +3,7 @@ import {
   FuelRepository,
   GarageRepository,
   MaintenanceRepository,
+  ModificationRepository,
   OdometerRepository,
   TelemetryRepository,
   TireRepository,
@@ -477,6 +478,7 @@ async function seedProvenanceFixtures() {
       description: "Synthetic tyre set",
       eventId: null,
       tireSetId: null,
+      modificationId: null,
       source: "owner_record",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -576,6 +578,7 @@ async function seedM5dRecords(ownerId: string, vehicleId: string) {
       description: `Synthetic expense ${index + 1}`,
       eventId: null,
       tireSetId: null,
+      modificationId: null,
       source: "app",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -787,6 +790,7 @@ async function seedFuelFixtures() {
       description: "Synthetic canister fuel",
       eventId: null,
       tireSetId: null,
+      modificationId: null,
       source: "owner_record",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -902,6 +906,7 @@ async function seedExpenseFixtures() {
         description: entry.description,
         eventId: null,
         tireSetId: null,
+        modificationId: null,
         source: "app",
         sourceReference: null,
         idempotencyKey: randomUUID()
@@ -910,6 +915,57 @@ async function seedExpenseFixtures() {
     }
     const emptyOwnerId = await createVerifiedUser(account.emptyEmail);
     await garage.create(emptyOwnerId, { ...syntheticVehicle, model: "Synthetic M8 empty car" });
+  }
+}
+
+const m9Accounts = (["desktop", "mobile"] as const).map((project) => ({
+  email: `e2e-m9-${project}@example.invalid`,
+  otherEmail: `e2e-m9-other-${project}@example.invalid`
+}));
+
+/**
+ * M9 (modifications.spec.ts): one owner per project with a car acquired on 8 Jul 2024 at 60,000 km
+ * and no modifications yet (the spec adds them), and a second owner with one installed
+ * modification for the cross-tenant checks. Every name and value is synthetic.
+ */
+async function seedModificationFixtures() {
+  const garage = new GarageRepository(database.db);
+  const modifications = new ModificationRepository(database.db);
+  for (const account of m9Accounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const car = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M9 car",
+      acquiredOn: "2024-07-08",
+      acquisitionKm: 60_000
+    });
+    await new OdometerRepository(database.db).addManual({
+      ownerId,
+      vehicleId: car.id,
+      km: 68_000,
+      measuredAt: new Date("2025-06-20T10:00:00Z")
+    });
+    const otherOwnerId = await createVerifiedUser(account.otherEmail);
+    const otherCar = await garage.create(otherOwnerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M9 other car"
+    });
+    const created = await modifications.create(otherOwnerId, otherCar.id, {
+      name: "Synthetic other intake",
+      category: "intake_engine",
+      brand: null,
+      partNumber: null,
+      url: null,
+      notes: null,
+      status: "installed",
+      fittedBeforeOwnership: false,
+      installed: { on: null, precision: null, km: null, kmPrecision: null },
+      removed: { on: null, precision: null, km: null, kmPrecision: null },
+      originalPartKept: null,
+      customFields: [],
+      idempotencyKey: randomUUID()
+    });
+    if (!created.ok) throw new Error("Synthetic M9 modification could not be created.");
   }
 }
 
@@ -955,6 +1011,7 @@ async function main() {
     await seedTireFixtures();
     await seedFuelFixtures();
     await seedExpenseFixtures();
+    await seedModificationFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

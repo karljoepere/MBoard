@@ -23,6 +23,8 @@ export function accountEmail(
     | "m7"
     | "m8"
     | "m8-empty"
+    | "m9"
+    | "m9-other"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"

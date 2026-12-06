@@ -18,6 +18,7 @@ import {
   ExpenseForm,
   ScheduleForm,
   type EventChoice,
+  type ModificationOption,
   type TireSetOption
 } from "@/components/maintenance/record-forms";
 import { Button } from "@/components/ui/button";
@@ -185,6 +186,7 @@ export function ExpenseLauncher({
   today,
   events,
   tireSets,
+  modifications,
   initial,
   label = "Add expense",
   variant,
@@ -195,6 +197,7 @@ export function ExpenseLauncher({
   today: string;
   events: EventChoice[];
   tireSets?: TireSetOption[];
+  modifications?: ModificationOption[];
   initial?: { id?: string; draft: ExpenseDraft };
   label?: string;
   variant?: ButtonVariant;
@@ -216,6 +219,7 @@ export function ExpenseLauncher({
           today={today}
           events={events}
           {...(tireSets ? { tireSets } : {})}
+          {...(modifications ? { modifications } : {})}
           {...(initial ? { initial } : {})}
           onSaved={onSaved}
         />

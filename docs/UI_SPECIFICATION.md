@@ -114,9 +114,38 @@ Implemented in Milestone 8 as a simple Expenses page (owner decisions of 5 Dec 2
 Original catalogue text (superseded where it conflicts with the above): Overview, Mileage & Activity, Expenses, Ownership Costs. One shared period selector this month/year/last 12 months/my ownership/all time/custom. Mileage month/year, daily heatmap unknown vs 0, seasonal comparison, cost category breakdown, avg monthly, recorded cost/km and fuel/km only for matching covered periods. Running vs recorded costs vs optional TCO depreciation; acquisition price not counted as current running expense. No AI insights or reports tab needed; PDF export elsewhere. Demo numbers only. Previous owners' costs excluded from personal view. No misleading lifetime fuel consumption or ownership.
 
 ## 07 Modifications
-Installed/All/history or removed status filter; planned view if present reads Action Items, not separate wishlist. No separate Configuration tab, weight-change estimate, Stage 0, estimated performance; show S55 and Stock only if known; show stage only if documented. Common structured fields plus editable optional category suggestions/custom key-value fields. Costs, notes, part numbers, URL, original part retained flag, documents/photos optional after details; record install/removal/replacement. Current tire usage stays tire module, wheel-related upgrades may reference tire setup rather than duplicate costs. No separate alignment report. No fake costs/dates/stock parts photos.
+Implemented in Milestone 9 (owner decisions of 6 Dec 2026, ADR-021). One record per part or change; its cost is derived from the expenses linked to it and is never typed in.
+
+- **Header:** title, description and "Add modification" (the Wheels & Tires layout: full width below 1024 px, content width from 1024 px). `?add=modification` opens the form directly. Without a vehicle: the Settings prompt.
+- **Empty state:** "No modifications yet." with a short explanation; no chips and no second button (the header's "Add modification" is the only one; M9 follow-up). A chip without records is one line of text.
+- **Chips:** Installed (default), Removed and All with counts, as links (`?status=removed`, `?status=all`); "Removed (0)" is still shown. A chip without records says "No installed modifications." or "No removed modifications."
+- **Rows:** compact rows on one card with light dividers, each a link to the detail. The category icon (M9 follow-up, owner-approved previews of 6 Dec 2026: Exhaust two tailpipes seen from behind, Suspension a coil spring, Brakes a drilled disc with a caliper, Intake and engine Lucide `Engine`, Wheels and hubs the M6 tire icon, Exterior `Car`, Interior a three-spoke steering wheel, Electronics and coding `Cpu`, Other `Wrench`) has the category label as accessible name and tooltip. Exhaust, Suspension, Brakes and Interior are custom-drawn on Lucide's grid like the tire icon (`components/icons/modification-icons.ts`; see DESIGN_SYSTEM). The name has a muted second line with the category, brand and installed label ("15 Jul 2024", "Jul 2024", "Before 8 Jul 2024" or "Came with the car" when fitted before ownership, nothing when unknown). Removed rows add "Removed 3 Mar 2025" ("Removed" without a date). On the right: the derived cost ("€3,050.00" / "2 expenses", "≈" when any amount is approximate, "1 amount unknown" counted, never €0), or "No linked expenses" / "Came with the car".
+- **Order:** Installed = newest installed date first, then undated, then fitted before ownership; Removed = newest removal date first; All = installed, then removed.
+- **Detail** (`?mod=<id>`, replaces the page content, "Back to Modifications" keeps the chip):
+  - Header and actions: icon, name and status ("Installed" / "Removed Jan 2026"). Actions are Edit, Mark as removed (installed only) and Delete (only without linked expenses and files, confirmed). Otherwise a note says "Linked expenses or files keep this record." and suggests marking it as removed.
+  - Details: category, brand, part number, link (hostname shown, new tab, `rel="noopener noreferrer"`), and original part kept Yes/No (hidden when unknown).
+  - Installed and Removed: date and km ("≈68,500 km").
+  - Custom fields (hidden when empty).
+  - Costs: the total "€3,050.00 (2 expenses)" and the linked expenses (description or category, date, category, amount; each opens its History entry).
+  - Notes, and Photos and documents (the M5b attachments section; images and PDFs).
+- **Add/Edit form** (dialog; full-height sheet on phones):
+  - Name, Category, Brand, Part number and Link.
+  - "Fitted before I bought it", which hides the installation date and km. Otherwise the Installed date has "Only the month is known" and the km About/Exactly with the nearest-reading line.
+  - Original part kept: Unknown (default), Yes or No.
+  - Custom fields: "Add field" rows of label, value and Remove, up to 10.
+  - Notes.
+  - Status and the removal date and km appear only when editing a removed modification; choosing Installed clears them.
+  - Hints instead of example placeholders. Focus returns to the trigger when the dialog closes.
+- **Mark as removed** (dialog): an optional removal date (exact or month), an optional km and an optional note appended to the notes after a blank line.
+- **Expense form:** "More details" has a "Modification" select below "Tire set" (installed modifications, then a "Removed" group), hidden for Fuel. Choosing a modification clears the tire set and vice versa, with the hint "An expense can belong to a tire set or a modification, not both."
+- No horizontal overflow at 320 px; keyboard-usable.
+- Not built (ADR-021): planned modifications or a wishlist (they stay Maintenance tasks), install/removal History entries, `replaced_by` chains, expense splits, Overview or Expenses cards, "Modification: …" links on History rows, and a factory-versus-current comparison (M10).
+
+Original catalogue text (superseded where it conflicts with the above): Installed/All/history or removed status filter; planned view if present reads Action Items, not separate wishlist. No separate Configuration tab, weight-change estimate, Stage 0, estimated performance; show S55 and Stock only if known; show stage only if documented. Common structured fields plus editable optional category suggestions/custom key-value fields. Costs, notes, part numbers, URL, original part retained flag, documents/photos optional after details; record install/removal/replacement. Current tire usage stays tire module, wheel-related upgrades may reference tire setup rather than duplicate costs. No separate alignment report. No fake costs/dates/stock parts photos.
 
 ## 08 Track Days
+Owner decision of 6 Dec 2026 (ADR-021): Track Days is a separate later milestone; nothing is built in Milestone 9 and the page stays a placeholder. The catalogue text below remains the starting point for its own specification.
+
 Overview, Events, Circuits; optional setup detail within event; no separate GPS/live laps system. Date/circuit required; optional actual track km, laps, best lap, configuration, conditions, fee, additional expenses, notes, historical setup snapshot, attachments/external video link. No timing data -> show Not recorded, not zero. User supplies lap time/report manually; no requirement to have times, track operator timing availability varies. Compare same layout only; Porsche Ring/auto24 Ring aliases same circuit. Circuit silhouette from licensed/authorized asset or user upload; fallback flag icon, no inaccurate generated geometry. Exact asset source unresolved. No automatic track timing, no made-up maps/lap stats, no estimated tire wear costs. Link real expenses once and track km subset of tire km. Post-track Action Items optional.
 
 ## 09 Factory Specification

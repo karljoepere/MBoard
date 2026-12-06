@@ -489,6 +489,7 @@ export function importedExpenseInput(
     description: expense.description,
     eventId,
     tireSetId: null,
+    modificationId: null,
     source: expense.source,
     sourceReference: expense.sourceReference,
     idempotencyKey

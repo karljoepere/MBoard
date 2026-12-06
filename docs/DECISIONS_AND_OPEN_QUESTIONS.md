@@ -129,6 +129,29 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 9 decisions (owner-approved, 6 Dec 2026)
+
+See ADR-021 for the full record.
+
+- **Track Days split out.** Track Days becomes a separate later milestone; nothing is built for it in M9 and M10–M12 keep their numbers. Reason: circuits, layouts, events, setups and optional timing are a separate domain with open questions (map assets, timing), and bundling them would delay modifications.
+- **Fixed categories plus custom fields.** Exhaust, Suspension, Brakes, Intake and engine, Wheels and hubs, Exterior, Interior, Electronics and coding, Other. Reason: stable filtering and icons and no near-duplicate categories; up to 10 label/value custom fields carry the specifics.
+- **One record per purchase; no expense splits.** An expense links to at most one modification and a modification's cost is the sum of its linked expenses. Reason: expense rows stay the only financial truth; nothing is typed twice or allocated.
+- **Wheel sets and spacers stay in Wheels & Tires.** Hub-level changes are modifications, possibly without a linked cost. Reason: one source of truth for wheels, spacers and tire distance (ADR-018).
+- **Photos and PDFs on modifications.** Reason: fitting photos, invoices and instructions belong with the part; the M5b attachments model is reused.
+- **Any non-fuel expense can link to a modification.** Reason: purchases may be categorized as Modifications, Repairs or anything else; fuel is recorded through refuels and never belongs to a part. An expense belongs to a tire set or a modification, not both (database CHECK).
+- **Planned modifications stay Maintenance tasks.** No wishlist, planned status or task-to-modification link. Reason: one place for things still to do.
+- **Placeholder removed.** The Modifications placeholder is replaced by the real page; the Track Days placeholder names a separate later milestone.
+
+### Deferred (recorded, not scheduled)
+
+- Track Days (its own milestone).
+- Planned modifications and a task-to-modification link — planned work stays a Maintenance task.
+- Install/removal entries in History — History lists events and expenses; a modification's linked expenses already appear there.
+- `replaced_by` and install/remove event links — a replacement is one record removed and another added; no current need for a structured chain.
+- Expense splits across records — one expense per payment stays the rule.
+- A Modifications card on Overview or Expenses, and "Modification: …" links on History rows — not needed for the first version.
+- A factory-versus-current comparison — with M10 Factory Specification.
+
 ## Milestone 8 decisions (owner-approved, 5 Dec 2026)
 
 - **Scope.** A simple Expenses page built only from reliable data (ADR-020): year chips, Total spent with the current-year comparison, Average per month, expense count, category bars, biggest expenses, a per-year chart (All time) and the cost of ownership line (All time, with a purchase price). Route `/statistics-expenses` kept; title and navigation label "Expenses".

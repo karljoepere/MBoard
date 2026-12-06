@@ -22,6 +22,15 @@ const MAINTENANCE_ERRORS: Record<MaintenanceErrorCode, { status: number; message
     status: 400,
     message: "The tire set is not available for this vehicle."
   },
+  invalid_modification: {
+    status: 400,
+    message:
+      "The modification is not available for this vehicle, or the expense is a fuel expense (fuel cannot belong to a modification)."
+  },
+  expense_link_conflict: {
+    status: 400,
+    message: "An expense can belong to a tire set or a modification, not both."
+  },
   duplicate_active_schedule: {
     status: 409,
     message: "This vehicle already has an active schedule for that maintenance type."

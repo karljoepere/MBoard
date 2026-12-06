@@ -525,6 +525,7 @@ describe("expenses and action items", () => {
       description: "Synthetic insurer",
       eventId: null,
       tireSetId: null,
+      modificationId: null,
       source: "app",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -544,7 +545,8 @@ describe("expenses and action items", () => {
         amountPrecision: "exact",
         description: null,
         eventId: null,
-        tireSetId: null
+        tireSetId: null,
+        modificationId: null
       })
     ).toMatchObject({ ok: true, value: { amountCents: 0 } });
     const history = await service.history(principal(ownerA), vehicleA, {
@@ -735,6 +737,7 @@ describe("tenant isolation for maintenance and history", () => {
         description: null,
         eventId,
         tireSetId: null,
+        modificationId: null,
         source: "app",
         sourceReference: null,
         idempotencyKey: randomUUID()
@@ -1184,6 +1187,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
       amountPrecision: "exact" as const,
       description: null,
       tireSetId: null,
+      modificationId: null,
       source: "app" as const,
       sourceReference: null
     };
@@ -1193,6 +1197,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
         ...expenseInput,
         eventId: previousId,
         tireSetId: null,
+        modificationId: null,
         idempotencyKey: randomUUID()
       })
     ).toEqual({ ok: false, error: "previous_owner_costs" });
@@ -1201,6 +1206,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
       ...expenseInput,
       eventId: null,
       tireSetId: null,
+      modificationId: null,
       idempotencyKey: randomUUID()
     });
     if (!standalone.ok) throw new Error("fixture failed");
@@ -1208,7 +1214,8 @@ describe("M5c provenance, precision and previous-owner rules", () => {
       await service.updateExpense(principal(ownerA), m5cVehicle, standalone.value.record.id, {
         ...expenseInput,
         eventId: previousId,
-        tireSetId: null
+        tireSetId: null,
+        modificationId: null
       })
     ).toEqual({ ok: false, error: "previous_owner_costs" });
     // An event with an expense cannot become a previous owner's.
@@ -1216,6 +1223,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
       ...expenseInput,
       eventId: ownerId,
       tireSetId: null,
+      modificationId: null,
       idempotencyKey: randomUUID()
     });
     expect(linked.ok).toBe(true);
@@ -1323,6 +1331,7 @@ describe("M5c provenance, precision and previous-owner rules", () => {
         description: null,
         eventId: null,
         tireSetId: null,
+        modificationId: null,
         source: "app",
         sourceReference: null,
         idempotencyKey: randomUUID()

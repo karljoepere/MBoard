@@ -122,6 +122,7 @@ function standaloneFuelExpense(overrides: Partial<ExpenseCreateInput> = {}): Exp
     description: "Synthetic canister",
     eventId: null,
     tireSetId: null,
+    modificationId: null,
     source: "app",
     sourceReference: null,
     idempotencyKey: randomUUID(),

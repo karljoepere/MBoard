@@ -35,6 +35,9 @@ export type EventChoice = { id: string; label: string };
 /** M6: a tire set an expense can belong to (non-archived first, then archived). */
 export type TireSetOption = { id: string; name: string; archived: boolean };
 
+/** M9: a modification an expense can belong to (installed first, then removed). */
+export type ModificationOption = { id: string; name: string; status: "installed" | "removed" };
+
 // ---------------------------------------------------------------------------------------------
 // Expense
 
@@ -43,6 +46,7 @@ export function ExpenseForm({
   today,
   events,
   tireSets = [],
+  modifications = [],
   initial,
   onSaved
 }: {
@@ -51,6 +55,8 @@ export function ExpenseForm({
   events: EventChoice[];
   /** The vehicle's tire sets for the optional "Tire set" choice (M6). */
   tireSets?: TireSetOption[];
+  /** The vehicle's modifications for the optional "Modification" choice (M9). */
+  modifications?: ModificationOption[];
   /** Edit an existing expense, or preset a linked event for a new one. */
   initial?: { id?: string; draft: ExpenseDraft };
   onSaved: (message: string) => void;
@@ -66,7 +72,8 @@ export function ExpenseForm({
       amountApproximate: false,
       description: "",
       eventId: "",
-      tireSetId: ""
+      tireSetId: "",
+      modificationId: ""
     }
   );
   const [state, setState] = useState<MutationState>({ kind: "idle" });
@@ -81,7 +88,8 @@ export function ExpenseForm({
     [
       draft.dateApproximate ? "Approximate date" : null,
       draft.amountApproximate ? "Approximate amount" : null,
-      draft.tireSetId !== "" ? "Tire set" : null
+      draft.tireSetId !== "" ? "Tire set" : null,
+      draft.modificationId !== "" && draft.category !== "fuel" ? "Modification" : null
     ]
       .filter(Boolean)
       .join(", ") || null;
@@ -135,9 +143,15 @@ export function ExpenseForm({
           <select
             className={fieldClassName}
             value={draft.category}
-            onChange={(event) =>
-              setDraft({ ...draft, category: event.target.value as ExpenseCategory })
-            }
+            onChange={(event) => {
+              const category = event.target.value as ExpenseCategory;
+              // Fuel never belongs to a modification.
+              setDraft({
+                ...draft,
+                category,
+                modificationId: category === "fuel" ? "" : draft.modificationId
+              });
+            }}
           >
             {categoryChoices.map((category) => (
               <option key={category.key} value={category.key}>
@@ -221,7 +235,14 @@ export function ExpenseForm({
             name="tireSetId"
             value={draft.tireSetId}
             aria-describedby="expense-tire-set-hint"
-            onChange={(event) => setDraft({ ...draft, tireSetId: event.target.value })}
+            onChange={(event) =>
+              setDraft({
+                ...draft,
+                tireSetId: event.target.value,
+                // One link only: choosing a tire set clears the modification.
+                modificationId: event.target.value === "" ? draft.modificationId : ""
+              })
+            }
           >
             <option value="">No tire set</option>
             {tireSets
@@ -247,6 +268,51 @@ export function ExpenseForm({
             For example new tires or a fitting: the tire set then lists this expense.
           </span>
         </label>
+        {draft.category !== "fuel" ? (
+          <div>
+            <label className="block text-sm font-medium">
+              Modification
+              <select
+                className={fieldClassName}
+                name="modificationId"
+                value={draft.modificationId}
+                aria-describedby="expense-modification-hint"
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    modificationId: event.target.value,
+                    // One link only: choosing a modification clears the tire set.
+                    tireSetId: event.target.value === "" ? draft.tireSetId : ""
+                  })
+                }
+              >
+                <option value="">No modification</option>
+                {modifications
+                  .filter((modification) => modification.status === "installed")
+                  .map((modification) => (
+                    <option key={modification.id} value={modification.id}>
+                      {modification.name}
+                    </option>
+                  ))}
+                {modifications.some((modification) => modification.status === "removed") ? (
+                  <optgroup label="Removed">
+                    {modifications
+                      .filter((modification) => modification.status === "removed")
+                      .map((modification) => (
+                        <option key={modification.id} value={modification.id}>
+                          {modification.name}
+                        </option>
+                      ))}
+                  </optgroup>
+                ) : null}
+              </select>
+            </label>
+            {/* Outside the label, so the select's accessible name stays "Modification". */}
+            <p id="expense-modification-hint" className="mt-1 text-xs text-muted">
+              An expense can belong to a tire set or a modification, not both.
+            </p>
+          </div>
+        ) : null}
       </MoreDetails>
       <MutationStatus id="expense-status" state={state} />
       <Button type="submit" disabled={pending} aria-busy={pending}>

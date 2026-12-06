@@ -159,6 +159,7 @@ async function createStandaloneExpense(ownerId: string, vehicleId: string) {
     description: null,
     eventId: null,
     tireSetId: null,
+    modificationId: null,
     source: "app",
     sourceReference: null,
     idempotencyKey: randomUUID()

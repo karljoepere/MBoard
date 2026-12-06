@@ -480,6 +480,7 @@ describe("wheels and tire sets", () => {
       description: null,
       eventId: null,
       tireSetId: other.id,
+      modificationId: null,
       source: "app",
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -1037,6 +1038,7 @@ describe("expenses linked to tire sets", () => {
       description: null,
       eventId,
       tireSetId,
+      modificationId: null,
       source: "app" as const,
       sourceReference: null,
       idempotencyKey: randomUUID()
@@ -1140,6 +1142,7 @@ describe("photos on tire sets", () => {
       description: null,
       eventId: null,
       tireSetId: null,
+      modificationId: null,
       source: "app",
       sourceReference: null,
       idempotencyKey: randomUUID()

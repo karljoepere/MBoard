@@ -78,6 +78,7 @@ function expenseInput(overrides: Partial<ExpenseCreateInput> = {}): ExpenseCreat
     description: "Synthetic expense",
     eventId: null,
     tireSetId: null,
+    modificationId: null,
     source: "app",
     sourceReference: null,
     idempotencyKey: randomUUID(),

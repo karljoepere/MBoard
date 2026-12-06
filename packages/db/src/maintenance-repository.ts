@@ -21,8 +21,10 @@ import type {
   ServiceEventFields,
   ServiceEventRecord,
   StoredDeletion,
-  WorkItemInput
+  WorkItemInput,
+  MaintenanceErrorCode
 } from "@mboard/domain";
+import { expenseLinkError } from "@mboard/domain";
 
 import { attachmentAuditSuffix, detachRecordsInTransaction } from "./attachment-repository";
 
@@ -32,6 +34,7 @@ import {
   auditRecords,
   expenses,
   maintenanceCustomTypes,
+  modifications,
   refuels,
   maintenanceSchedules,
   serviceEventWorkItems,
@@ -147,6 +150,7 @@ export function toExpenseRecord(row: ExpenseRow): ExpenseRecord {
     description: row.description,
     eventId: row.eventId,
     tireSetId: row.tireSetId,
+    modificationId: row.modificationId,
     source: row.source,
     sourceReference: row.sourceReference,
     createdAt: row.createdAt,
@@ -244,6 +248,14 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       // M6: a tire set of another vehicle or owner (or one deleted meanwhile).
       if (details.code === "23503" && details.constraint === "expenses_owner_tire_set_fk")
         return { ok: false, error: "invalid_tire_set" };
+      // M9: a modification of another vehicle or owner (or one deleted meanwhile), a fuel
+      // expense with a modification, or both links (backstops for the repository checks).
+      if (details.code === "23503" && details.constraint === "expenses_owner_modification_fk")
+        return { ok: false, error: "invalid_modification" };
+      if (details.code === "23514" && details.constraint === "expenses_modification_not_fuel")
+        return { ok: false, error: "invalid_modification" };
+      if (details.code === "23514" && details.constraint === "expenses_single_link")
+        return { ok: false, error: "expense_link_conflict" };
       if (
         details.code === "23505" &&
         (details.constraint === "service_events_owner_idempotency_unique" ||
@@ -1065,6 +1077,45 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     return Boolean(row);
   }
 
+  /** M9: the modification must be this vehicle's; share-locked so a concurrent delete waits. */
+  private async modificationBelongs(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    modificationId: string | null
+  ): Promise<boolean> {
+    if (modificationId === null) return true;
+    const [row] = await tx
+      .select({ id: modifications.id })
+      .from(modifications)
+      .where(
+        and(
+          eq(modifications.ownerId, ownerId),
+          eq(modifications.vehicleId, vehicleId),
+          eq(modifications.id, modificationId)
+        )
+      )
+      .for("share")
+      .limit(1);
+    return Boolean(row);
+  }
+
+  /** M6/M9 links: one of tire set or modification, never a modification on fuel, same vehicle. */
+  private async expenseLinksError(
+    tx: Transaction,
+    ownerId: string,
+    vehicleId: string,
+    input: Pick<ExpenseFields, "category" | "tireSetId" | "modificationId">
+  ): Promise<MaintenanceErrorCode | null> {
+    const linkError = expenseLinkError(input);
+    if (linkError) return linkError;
+    if (!(await this.tireSetBelongs(tx, ownerId, vehicleId, input.tireSetId)))
+      return "invalid_tire_set";
+    if (!(await this.modificationBelongs(tx, ownerId, vehicleId, input.modificationId)))
+      return "invalid_modification";
+    return null;
+  }
+
   private async eventBelongs(
     tx: Transaction,
     ownerId: string,
@@ -1123,8 +1174,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         return { ok: false, error: "not_found" };
       const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
       if (eventError) return { ok: false, error: eventError };
-      if (!(await this.tireSetBelongs(tx, ownerId, vehicleId, input.tireSetId)))
-        return { ok: false, error: "invalid_tire_set" };
+      const linkError = await this.expenseLinksError(tx, ownerId, vehicleId, input);
+      if (linkError) return { ok: false, error: linkError };
       const [row] = await tx
         .insert(expenses)
         .values({
@@ -1138,6 +1189,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
           description: input.description,
           eventId: input.eventId,
           tireSetId: input.tireSetId,
+          modificationId: input.modificationId,
           source: input.source,
           sourceReference: input.sourceReference,
           idempotencyKey: input.idempotencyKey
@@ -1186,8 +1238,9 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       if (await isRefuelOwned(tx, ownerId, expenseId)) return { ok: false, error: "refuel_owned" };
       const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
       if (eventError) return { ok: false, error: eventError };
-      if (!(await this.tireSetBelongs(tx, ownerId, vehicleId, input.tireSetId)))
-        return { ok: false, error: "invalid_tire_set" };
+      // After the refuel check, so a refuel's expense keeps answering 409 refuel_owned.
+      const linkError = await this.expenseLinksError(tx, ownerId, vehicleId, input);
+      if (linkError) return { ok: false, error: linkError };
       const [row] = await tx
         .update(expenses)
         .set({ ...input, updatedAt: new Date() })
@@ -1216,6 +1269,11 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
           ? input.tireSetId
             ? "linked to a tire set"
             : "tire set unlinked"
+          : null,
+        existing.modificationId !== input.modificationId
+          ? input.modificationId
+            ? "linked to a modification"
+            : "modification unlinked"
           : null
       ].filter((change): change is string => change !== null);
       await audit(tx, {
