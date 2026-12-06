@@ -18,6 +18,12 @@ describe("approved navigation contract", () => {
     expect(navigationItems.find(({ href }) => href === "/fuel-consumption")?.label).toBe("Fuel");
   });
 
+  it("labels the statistics route Expenses (M8) without changing its path", () => {
+    expect(navigationItems.find(({ href }) => href === "/statistics-expenses")?.label).toBe(
+      "Expenses"
+    );
+  });
+
   it("keeps Overview, Maintenance and History persistent on mobile", () => {
     expect(persistentMobileItems.map(({ label }) => label)).toEqual([
       "Overview",

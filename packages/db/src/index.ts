@@ -13,3 +13,4 @@ export * from "./maintenance-repository";
 export * from "./attachment-repository";
 export * from "./tire-repository";
 export * from "./fuel-repository";
+export * from "./expense-statistics-repository";

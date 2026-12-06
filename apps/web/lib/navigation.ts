@@ -4,11 +4,8 @@ export const navigationItems = [
   { href: "/history", icon: "Clock3", label: "History" },
   { href: "/wheels-tires", icon: "Tire", label: "Wheels & Tires" },
   { href: "/fuel-consumption", icon: "Fuel", label: "Fuel" },
-  {
-    href: "/statistics-expenses",
-    icon: "ChartNoAxesCombined",
-    label: "Statistics & Expenses"
-  },
+  // M8 (ADR-020): the page title and the navigation label are "Expenses" (route unchanged).
+  { href: "/statistics-expenses", icon: "ChartNoAxesCombined", label: "Expenses" },
   { href: "/modifications", icon: "Layers3", label: "Modifications" },
   { href: "/track-days", icon: "Flag", label: "Track Days" },
   { href: "/factory-specification", icon: "FileSliders", label: "Factory Specification" },

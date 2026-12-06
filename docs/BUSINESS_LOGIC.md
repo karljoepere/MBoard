@@ -38,6 +38,18 @@ M5c provenance, precision and ownership (ADR-017):
 - One expense per job by default; several expenses on one event only for different categories or separately bought parts; no allocation table. Wheel/tyre and modification purchases are plain expenses until M6/M9.
 - Provenance (`source`, `source_reference`) is set when a record is created and kept by edits. Forms create `app`; only the one-off importer creates other sources.
 
+M8 expense statistics (ADR-020, owner decisions of 5 Dec 2026; the Expenses page):
+- Source: every canonical expense row of the vehicle, refuel-owned fuel expenses included (read explicitly; the maintenance listing hides them since M7), standalone fuel expenses included. Anything linked to a previous-owner event is excluded (a guard; the database already forbids it). The purchase price is never in a total, average, category or year.
+- Periods: All time or one calendar year; membership by `occurred_on` (the stored Europe/Tallinn date, the earliest possible day).
+- Unknown amounts stay unknown: sums use known amounts and the page states how many are unknown; a set with no known amount shows "Unknown". A sum (total, average, category, year, comparison, cost of ownership) is approximate ("≈") when it includes an approximate amount or an expense whose `occurred_on_latest` lies after the period end.
+- Average per month = period total ÷ (owned days ÷ 30.4375). Owned days, both ends inclusive, run from the later of the period start and the acquisition date to the earlier of the period end and today; without an acquisition date the period alone counts (All time then starts at the earliest expense). No owned day in the period (or no known amount) → no average.
+- Year-to-date comparison (current year only): this year's total up to today against last year's total from 1 January to the same calendar day (29 Feb → 28 Feb), shown only when the car was acquired on or before 1 January last year (unknown acquisition → hidden).
+- Categories: largest known amount first (ties in catalogue order), unknown-only categories last; shares are whole percents of the known total by largest remainder, so they sum to 100.
+- Biggest expenses: the five largest known amounts, ties by the newer date, then the newer record.
+- Per year: each year with expenses; the chart needs at least two; a year without expenses has no value (an untracked year is not €0).
+- Cost of ownership (All time, with a purchase price): purchase price + recorded expenses.
+- Deferred: mileage statistics, heatmap, seasonal comparison, cost/km, fuel/km, depreciation/TCO (ADR-020).
+
 ## Tires
 Milestone 6 implementation (ADR-018; owner decisions of 1 Dec 2026; synthetic examples only):
 - Wheel sets and tire sets are separate owner + vehicle records. A tire set has brand, model, type, per-axle size (+ optional load/speed marking), its current wheels (or none), the distance before tracking (new = 0, exact or approximate km, unknown) and notes. A wheel set has brand and/or model, per-axle rim diameter, width (0.5 steps) and offset, and per-axle spacers (0 = none). A wheel set is the current wheels of at most one non-archived tire set; moving wheels from a stored set needs confirmation and leaves that set "Not mounted on wheels"; wheels on the car under another set cannot be taken.

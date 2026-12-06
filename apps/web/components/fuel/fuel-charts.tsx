@@ -34,31 +34,21 @@ import {
   type MonthlyBar
 } from "@/lib/fuel-presentation";
 
+import {
+  SURFACE,
+  TableView,
+  TooltipCard,
+  axisTick,
+  chartStyle,
+  CHART_GRID,
+  headerClassName,
+  tdClassName,
+  thClassName
+} from "../chart-parts";
+
 /** Plain chart rows: dates cross the server/client boundary as epoch milliseconds. */
 export type { MonthlyBar };
 export type PriceDot = { refuelId: string; time: number; grade: FuelGrade; priceMilli: number };
-
-// Recessive chrome from the design tokens: 1px solid grid in --border, axis text in --muted.
-const GRID = "#292E38";
-const AXIS_TEXT = "#A1A5AF";
-const SURFACE = "#171A21";
-const axisTick = { fill: AXIS_TEXT, fontSize: 11 };
-const chartStyle = { width: "100%", height: 224 };
-/**
- * One header line per chart: the title with the legend (or the single grade) beside it, at the
- * same height for both charts so side-by-side plots and "Show as table" links line up.
- */
-const headerClassName = "flex min-h-5 flex-wrap items-center justify-between gap-x-4 gap-y-1";
-
-function TooltipCard({ value, label }: { value: string; label: string }) {
-  // Values lead, labels follow (values are the strong element, labels secondary).
-  return (
-    <div className="rounded-lg border border-border bg-surface-raised px-3 py-2 text-xs shadow-lg">
-      <p className="text-sm font-semibold tabular-nums text-foreground">{value}</p>
-      <p className="text-muted">{label}</p>
-    </div>
-  );
-}
 
 function SpendingTooltip({ active, payload }: TooltipContentProps) {
   const row = active ? (payload?.[0]?.payload as MonthSlot | undefined) : undefined;
@@ -82,25 +72,6 @@ function PriceTooltip({ active, payload }: TooltipContentProps) {
   );
 }
 
-function TableView({ caption, children }: { caption: string; children: React.ReactNode }) {
-  return (
-    <details className="mt-3 text-sm">
-      <summary className="inline-flex min-h-11 cursor-pointer items-center text-accent hover:underline">
-        Show as table
-      </summary>
-      <div className="mt-2 max-h-72 overflow-auto rounded-xl border border-border/60">
-        <table className="w-full text-left text-xs tabular-nums">
-          <caption className="sr-only">{caption}</caption>
-          {children}
-        </table>
-      </div>
-    </details>
-  );
-}
-
-const thClassName = "sticky top-0 bg-surface px-3 py-2 font-semibold text-muted";
-const tdClassName = "border-t border-border/60 px-3 py-1.5";
-
 /**
  * Fuel spending per Europe/Tallinn month on a continuous axis; months without refuels have no bar
  * and are not listed in the table.
@@ -119,14 +90,14 @@ export function MonthlySpendingChart({ months }: { months: MonthlyBar[] }) {
           margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
           accessibilityLayer={false}
         >
-          <CartesianGrid vertical={false} stroke={GRID} strokeWidth={1} />
+          <CartesianGrid vertical={false} stroke={CHART_GRID} strokeWidth={1} />
           <XAxis
             dataKey="month"
             tickFormatter={formatMonthShort}
             tick={axisTick}
             tickLine={false}
             tickMargin={6}
-            axisLine={{ stroke: GRID }}
+            axisLine={{ stroke: CHART_GRID }}
             interval="preserveStartEnd"
             minTickGap={12}
           />
@@ -226,7 +197,7 @@ export function PricePerLitreChart({ dots }: { dots: PriceDot[] }) {
           margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
           accessibilityLayer={false}
         >
-          <CartesianGrid vertical={false} stroke={GRID} strokeWidth={1} />
+          <CartesianGrid vertical={false} stroke={CHART_GRID} strokeWidth={1} />
           <XAxis
             type="number"
             dataKey="time"
@@ -237,7 +208,7 @@ export function PricePerLitreChart({ dots }: { dots: PriceDot[] }) {
             tick={axisTick}
             tickLine={false}
             tickMargin={6}
-            axisLine={{ stroke: GRID }}
+            axisLine={{ stroke: CHART_GRID }}
             interval="preserveStartEnd"
             minTickGap={16}
           />

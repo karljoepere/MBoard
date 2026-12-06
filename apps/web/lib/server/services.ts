@@ -4,6 +4,7 @@ import {
   ATTACHMENT_QUOTA_BYTES,
   AttachmentService,
   BmwService,
+  ExpenseStatisticsService,
   FuelService,
   MaintenanceService,
   OverviewService,
@@ -15,6 +16,7 @@ import {
 import {
   AttachmentRepository,
   BmwConnectionRepository,
+  ExpenseStatisticsRepository,
   FuelRepository,
   GarageRepository,
   MaintenanceRepository,
@@ -68,6 +70,12 @@ export const tireService = new TireService(
 
 /** Milestone 7: refuels, their fuel expenses and the owner's stations. */
 export const fuelService = new FuelService(garageRepository, new FuelRepository(database.db));
+
+/** Milestone 8: read-only expense statistics over every canonical expense, refuels included. */
+export const expenseStatisticsService = new ExpenseStatisticsService(
+  garageRepository,
+  new ExpenseStatisticsRepository(database.db)
+);
 
 export const attachmentService = new AttachmentService(
   garageRepository,
