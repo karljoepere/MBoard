@@ -580,6 +580,8 @@ export type ExpenseRecord = {
   eventId: string | null;
   /** The tire set this payment belongs to (M6), for example a fitting or new tires. */
   tireSetId: string | null;
+  /** The modification this payment belongs to (M9); never together with a tire set. */
+  modificationId: string | null;
   source: RecordSource;
   sourceReference: string | null;
   createdAt: Date;

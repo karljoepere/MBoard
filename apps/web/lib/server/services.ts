@@ -7,6 +7,7 @@ import {
   ExpenseStatisticsService,
   FuelService,
   MaintenanceService,
+  ModificationService,
   OverviewService,
   TireService,
   VehicleService,
@@ -20,6 +21,7 @@ import {
   FuelRepository,
   GarageRepository,
   MaintenanceRepository,
+  ModificationRepository,
   OdometerRepository,
   OverviewReadRepository,
   TelemetryRepository,
@@ -70,6 +72,12 @@ export const tireService = new TireService(
 
 /** Milestone 7: refuels, their fuel expenses and the owner's stations. */
 export const fuelService = new FuelService(garageRepository, new FuelRepository(database.db));
+
+/** Milestone 9: modifications; costs derive only from linked canonical expenses. */
+export const modificationService = new ModificationService(
+  garageRepository,
+  new ModificationRepository(database.db)
+);
 
 /** Milestone 8: read-only expense statistics over every canonical expense, refuels included. */
 export const expenseStatisticsService = new ExpenseStatisticsService(

@@ -172,6 +172,8 @@ describe("M5c request validation", () => {
     ).toMatchObject({
       occurredOnLatest: null,
       amountPrecision: "exact",
+      tireSetId: null,
+      modificationId: null,
       source: "app",
       sourceReference: null
     });
@@ -241,9 +243,17 @@ describe("M5c request validation", () => {
       amountPrecision: "approximate",
       description: null,
       eventId: null,
-      tireSetId: null
+      tireSetId: null,
+      modificationId: null
     };
     expect(expenseUpdateSchema.parse(expense)).toMatchObject({ amountPrecision: "approximate" });
+    // M9: the modification is an editable field too, so PATCH must send it.
+    expect(expenseUpdateSchema.safeParse({ ...expense, modificationId: undefined }).success).toBe(
+      false
+    );
+    expect(
+      expenseUpdateSchema.safeParse({ ...expense, modificationId: "not-a-uuid" }).success
+    ).toBe(false);
     // M6: the tire set is an editable field too, so PATCH must send it.
     expect(expenseUpdateSchema.safeParse({ ...expense, tireSetId: undefined }).success).toBe(false);
     expect(expenseUpdateSchema.safeParse({ ...expense, tireSetId: "not-a-uuid" }).success).toBe(

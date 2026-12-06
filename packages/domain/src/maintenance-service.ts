@@ -116,6 +116,8 @@ export type ExpenseFields = {
   eventId: string | null;
   /** Optional tire set of the vehicle (M6); `null` = none. */
   tireSetId: string | null;
+  /** Optional modification of the vehicle (M9); never with a tire set or on a fuel expense. */
+  modificationId: string | null;
 };
 
 export type ExpenseCreateInput = ExpenseFields & RecordProvenance & { idempotencyKey: string };
@@ -141,6 +143,10 @@ export type MaintenanceErrorCode =
   | "invalid_event"
   /** The linked tire set is not this vehicle's (M6). */
   | "invalid_tire_set"
+  /** The linked modification is not this vehicle's, or the expense is a fuel expense (M9). */
+  | "invalid_modification"
+  /** An expense belongs to a tire set or a modification, not both (M9). */
+  | "expense_link_conflict"
   | "duplicate_active_schedule"
   | "idempotency_conflict"
   | "linked_expenses_confirmation_required"

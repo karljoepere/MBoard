@@ -1199,6 +1199,141 @@ export const tireSets = pgTable(
   ]
 );
 
+// ---------------------------------------------------------------------------------------------
+// Milestone 9: modifications (defined before `expenses`, which may reference a modification).
+// One record per purchase; fixed categories plus custom label/value fields (ADR-021).
+
+export const modificationCategory = pgEnum("modification_category", [
+  "exhaust",
+  "suspension",
+  "brakes",
+  "intake_engine",
+  "wheels_hubs",
+  "exterior",
+  "interior",
+  "electronics_coding",
+  "other"
+]);
+export const modificationStatus = pgEnum("modification_status", ["installed", "removed"]);
+
+/** Optional trimmed text without control characters, 1–`maximum` characters. */
+function optionalBoundedText(column: AnyPgColumn, maximum: number) {
+  return sql`${column} is null or (length(${column}) between 1 and ${sql.raw(String(maximum))} and ${column} = btrim(${column}) and ${column} !~ '[[:cntrl:]]')`;
+}
+
+/** A date with its precision (month = the 1st), and a km with its precision, each optional. */
+function modificationPointChecks(
+  prefix: "installed" | "removed",
+  on: AnyPgColumn,
+  precision: AnyPgColumn,
+  km: AnyPgColumn,
+  kmPrecision: AnyPgColumn
+) {
+  return [
+    check(
+      `modifications_${prefix}_date_valid`,
+      sql`(${on} is null) = (${precision} is null) and (${on} is null or (${on} >= date '1900-01-01' and (${precision} = 'exact' or extract(day from ${on}) = 1)))`
+    ),
+    check(
+      `modifications_${prefix}_km_valid`,
+      sql`(${km} is null) = (${kmPrecision} is null) and (${km} is null or ${km} between 0 and 9999999)`
+    )
+  ];
+}
+
+export const modifications = pgTable(
+  "modifications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    name: text("name").notNull(),
+    category: modificationCategory("category").notNull(),
+    brand: text("brand"),
+    partNumber: text("part_number"),
+    /** http(s) only (CHECK on the scheme; the API validates the whole link). */
+    url: text("url"),
+    notes: text("notes"),
+    status: modificationStatus("status").default("installed").notNull(),
+    /** The part was on the car when the owner bought it ("Came with the car"). */
+    fittedBeforeOwnership: boolean("fitted_before_ownership").default(false).notNull(),
+    /** A month-precision date is stored as the month's first day (as in M6). */
+    installedOn: date("installed_on", { mode: "string" }),
+    installedOnPrecision: tireDatePrecision("installed_on_precision"),
+    installedKm: integer("installed_km"),
+    installedKmPrecision: recordPrecision("installed_km_precision"),
+    /** Removal fields are allowed only when the status is `removed`. */
+    removedOn: date("removed_on", { mode: "string" }),
+    removedOnPrecision: tireDatePrecision("removed_on_precision"),
+    removedKm: integer("removed_km"),
+    removedKmPrecision: recordPrecision("removed_km_precision"),
+    /** Null = unknown. */
+    originalPartKept: boolean("original_part_kept"),
+    /** `[{ label, value }]`, at most 10 (validated in the API and the domain). */
+    customFields: jsonb("custom_fields")
+      .$type<Array<{ label: string; value: string }>>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "modifications_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("modifications_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    unique("modifications_owner_idempotency_unique").on(table.ownerId, table.idempotencyKey),
+    check(
+      "modifications_name_valid",
+      sql`length(${table.name}) between 1 and 120 and ${table.name} = btrim(${table.name}) and ${table.name} !~ '[[:cntrl:]]'`
+    ),
+    check("modifications_brand_valid", optionalBoundedText(table.brand, 80)),
+    check("modifications_part_number_valid", optionalBoundedText(table.partNumber, 80)),
+    check(
+      "modifications_url_valid",
+      sql`${table.url} is null or (length(${table.url}) between 1 and 500 and ${table.url} ~* '^https?://[^[:space:]]+$')`
+    ),
+    check(
+      "modifications_notes_bounded",
+      sql`${table.notes} is null or length(${table.notes}) between 1 and 2000`
+    ),
+    ...modificationPointChecks(
+      "installed",
+      table.installedOn,
+      table.installedOnPrecision,
+      table.installedKm,
+      table.installedKmPrecision
+    ),
+    ...modificationPointChecks(
+      "removed",
+      table.removedOn,
+      table.removedOnPrecision,
+      table.removedKm,
+      table.removedKmPrecision
+    ),
+    check(
+      "modifications_removed_fields_only_when_removed",
+      sql`${table.status} = 'removed' or (${table.removedOn} is null and ${table.removedOnPrecision} is null and ${table.removedKm} is null and ${table.removedKmPrecision} is null)`
+    ),
+    // A removal's latest possible day is not before the installation's earliest possible day.
+    check(
+      "modifications_date_order",
+      sql`${table.installedOn} is null or ${table.removedOn} is null or (case when ${table.removedOnPrecision} = 'month' then (${table.removedOn} + interval '1 month' - interval '1 day')::date else ${table.removedOn} end) >= ${table.installedOn}`
+    ),
+    check(
+      "modifications_km_order",
+      sql`${table.installedKm} is null or ${table.removedKm} is null or ${table.removedKm} >= ${table.installedKm}`
+    ),
+    check(
+      "modifications_custom_fields_valid",
+      sql`jsonb_typeof(${table.customFields}) = 'array' and jsonb_array_length(${table.customFields}) <= 10`
+    )
+  ]
+);
+
 /** One row per payment. `amount_cents` null means unknown, never zero. Estimates are not stored. */
 export const expenses = pgTable(
   "expenses",
@@ -1226,10 +1361,33 @@ export const expenses = pgTable(
       .notNull(),
     /** M6: the tire set this payment belongs to (same owner and vehicle only). */
     tireSetId: uuid("tire_set_id"),
+    /** M9: the modification this payment belongs to (same owner and vehicle only). */
+    modificationId: uuid("modification_id"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
   (table) => [
+    // M9: RESTRICT — a modification with linked expenses is marked as removed, never deleted.
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.modificationId],
+      foreignColumns: [modifications.ownerId, modifications.vehicleId, modifications.id],
+      name: "expenses_owner_modification_fk"
+    }).onDelete("restrict"),
+    index("expenses_owner_modification_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.modificationId
+    ),
+    // M9: an expense belongs to a tire set or a modification, not both.
+    check(
+      "expenses_single_link",
+      sql`${table.tireSetId} is null or ${table.modificationId} is null`
+    ),
+    // M9: fuel is recorded through refuels and never belongs to a modification.
+    check(
+      "expenses_modification_not_fuel",
+      sql`${table.modificationId} is null or ${table.category} <> 'fuel'`
+    ),
     foreignKey({
       columns: [table.ownerId, table.vehicleId],
       foreignColumns: [vehicles.ownerId, vehicles.id],
@@ -1619,6 +1777,39 @@ export const tireSetAttachments = pgTable(
       name: "tire_set_attachments_tire_set_fk"
     }).onDelete("restrict"),
     index("tire_set_attachments_target_idx").on(table.ownerId, table.vehicleId, table.tireSetId)
+  ]
+);
+
+/** M9: modification photos and documents (images and PDFs), the M5b join-table pattern. */
+export const modificationAttachments = pgTable(
+  "modification_attachments",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    attachmentId: uuid("attachment_id").notNull(),
+    modificationId: uuid("modification_id").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({
+      name: "modification_attachments_pk",
+      columns: [table.attachmentId, table.modificationId]
+    }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.attachmentId],
+      foreignColumns: [attachments.ownerId, attachments.vehicleId, attachments.id],
+      name: "modification_attachments_attachment_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.modificationId],
+      foreignColumns: [modifications.ownerId, modifications.vehicleId, modifications.id],
+      name: "modification_attachments_modification_fk"
+    }).onDelete("restrict"),
+    index("modification_attachments_target_idx").on(
+      table.ownerId,
+      table.vehicleId,
+      table.modificationId
+    )
   ]
 );
 

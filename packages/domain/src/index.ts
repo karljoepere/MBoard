@@ -11,3 +11,5 @@ export * from "./fuel";
 export * from "./fuel-service";
 export * from "./expense-statistics";
 export * from "./expense-statistics-service";
+export * from "./modifications";
+export * from "./modification-service";

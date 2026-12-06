@@ -192,15 +192,16 @@ const approximateAmountMessage = {
 };
 
 /**
- * PATCH replaces every editable field (including the M6 `tireSetId`); provenance is kept from
- * creation.
+ * PATCH replaces every editable field (including the M6 `tireSetId` and the M9
+ * `modificationId`); provenance is kept from creation.
  */
 export const expenseUpdateSchema = z
   .object({
     ...expenseFields,
     occurredOnLatest: calendarDate.nullable(),
     amountPrecision: precision,
-    tireSetId: z.uuid().nullable()
+    tireSetId: z.uuid().nullable(),
+    modificationId: z.uuid().nullable()
   })
   .strict()
   .refine(dateRangeValid, dateRangeMessage)
@@ -216,6 +217,7 @@ export const expenseCreateSchema = z
     occurredOnLatest: calendarDate.nullable().optional(),
     amountPrecision: precision.optional(),
     tireSetId: z.uuid().nullable().optional(),
+    modificationId: z.uuid().nullable().optional(),
     idempotencyKey
   })
   .strict()
@@ -226,6 +228,7 @@ export const expenseCreateSchema = z
     occurredOnLatest: value.occurredOnLatest ?? null,
     amountPrecision: value.amountPrecision ?? ("exact" as const),
     tireSetId: value.tireSetId ?? null,
+    modificationId: value.modificationId ?? null,
     ...APP_PROVENANCE
   }));
 

@@ -23,7 +23,7 @@ import {
   ExpenseLauncher,
   LogMaintenanceLauncher
 } from "@/components/maintenance/launchers";
-import type { TireSetOption } from "@/components/maintenance/record-forms";
+import type { ModificationOption, TireSetOption } from "@/components/maintenance/record-forms";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { attachmentPanel, filesDeletedWith } from "@/lib/attachment-context";
@@ -48,6 +48,7 @@ import { requirePrincipal } from "@/lib/server/session";
 import {
   attachmentService,
   maintenanceService,
+  modificationService,
   tireService,
   vehicleService
 } from "@/lib/server/services";
@@ -76,6 +77,7 @@ function EventDetail({
   context,
   choices,
   tireSets,
+  modifications,
   listHref,
   files
 }: {
@@ -86,6 +88,7 @@ function EventDetail({
   context: ReturnType<typeof logContextFromView>;
   choices: ReturnType<typeof eventChoices>;
   tireSets: TireSetOption[];
+  modifications: ModificationOption[];
   listHref: string;
   files: VehicleAttachments;
 }) {
@@ -168,6 +171,7 @@ function EventDetail({
                     today={today}
                     events={choices}
                     tireSets={tireSets}
+                    modifications={modifications}
                     initial={{ id: expense.id, draft: expenseDraft(expense) }}
                     label="Edit expense"
                     variant="outline"
@@ -201,6 +205,7 @@ function EventDetail({
               today={today}
               events={choices}
               tireSets={tireSets}
+              modifications={modifications}
               initial={{
                 draft: {
                   occurredOn: event.occurredOn,
@@ -211,7 +216,8 @@ function EventDetail({
                   amountApproximate: false,
                   description: "",
                   eventId: event.id,
-                  tireSetId: ""
+                  tireSetId: "",
+                  modificationId: ""
                 }
               }}
               label="Add expense to this event"
@@ -282,7 +288,7 @@ export default async function HistoryPage({
 
   const filter = parseHistoryFilter(params);
   const selectedKey = typeof params.entry === "string" ? params.entry : null;
-  const [history, view, allEvents, files, tireSets, expenses] = await Promise.all([
+  const [history, view, allEvents, files, tireSets, modifications, expenses] = await Promise.all([
     maintenanceService.historyPage(
       principal,
       vehicle.id,
@@ -294,6 +300,7 @@ export default async function HistoryPage({
     maintenanceService.events(principal, vehicle.id),
     attachmentService.vehicleAttachments(principal, vehicle.id),
     tireService.tireSetChoices(principal, vehicle.id),
+    modificationService.choices(principal, vehicle.id),
     // Refuel expenses are already excluded; only standalone fuel expenses count here.
     maintenanceService.expenses(principal, vehicle.id)
   ]);
@@ -331,6 +338,7 @@ export default async function HistoryPage({
           today={view.today}
           events={choices}
           tireSets={tireSets}
+          modifications={modifications}
           variant="outline"
           className={pageActionButtonClassName}
         />
@@ -486,6 +494,7 @@ export default async function HistoryPage({
                       context={context}
                       choices={choices}
                       tireSets={tireSets}
+                      modifications={modifications}
                       listHref={listHref}
                       files={files}
                     />
@@ -527,6 +536,7 @@ export default async function HistoryPage({
                           today={view.today}
                           events={choices}
                           tireSets={tireSets}
+                          modifications={modifications}
                           initial={{
                             id: selected.expense.id,
                             draft: expenseDraft(selected.expense)

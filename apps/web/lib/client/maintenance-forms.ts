@@ -247,10 +247,17 @@ export type ExpenseDraft = {
   eventId: string;
   /** M6: `""` = no tire set. */
   tireSetId: string;
+  /** M9: `""` = no modification. An expense belongs to a tire set or a modification, not both. */
+  modificationId: string;
 };
 
 export function expenseDetailsSet(draft: ExpenseDraft): boolean {
-  return draft.dateApproximate || draft.amountApproximate || draft.tireSetId !== "";
+  return (
+    draft.dateApproximate ||
+    draft.amountApproximate ||
+    draft.tireSetId !== "" ||
+    (draft.modificationId !== "" && draft.category !== "fuel")
+  );
 }
 
 export function expenseBody(draft: ExpenseDraft): Parsed<{
@@ -262,6 +269,7 @@ export function expenseBody(draft: ExpenseDraft): Parsed<{
   description: string | null;
   eventId: string | null;
   tireSetId: string | null;
+  modificationId: string | null;
 }> {
   if (!DATE_PATTERN.test(draft.occurredOn))
     return {
@@ -283,7 +291,10 @@ export function expenseBody(draft: ExpenseDraft): Parsed<{
       ...amount.value,
       description: optionalText(draft.description),
       eventId: draft.eventId === "" ? null : draft.eventId,
-      tireSetId: draft.tireSetId === "" ? null : draft.tireSetId
+      tireSetId: draft.tireSetId === "" ? null : draft.tireSetId,
+      // Fuel is recorded through refuels and never belongs to a modification.
+      modificationId:
+        draft.modificationId === "" || draft.category === "fuel" ? null : draft.modificationId
     }
   };
 }

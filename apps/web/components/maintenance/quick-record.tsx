@@ -17,6 +17,7 @@ import {
   ActionItemForm,
   ExpenseForm,
   type EventChoice,
+  type ModificationOption,
   type TireSetOption
 } from "@/components/maintenance/record-forms";
 import { vehicleApiPath } from "@/lib/client/maintenance-forms";
@@ -39,6 +40,8 @@ type LoadState =
       expenseEvents: EventChoice[];
       /** M6: the vehicle's tire sets for the expense "Tire set" choice. */
       tireSets: TireSetOption[];
+      /** M9: the vehicle's modifications for the expense "Modification" choice. */
+      modifications: ModificationOption[];
     };
 
 /** Loads the selected vehicle's active schedules, latest odometer and events for a quick form. */
@@ -48,14 +51,24 @@ function useRecordContext(vehicleId: string): LoadState {
     let cancelled = false;
     void (async () => {
       try {
-        const [viewResponse, eventsResponse, tireSetsResponse] = await Promise.all([
-          fetch(vehicleApiPath(vehicleId, "maintenance-schedules")),
-          fetch(vehicleApiPath(vehicleId, "service-events")),
-          fetch(vehicleApiPath(vehicleId, "tire-sets"))
-        ]);
-        if (!viewResponse.ok || !eventsResponse.ok || !tireSetsResponse.ok)
+        const [viewResponse, eventsResponse, tireSetsResponse, modificationsResponse] =
+          await Promise.all([
+            fetch(vehicleApiPath(vehicleId, "maintenance-schedules")),
+            fetch(vehicleApiPath(vehicleId, "service-events")),
+            fetch(vehicleApiPath(vehicleId, "tire-sets")),
+            fetch(vehicleApiPath(vehicleId, "modifications"))
+          ]);
+        if (
+          !viewResponse.ok ||
+          !eventsResponse.ok ||
+          !tireSetsResponse.ok ||
+          !modificationsResponse.ok
+        )
           throw new Error("load failed");
         const tireSets = ((await tireSetsResponse.json()) as { data: TireSetOption[] }).data;
+        const modifications = (
+          (await modificationsResponse.json()) as { data: ModificationOption[] }
+        ).data;
         const view = ((await viewResponse.json()) as { data: MaintenanceViewLike }).data;
         const events = (
           (await eventsResponse.json()) as {
@@ -74,7 +87,8 @@ function useRecordContext(vehicleId: string): LoadState {
             context: logContextFromView(view),
             events: eventChoices(events),
             expenseEvents: eventChoices(events.filter((event) => event.ownershipScope === "owner")),
-            tireSets
+            tireSets,
+            modifications
           });
       } catch {
         if (!cancelled)
@@ -148,6 +162,7 @@ function QuickRecordBody({
         today={state.context.today}
         events={state.expenseEvents}
         tireSets={state.tireSets}
+        modifications={state.modifications}
         onSaved={onSaved}
       />
     );

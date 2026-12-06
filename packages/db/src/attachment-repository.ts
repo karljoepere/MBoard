@@ -20,6 +20,8 @@ import {
   auditRecords,
   expenseAttachments,
   expenses,
+  modificationAttachments,
+  modifications,
   refuels,
   serviceEventAttachments,
   serviceEvents,
@@ -74,7 +76,8 @@ const TARGET_LABEL: Record<AttachmentTargetKind, string> = {
   service_event: "service event",
   expense: "expense",
   action_item: "action item",
-  tire_set: "tire set"
+  tire_set: "tire set",
+  modification: "modification"
 };
 
 async function audit(
@@ -167,6 +170,21 @@ async function lockTarget(
         .limit(1);
       return Boolean(row);
     }
+    case "modification": {
+      const [row] = await tx
+        .select({ id: modifications.id })
+        .from(modifications)
+        .where(
+          and(
+            eq(modifications.ownerId, ownerId),
+            eq(modifications.vehicleId, vehicleId),
+            eq(modifications.id, target.id)
+          )
+        )
+        .for("share")
+        .limit(1);
+      return Boolean(row);
+    }
   }
 }
 
@@ -217,6 +235,16 @@ async function insertLink(
             .values({ ...common, tireSetId: target.id })
             .onConflictDoNothing()
             .returning({ id: tireSetAttachments.attachmentId })
+        ).length > 0
+      );
+    case "modification":
+      return (
+        (
+          await tx
+            .insert(modificationAttachments)
+            .values({ ...common, modificationId: target.id })
+            .onConflictDoNothing()
+            .returning({ id: modificationAttachments.attachmentId })
         ).length > 0
       );
   }
@@ -289,6 +317,20 @@ async function deleteLinks(
           )
           .returning({ attachmentId: tireSetAttachments.attachmentId })
       ).map((row) => row.attachmentId);
+    case "modification":
+      return (
+        await tx
+          .delete(modificationAttachments)
+          .where(
+            and(
+              eq(modificationAttachments.ownerId, ownerId),
+              eq(modificationAttachments.vehicleId, vehicleId),
+              inArray(modificationAttachments.modificationId, [...targetIds]),
+              attachmentId ? eq(modificationAttachments.attachmentId, attachmentId) : undefined
+            )
+          )
+          .returning({ attachmentId: modificationAttachments.attachmentId })
+      ).map((row) => row.attachmentId);
   }
 }
 
@@ -355,10 +397,25 @@ async function linksOf(
       )
     )
     .orderBy(asc(tireSetAttachments.createdAt));
+  const modificationRows = await tx
+    .select({
+      attachmentId: modificationAttachments.attachmentId,
+      id: modificationAttachments.modificationId
+    })
+    .from(modificationAttachments)
+    .where(
+      and(
+        eq(modificationAttachments.ownerId, ownerId),
+        eq(modificationAttachments.vehicleId, vehicleId),
+        ids ? inArray(modificationAttachments.attachmentId, ids) : undefined
+      )
+    )
+    .orderBy(asc(modificationAttachments.createdAt));
   for (const row of events) add(row.attachmentId, { kind: "service_event", id: row.id });
   for (const row of expenseRows) add(row.attachmentId, { kind: "expense", id: row.id });
   for (const row of items) add(row.attachmentId, { kind: "action_item", id: row.id });
   for (const row of tireRows) add(row.attachmentId, { kind: "tire_set", id: row.id });
+  for (const row of modificationRows) add(row.attachmentId, { kind: "modification", id: row.id });
   return links;
 }
 
@@ -444,7 +501,13 @@ export async function detachRecordsInTransaction(
   if (affected.length === 0) return { ok: true, removedLinks: 0, removedStorageKeys: [] };
   const locked = await attachmentRows(tx, ownerId, vehicleId, affected);
   let removedLinks = 0;
-  for (const kind of ["service_event", "expense", "action_item", "tire_set"] as const)
+  for (const kind of [
+    "service_event",
+    "expense",
+    "action_item",
+    "tire_set",
+    "modification"
+  ] as const)
     removedLinks += (await deleteLinks(tx, ownerId, vehicleId, kind, idsOf(kind), null)).length;
   const remaining = await linksOf(
     tx,
@@ -479,11 +542,12 @@ async function linksOfTargets(
 ): Promise<string[]> {
   const idsOf = (kind: AttachmentTargetKind) =>
     targets.filter((target) => target.kind === kind).map((target) => target.id);
-  const [events, expenseIds, items, tires] = [
+  const [events, expenseIds, items, tires, mods] = [
     idsOf("service_event"),
     idsOf("expense"),
     idsOf("action_item"),
-    idsOf("tire_set")
+    idsOf("tire_set"),
+    idsOf("modification")
   ];
   const rows = [
     events.length
@@ -531,6 +595,18 @@ async function linksOfTargets(
               eq(tireSetAttachments.ownerId, ownerId),
               eq(tireSetAttachments.vehicleId, vehicleId),
               inArray(tireSetAttachments.tireSetId, tires)
+            )
+          )
+      : [],
+    mods.length
+      ? await tx
+          .select({ id: modificationAttachments.attachmentId })
+          .from(modificationAttachments)
+          .where(
+            and(
+              eq(modificationAttachments.ownerId, ownerId),
+              eq(modificationAttachments.vehicleId, vehicleId),
+              inArray(modificationAttachments.modificationId, mods)
             )
           )
       : []

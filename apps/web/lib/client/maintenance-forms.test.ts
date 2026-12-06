@@ -167,7 +167,8 @@ describe("expense, schedule and action item request shaping", () => {
         amountApproximate: false,
         description: "",
         eventId: "",
-        tireSetId: ""
+        tireSetId: "",
+        modificationId: ""
       })
     ).toEqual({
       ok: true,
@@ -179,7 +180,8 @@ describe("expense, schedule and action item request shaping", () => {
         amountPrecision: "exact",
         description: null,
         eventId: null,
-        tireSetId: null
+        tireSetId: null,
+        modificationId: null
       }
     });
     expect(
@@ -192,9 +194,35 @@ describe("expense, schedule and action item request shaping", () => {
         amountApproximate: false,
         description: "",
         eventId: "e1",
-        tireSetId: "t1"
+        tireSetId: "t1",
+        modificationId: ""
       })
     ).toMatchObject({ ok: true, value: { amountCents: 1_000, eventId: "e1", tireSetId: "t1" } });
+  });
+
+  it("sends the modification link, but never for a fuel expense (M9)", () => {
+    const draft = {
+      occurredOn: "2026-03-01",
+      dateApproximate: false,
+      occurredOnLatest: "",
+      category: "other" as const,
+      amount: "1500",
+      amountApproximate: false,
+      description: "",
+      eventId: "",
+      tireSetId: "",
+      modificationId: "m1"
+    };
+    expect(expenseBody(draft)).toMatchObject({
+      ok: true,
+      value: { modificationId: "m1", tireSetId: null }
+    });
+    expect(expenseBody({ ...draft, category: "fuel" })).toMatchObject({
+      ok: true,
+      value: { modificationId: null }
+    });
+    expect(expenseDetailsSet(draft)).toBe(true);
+    expect(expenseDetailsSet({ ...draft, category: "fuel" })).toBe(false);
   });
 
   it("requires at least one interval and keeps the baseline optional", () => {
@@ -425,7 +453,8 @@ describe("M5c form shaping", () => {
       amountApproximate: false,
       description: "",
       eventId: "",
-      tireSetId: ""
+      tireSetId: "",
+      modificationId: ""
     };
     expect(expenseDetailsSet(expense)).toBe(false);
     expect(expenseDetailsSet({ ...expense, amountApproximate: true })).toBe(true);

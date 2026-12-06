@@ -20,7 +20,9 @@ export const ATTACHMENT_TARGET_KINDS = [
   "service_event",
   "expense",
   "action_item",
-  "tire_set"
+  "tire_set",
+  /** M9: modification photos and documents (images and PDFs). */
+  "modification"
 ] as const;
 export type AttachmentTargetKind = (typeof ATTACHMENT_TARGET_KINDS)[number];
 export type AttachmentTarget = { kind: AttachmentTargetKind; id: string };

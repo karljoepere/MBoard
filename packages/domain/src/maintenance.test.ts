@@ -466,6 +466,7 @@ const expense = (overrides: Partial<ExpenseRecord> = {}): ExpenseRecord => ({
   description: null,
   eventId: null,
   tireSetId: null,
+  modificationId: null,
   source: "app",
   sourceReference: null,
   createdAt: new Date("2026-04-01T10:00:00Z"),

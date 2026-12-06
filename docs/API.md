@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 7
+# Internal HTTP API — through Milestone 9
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -161,3 +161,15 @@ Owner-scoped like the maintenance routes: session required (`401`, checked befor
 - `GET /api/v1/fuel-stations` — the owner's stations with refuel counts; `PATCH /api/v1/fuel-stations/{stationId}` — `{ chain, location }`; `409 station_exists`.
 - Errors: `400 future_time`, `invalid_time`, `invalid_litres`, `invalid_total`, `invalid_grade`, `invalid_station`, `invalid_location`; `409 refuels_unsupported` (electric, other or unset fuel type).
 - The expense routes return `409 refuel_owned` for PATCH or DELETE of a refuel's expense, `GET …/expenses` omits refuel expenses, and attachments to them are refused like a missing target.
+
+## Modifications (Milestone 9)
+
+Owner-scoped like the maintenance routes: session required (`401`, checked before any other work, also on GET), UUID path IDs (`400`), the exact same Origin on mutations (`403 invalid_origin`), strict bodies, private/no-store responses; a foreign, unknown or guessed vehicle or modification behaves like a nonexistent one (`404`). Every mutation writes a safe audit row (category and state only, never names, links or notes). ADR-021.
+
+- `GET /api/v1/vehicles/{vehicleId}/modifications` — the expense form's choices `[{ id, name, category, status }]`, installed first (newest installed date, then undated, then fitted before ownership), then removed (newest removal first); `[]` for a foreign vehicle.
+- `POST …/modifications` — `{ name, category, brand, partNumber, url, notes, fittedBeforeOwnership, installed, originalPartKept, customFields, idempotencyKey, status?, removed? }` where a point is `{ on, precision: "exact" | "month" | null, km, kmPrecision: "exact" | "approximate" | null }` (a month date is normalized to its first day; a date and its precision, and a km and its precision, are set together), `customFields` is `[{ label, value }]` (≤ 10, label 1–40, value 1–200, labels unique ignoring case), `url` is an http(s) link or `null`, empty text is stored as `null`. `status` defaults to `installed`, `removed` to the empty point. `201`, or `200` with `meta.duplicate=true` on a replay on the same vehicle; `409 idempotency_conflict` for a key used on another vehicle.
+- `PATCH …/modifications/{modificationId}` — every field above except the key (a full replacement). Marking as removed is a PATCH with `status: "removed"` and the removal point; a status of `installed` clears the removal fields.
+- `DELETE …/modifications/{modificationId}` — only without linked expenses and attachments; otherwise `409 modification_in_use`.
+- Errors: `400 invalid_name`, `invalid_text`, `invalid_url`, `invalid_custom_fields`, `invalid_date`, `invalid_precision`, `future_date`, `invalid_date_range` (removal before installation, month-aware), `invalid_km_range`, `removed_fields_not_allowed`, `installed_after_acquisition` (fitted before ownership but installed after the vehicle's acquisition date or km).
+- Expenses: `POST …/expenses` accepts an optional `modificationId` (default `null`); `PATCH …/expenses/{expenseId}` requires it (`null` to unlink). `400 invalid_modification` for another vehicle's or owner's modification and for a fuel expense with a modification (also when a linked expense is changed to fuel); `400 expense_link_conflict` for a tire set and a modification together. Refuel-owned expenses still answer `409 refuel_owned` first.
+- Attachments: target kind `modification` (images and PDFs, like the M5b targets).
