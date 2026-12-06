@@ -69,12 +69,25 @@ async function expectOwnershipLayout(page: Page, layout: "rows" | "columns") {
   const expensesBox = await box(expenses);
   const label = await box(purchase.getByText("Purchase price", { exact: true }));
   const amount = await box(purchase.getByText("€20,000.00", { exact: true }));
+  const bar = await box(card.getByTestId("ownership-bar"));
+  const divider = card.getByTestId("ownership-divider");
+  // No "+" between the amounts at any width.
+  await expect(card.getByText("+", { exact: true })).toHaveCount(0);
   if (layout === "columns") {
+    // Side by side, left-aligned and only as wide as their content, with a thin divider between.
     expect(Math.abs(purchaseBox.y - expensesBox.y)).toBeLessThan(2);
-    expect(expensesBox.x).toBeGreaterThan(purchaseBox.x + purchaseBox.width);
+    expect(Math.abs(purchaseBox.x - bar.x)).toBeLessThan(2);
+    expect(purchaseBox.width).toBeGreaterThanOrEqual(159);
+    expect(expensesBox.x + expensesBox.width).toBeLessThan(bar.x + bar.width * 0.75);
+    await expect(divider).toBeVisible();
+    const line = await box(divider);
+    expect(Math.round(line.width)).toBe(1);
+    expect(line.x).toBeGreaterThanOrEqual(purchaseBox.x + purchaseBox.width + 16);
+    expect(expensesBox.x).toBeGreaterThanOrEqual(line.x + line.width + 16);
     expect(amount.y).toBeGreaterThan(label.y);
     expect(since.x).toBeGreaterThan(heading.x + heading.width);
   } else {
+    await expect(divider).toBeHidden();
     expect(expensesBox.y).toBeGreaterThanOrEqual(purchaseBox.y + purchaseBox.height);
     expect(amount.x).toBeGreaterThan(label.x + label.width);
     expect(Math.abs(amount.x + amount.width - (purchaseBox.x + purchaseBox.width))).toBeLessThan(2);

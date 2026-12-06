@@ -22,8 +22,9 @@ function Dot({ colour }: { colour: string }) {
 }
 
 /**
- * One part of the breakdown: a row (label left, amount right) below 640 px and a column (label
- * above the amount, then the share line) from 640 px.
+ * One part of the breakdown: a row (label left, amount right) below 640 px and, from 640 px, a
+ * left-aligned column only as wide as its content (at least 10 rem): label above the amount, then
+ * the share line.
  */
 function Part({
   label,
@@ -39,7 +40,10 @@ function Part({
   testId: string;
 }) {
   return (
-    <div className="flex min-w-0 items-start justify-between gap-3 sm:block" data-testid={testId}>
+    <div
+      className="flex min-w-0 items-start justify-between gap-3 sm:block sm:min-w-40"
+      data-testid={testId}
+    >
       <p className="flex min-w-0 items-center gap-2 text-sm text-muted">
         <Dot colour={colour} />
         {label}
@@ -103,7 +107,8 @@ export function CostOfOwnershipCard({
           />
         ) : null}
       </div>
-      <div className="mt-4 space-y-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-x-6 sm:space-y-0">
+      {/* Rows below 640 px; from 640 px two content-width columns with a thin divider between. */}
+      <div className="mt-4 space-y-2 sm:flex sm:items-stretch sm:gap-x-8 sm:space-y-0">
         <Part
           label="Purchase price"
           colour={PURCHASE_COLOUR}
@@ -115,9 +120,11 @@ export function CostOfOwnershipCard({
           )}
           testId="ownership-purchase"
         />
-        <span aria-hidden="true" className="hidden pt-6 text-lg text-muted sm:block">
-          +
-        </span>
+        <span
+          aria-hidden="true"
+          className="hidden w-px shrink-0 self-stretch bg-border sm:block"
+          data-testid="ownership-divider"
+        />
         <Part
           label="Recorded expenses"
           colour={EXPENSES_COLOUR}
