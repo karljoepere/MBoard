@@ -93,6 +93,59 @@ async function expectThumbnailsLoaded(page: Page) {
     .toBe(true);
 }
 
+/**
+ * The phone viewer (below md) at the current viewport: it fills the screen and never scrolls, even
+ * when the last action is brought into view; the image area sits on top, at least 40% of the
+ * screen; the panel directly below takes its content height up to 60% (scrolling inside beyond
+ * that); together they fill the viewer exactly. Returns the measured geometry.
+ */
+async function expectPhoneViewerFits(viewer: Locator, name: string) {
+  await viewer.getByRole("button", { name: "Delete photo" }).scrollIntoViewIfNeeded();
+  await expect(viewer.getByRole("button", { name: "Delete photo" })).toBeInViewport();
+  const geometry = await viewer.evaluate((element) => {
+    const box = (target: Element | null) => {
+      const rect = target?.getBoundingClientRect();
+      return { top: rect?.top ?? 0, bottom: rect?.bottom ?? 0, height: rect?.height ?? 0 };
+    };
+    const panel = element.querySelector('[data-testid="viewer-panel"]');
+    return {
+      screenHeight: window.innerHeight,
+      viewer: box(element),
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+      scrollTop: element.scrollTop,
+      overflowY: getComputedStyle(element).overflowY,
+      area: box(element.querySelector('[data-testid="viewer-image-area"]')),
+      panel: box(panel),
+      panelScrollHeight: panel?.scrollHeight ?? 0
+    };
+  });
+  expect(geometry.overflowY, name).toBe("hidden");
+  expect(geometry.scrollHeight, `${name}: the viewer overflows`).toBeLessThanOrEqual(
+    geometry.clientHeight + 1
+  );
+  expect(geometry.scrollTop, `${name}: the viewer scrolled`).toBe(0);
+  expect(Math.abs(geometry.viewer.top), name).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry.viewer.height - geometry.screenHeight), name).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry.area.top - geometry.viewer.top), name).toBeLessThanOrEqual(1);
+  expect(geometry.area.height, `${name}: image area`).toBeGreaterThanOrEqual(
+    0.4 * geometry.screenHeight - 1
+  );
+  expect(Math.abs(geometry.panel.top - geometry.area.bottom), name).toBeLessThanOrEqual(1);
+  expect(geometry.panel.bottom, name).toBeLessThanOrEqual(geometry.viewer.bottom + 1);
+  expect(
+    Math.abs(
+      geometry.panel.height - Math.min(geometry.panelScrollHeight, 0.6 * geometry.screenHeight)
+    ),
+    `${name}: panel height`
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(geometry.area.height + geometry.panel.height - geometry.viewer.height),
+    name
+  ).toBeLessThanOrEqual(1);
+  return geometry;
+}
+
 /** The project width plus 1024 px (desktop) or 320 px (phone), without horizontal overflow. */
 async function checkWidths(
   page: Page,
@@ -363,16 +416,31 @@ test("the viewer moves through photos, edits the caption, sets the cover and sur
   await expect(page).toHaveURL(/album=[0-9a-f-]{36}&photo=[0-9a-f-]{36}$/);
   await expect(viewer.getByTestId("viewer-position")).toHaveText("1 of 4");
   await expect(viewer.getByRole("button", { name: "Previous photo" })).toBeDisabled();
-  // The side panel does not move when the next photo has another shape (no layout jump).
-  const before = await viewer.getByTestId("viewer-date").boundingBox();
+  // The panel does not move when the next photo has another shape (no layout jump). On phones it
+  // sits at the bottom and grows upwards with its content (photo 3 has a place line, photo 1 not),
+  // so there its bottom edge and the title's place within it stay put; on desktop the title does.
+  const panelGeometry = () =>
+    viewer.evaluate((element) => {
+      const panel = element.querySelector('[data-testid="viewer-panel"]')?.getBoundingClientRect();
+      const title = element.querySelector('[data-testid="viewer-date"]')?.getBoundingClientRect();
+      return {
+        titleX: title?.x ?? 0,
+        titleY: title?.y ?? 0,
+        titleInPanel: (title?.y ?? 0) - (panel?.top ?? 0),
+        panelBottom: panel?.bottom ?? 0
+      };
+    });
+  const before = await panelGeometry();
   await page.keyboard.press("ArrowRight");
   await expect(viewer.getByTestId("viewer-position")).toHaveText("2 of 4");
   await viewer.getByRole("button", { name: "Next photo" }).click();
   await expect(viewer.getByTestId("viewer-position")).toHaveText("3 of 4");
   await expect(viewer.getByTestId("viewer-image")).toBeVisible();
-  const after = await viewer.getByTestId("viewer-date").boundingBox();
-  expect(after?.x).toBeCloseTo(before?.x ?? 0, 0);
-  expect(after?.y).toBeCloseTo(before?.y ?? 0, 0);
+  const after = await panelGeometry();
+  expect(after.titleX).toBeCloseTo(before.titleX, 0);
+  expect(after.titleInPanel).toBeCloseTo(before.titleInPanel, 0);
+  expect(after.panelBottom).toBeCloseTo(before.panelBottom, 0);
+  if (testInfo.project.name === "desktop") expect(after.titleY).toBeCloseTo(before.titleY, 0);
   await page.keyboard.press("ArrowLeft");
   await expect(viewer.getByTestId("viewer-position")).toHaveText("2 of 4");
   await expect(viewer.getByTestId("viewer-date")).toHaveText(/^(Taken|Added) \d{1,2} \w{3} \d{4}$/);
@@ -708,6 +776,17 @@ test("the viewer shows the town with a pin and a blurred photo background", asyn
     else expect(photoHeight).toBeLessThan(areaHeight - 40);
   }
 
+  /**
+   * The owner's case (8 Dec 2026): the place line made the phone viewer scroll. Without a caption
+   * or album the panel stays under its 60% cap, so it takes its content height and the image area
+   * the rest; the viewer itself does not scroll.
+   */
+  async function expectPhoneViewerFitsContent(name: string) {
+    const fit = await expectPhoneViewerFits(viewer, name);
+    expect(fit.panelScrollHeight, name).toBeLessThan(0.6 * fit.screenHeight);
+    expect(Math.abs(fit.panel.height - fit.panelScrollHeight), name).toBeLessThanOrEqual(1);
+  }
+
   // Desktop checks the backdrop behind the portrait, phones behind the landscape (both are
   // letterboxed in both layouts; each project covers the case the owner named).
   if (testInfo.project.name === "desktop") {
@@ -716,6 +795,7 @@ test("the viewer shows the town with a pin and a blurred photo background", asyn
       fullPage: false
     });
   } else {
+    await expectPhoneViewerFitsContent("place line");
     await reviewScreenshot(page, `m10b-viewer-place-${testInfo.project.name}`, {
       fullPage: false
     });
@@ -750,10 +830,131 @@ test("the viewer shows the town with a pin and a blurred photo background", asyn
   expect(await viewer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   const placeBox = await viewer.getByTestId("viewer-place").boundingBox();
   expect((placeBox?.x ?? 0) + (placeBox?.width ?? 0)).toBeLessThanOrEqual(320);
+  if (testInfo.project.name === "mobile") await expectPhoneViewerFitsContent("320px place line");
   await reviewScreenshot(page, `m10b-viewer-place-320-${testInfo.project.name}`, {
     fullPage: false
   });
   await page.setViewportSize(original);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+});
+
+test("the phone viewer never scrolls: a tall info panel shrinks the image area instead", async ({
+  page
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "The phone layout (below md) only.");
+  // Two synthetic photos, one with a place and one without, each with a 200-character caption and
+  // three albums: the tallest ordinary info panel. Dated 2 and 1 Feb 2026, the newest in the grid.
+  await gotoGallery(page);
+  const origin = new URL(page.url()).origin;
+  const vehicles = await page.request.get("/api/v1/vehicles");
+  const vehicleId = ((await vehicles.json()) as { data: Array<{ id: string }> }).data[0]?.id ?? "";
+  const api = `/api/v1/vehicles/${vehicleId}/gallery`;
+  const caption =
+    "Coastal road at dawn after a fresh wash, winter tyres still on and the heater running. "
+      .repeat(3)
+      .slice(0, 199)
+      .trimEnd()
+      .padEnd(200, ".");
+  expect(caption).toHaveLength(200);
+  const uploadPhoto = async (name: string, bytes: Uint8Array) => {
+    const response = await page.request.post(`${api}/photos`, {
+      headers: { origin },
+      multipart: { file: { name, mimeType: "image/jpeg", buffer: Buffer.from(bytes) } }
+    });
+    expect(response.status()).toBe(201);
+    const photo = ((await response.json()) as { data: { id: string; place: unknown } }).data;
+    const captioned = await page.request.patch(`${api}/photos/${photo.id}`, {
+      headers: { origin },
+      data: { caption }
+    });
+    expect(captioned.status()).toBe(200);
+    return photo;
+  };
+  const withPlace = await uploadPhoto(
+    "Long-place.jpg",
+    await syntheticJpegWithExifDates({
+      dateTimeOriginal: "2026:02:02 12:00:00",
+      gps: { latitude: 58.38, longitude: 26.722 },
+      width: 600,
+      height: 900,
+      colour: { r: 120, g: 200, b: 60 }
+    })
+  );
+  const withoutPlace = await uploadPhoto(
+    "Long-no-place.jpg",
+    await syntheticJpegWithExifDates({
+      dateTimeOriginal: "2026:02:01 12:00:00",
+      gps: false,
+      width: 1200,
+      height: 600,
+      colour: { r: 200, g: 60, b: 160 }
+    })
+  );
+  expect(withPlace.place).not.toBeNull();
+  expect(withoutPlace.place).toBeNull();
+  const albumNames = ["Coastal drives 2026", "Winter maintenance", "Detailing days"];
+  for (const name of albumNames) {
+    const created = await page.request.post(`${api}/albums`, {
+      headers: { origin },
+      data: { name }
+    });
+    expect(created.status()).toBe(201);
+    const albumId = ((await created.json()) as { data: { id: string } }).data.id;
+    const added = await page.request.post(`${api}/albums/${albumId}/photos`, {
+      headers: { origin },
+      data: { photoIds: [withPlace.id, withoutPlace.id] }
+    });
+    expect(added.ok()).toBe(true);
+  }
+
+  await openPage(page, "/gallery");
+  await expectThumbnailsLoaded(page);
+  const viewer = page.getByTestId("photo-viewer");
+  const size = page.viewportSize();
+  if (!size) throw new Error("No viewport.");
+  const original = size;
+
+  /** At the project width and 320 px (at 844 px the panel reaches its 60% cap here). */
+  async function expectViewerFits(label: string) {
+    await expect(viewer.getByTestId("viewer-caption")).toHaveText(caption);
+    await expect(viewer.getByTestId("viewer-albums").getByRole("listitem")).toHaveCount(3);
+    await expect
+      .poll(() =>
+        viewer
+          .getByTestId("viewer-image")
+          .evaluate(
+            (element) =>
+              (element as HTMLImageElement).complete &&
+              (element as HTMLImageElement).naturalWidth > 0
+          )
+      )
+      .toBe(true);
+    for (const width of [original.width, 320]) {
+      await page.setViewportSize({ width, height: original.height });
+      await expectPhoneViewerFits(viewer, `${width}px ${label}`);
+      // The screenshot shows the panel as it opens (the check above scrolled it to the actions).
+      await viewer.getByTestId("viewer-panel").evaluate((panel) => panel.scrollTo(0, 0));
+      await reviewScreenshot(
+        page,
+        `m10b-viewer-${label}-${width === original.width ? testInfo.project.name : width}`,
+        { fullPage: false }
+      );
+    }
+    await page.setViewportSize(original);
+  }
+
+  await page.locator(`[data-photo-tile="${withPlace.id}"]`).click();
+  await expect(viewer).toBeVisible();
+  await expect(viewer.getByTestId("viewer-date")).toHaveText("Taken 2 Feb 2026");
+  await expect(viewer.getByTestId("viewer-place")).toBeVisible();
+  await expectViewerFits("long-place");
+
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByTestId("viewer-date")).toHaveText("Taken 1 Feb 2026");
+  await expect(viewer.getByTestId("viewer-place")).toHaveCount(0);
+  await expectViewerFits("long");
+
   await page.keyboard.press("Escape");
   await expect(viewer).toBeHidden();
 });

@@ -113,9 +113,12 @@ function CaptionEditor({
 }
 
 /**
- * The photo viewer: a dialog (full screen on phones) with a fixed image area, so moving between
- * photos never shifts the layout. ←/→ and the Prev/Next buttons move through the loaded photos
- * (loading the next page at the end); Escape closes and focus returns to the photo's tile.
+ * The photo viewer: a dialog (full screen on phones) whose image area does not depend on the
+ * photo's shape, so moving between photos never shifts the layout. On phones the viewer itself
+ * never scrolls: the info panel takes its content height (at most 60% of the screen, scrolling
+ * inside beyond that) and the image area the rest (at least 40%). ←/→ and the Prev/Next buttons
+ * move through the loaded photos (loading the next page at the end); Escape closes and focus
+ * returns to the photo's tile.
  */
 export function PhotoViewer({
   vehicleId,
@@ -186,14 +189,14 @@ export function PhotoViewer({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm" />
         <Dialog.Content
-          className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background focus:outline-none md:inset-4 md:overflow-hidden md:rounded-3xl md:border md:border-border lg:flex-row"
+          className="fixed inset-0 z-50 flex h-dvh flex-col overflow-hidden bg-background focus:outline-none md:inset-4 md:h-auto md:rounded-3xl md:border md:border-border lg:flex-row"
           onKeyDown={onKeyDown}
           onCloseAutoFocus={onCloseAutoFocus}
           aria-describedby={undefined}
           data-testid="photo-viewer"
         >
           <div
-            className="relative isolate flex h-[56dvh] shrink-0 items-center justify-center overflow-hidden bg-black md:h-auto md:min-h-0 md:flex-1 lg:h-full"
+            className="relative isolate flex min-h-[40dvh] flex-1 items-center justify-center overflow-hidden bg-black md:min-h-0 lg:h-full"
             data-testid="viewer-image-area"
           >
             {/*
@@ -248,7 +251,10 @@ export function PhotoViewer({
               <ChevronRight className="size-6" aria-hidden="true" />
             </Button>
           </div>
-          <div className="flex min-h-0 flex-col gap-5 p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] lg:w-96 lg:shrink-0 lg:overflow-y-auto">
+          <div
+            className="flex max-h-[60dvh] min-h-0 shrink-0 flex-col gap-5 overflow-y-auto p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] md:max-h-none md:shrink md:overflow-visible lg:w-96 lg:shrink-0 lg:overflow-y-auto"
+            data-testid="viewer-panel"
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <Dialog.Title className="text-lg font-semibold" data-testid="viewer-date">
