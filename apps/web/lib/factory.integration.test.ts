@@ -34,6 +34,8 @@ import {
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getServerEnvironment } from "@/lib/server/env";
+
 /*
  * Milestone 10a through the real routes: the session is mocked, the services are real and use
  * the guarded mboard_test database and a temporary storage directory. All data is synthetic
@@ -129,7 +131,9 @@ let vehicleNoVin = "";
 let vehicleOtherVin = "";
 let vehicleB = "";
 
-const origin = "http://localhost:3000";
+// The mutation guard accepts only the configured application origin (APP_BASE_URL; in the
+// generated test environment and in CI http://127.0.0.1:3100), so requests are built from it.
+const origin = new URL(getServerEnvironment().APP_BASE_URL).origin;
 const base = (vehicleId: string) => `${origin}/api/v1/vehicles/${vehicleId}/factory-specification`;
 const ctx = (vehicleId: string) => ({ params: Promise.resolve({ vehicleId }) });
 const optionCtx = (vehicleId: string, code: string) => ({

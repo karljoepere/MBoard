@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getServerEnvironment } from "@/lib/server/env";
+
 /*
  * The modification routes check sign-in before any other work: an anonymous request gets 401
  * without parsing the body or touching the service. The session and the services are mocked, so
@@ -25,12 +27,14 @@ const vehicleId = "4b3c1a2e-0f6d-4c8e-9a71-2d5e6f708192";
 const modificationId = "8c2d0e4f-6a1b-4f3c-8d5e-7a9b0c1d2e3f";
 const listContext = { params: Promise.resolve({ vehicleId }) };
 const itemContext = { params: Promise.resolve({ vehicleId, modificationId }) };
-const url = `http://localhost:3000/api/v1/vehicles/${vehicleId}/modifications`;
+// Same-origin requests (the configured APP_BASE_URL), so a 401 can only come from the session check.
+const origin = new URL(getServerEnvironment().APP_BASE_URL).origin;
+const url = `${origin}/api/v1/vehicles/${vehicleId}/modifications`;
 
 function request(method: string, body?: unknown, target = url): Request {
   return new Request(target, {
     method,
-    headers: { origin: "http://localhost:3000", "content-type": "application/json" },
+    headers: { origin, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
 }
