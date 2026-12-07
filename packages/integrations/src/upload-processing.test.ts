@@ -14,6 +14,7 @@ import {
   syntheticPdf,
   syntheticPng,
   syntheticPngWithIcc,
+  syntheticTransparentPng,
   syntheticWebp,
   syntheticZip
 } from "./synthetic-files";
@@ -82,6 +83,22 @@ describe("image processing", () => {
     const small = await processed(await syntheticPng(300, 200));
     const smallMetadata = await sharp(small.bytes).metadata();
     expect([smallMetadata.width, smallMetadata.height]).toEqual([300, 200]);
+  });
+
+  it("keeps transparency: a transparent PNG stays transparent in the stored WebP (M10a)", async () => {
+    const input = await syntheticTransparentPng(200, 120);
+    const output = await processed(input, "BMW vehicle image.png");
+    expect(output.mediaType).toBe("image/webp");
+    const { data, info } = await sharp(output.bytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect(info.channels).toBe(4);
+    const alphaAt = (x: number, y: number) => data[(y * info.width + x) * info.channels + 3];
+    // The corner is transparent, the centre block opaque: the image was not flattened.
+    expect(alphaAt(0, 0)).toBe(0);
+    expect(alphaAt(Math.floor(info.width / 2), Math.floor(info.height / 2))).toBe(255);
+    expect((await sharp(output.bytes).metadata()).hasAlpha).toBe(true);
   });
 
   it("rejects an image above the pixel limit before decoding it", async () => {

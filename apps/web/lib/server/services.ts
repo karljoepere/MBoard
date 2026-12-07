@@ -5,6 +5,7 @@ import {
   AttachmentService,
   BmwService,
   ExpenseStatisticsService,
+  FactorySpecificationService,
   FuelService,
   MaintenanceService,
   ModificationService,
@@ -18,6 +19,7 @@ import {
   AttachmentRepository,
   BmwConnectionRepository,
   ExpenseStatisticsRepository,
+  FactoryRepository,
   FuelRepository,
   GarageRepository,
   MaintenanceRepository,
@@ -28,6 +30,7 @@ import {
   TireRepository
 } from "@mboard/db";
 import { LocalFileStorage } from "@mboard/integrations";
+import { CarDataArchiveParser } from "@mboard/integrations/cardata-archive";
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
 
 import { database } from "./database";
@@ -85,15 +88,28 @@ export const expenseStatisticsService = new ExpenseStatisticsService(
   new ExpenseStatisticsRepository(database.db)
 );
 
+const attachmentQuotaBytes =
+  environment.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES ?? ATTACHMENT_QUOTA_BYTES;
+
 export const attachmentService = new AttachmentService(
   garageRepository,
   new AttachmentRepository(database.db),
   fileStorage,
   new SharpUploadProcessor(),
-  {
-    quotaBytes: environment.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES ?? ATTACHMENT_QUOTA_BYTES,
-    log: logAttachmentEvent
-  }
+  { quotaBytes: attachmentQuotaBytes, log: logAttachmentEvent }
+);
+
+/**
+ * Milestone 10a: factory facts, option codes and the BMW vehicle image. The CarData archive is
+ * parsed in memory and never stored; its image follows the M5b upload pipeline and quota.
+ */
+export const factorySpecificationService = new FactorySpecificationService(
+  garageRepository,
+  new FactoryRepository(database.db),
+  new CarDataArchiveParser(),
+  new SharpUploadProcessor(),
+  fileStorage,
+  { quotaBytes: attachmentQuotaBytes, log: logAttachmentEvent }
 );
 
 export const bmwConnectionRepository = new BmwConnectionRepository(database.db);

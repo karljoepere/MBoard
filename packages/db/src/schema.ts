@@ -1814,6 +1814,167 @@ export const modificationAttachments = pgTable(
 );
 
 // ---------------------------------------------------------------------------------------------
+// Milestone 10a: factory specification (ADR-022). Facts and option codes of how the car left the
+// factory, from the owner's BMW CarData archive or entered by hand, plus the BMW vehicle image and
+// build-sheet documents linked to the vehicle's factory specification.
+
+export const factorySource = pgEnum("factory_source", ["cardata_archive", "air_report", "owner"]);
+export const factoryFactKey = pgEnum("factory_fact_key", [
+  "brand",
+  "model",
+  "series",
+  "type_code",
+  "body",
+  "doors",
+  "steering",
+  "head_unit",
+  "navigation",
+  "sunroof",
+  "engine",
+  "power_kw",
+  "transmission",
+  "drive",
+  "fuel",
+  "powertrain",
+  "paint",
+  "upholstery",
+  "production_date",
+  "plant",
+  "first_delivery_date",
+  "first_delivery_to",
+  "warranty_start",
+  "market_version",
+  "engine_number",
+  "transmission_number",
+  "custom"
+]);
+export const factoryAttachmentRole = pgEnum("factory_attachment_role", [
+  "vehicle_image",
+  "document"
+]);
+
+/** Trimmed text without control characters, 1–`maximum` characters. */
+function boundedText(column: AnyPgColumn, maximum: number) {
+  return sql`length(${column}) between 1 and ${sql.raw(String(maximum))} and ${column} = btrim(${column}) and ${column} !~ '[[:cntrl:]]'`;
+}
+
+export const factoryFacts = pgTable(
+  "factory_facts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    key: factoryFactKey("key").notNull(),
+    /** Required for (and only for) custom facts. */
+    label: text("label"),
+    /** Display text; per-key rules (dates, whole numbers) are checked by the domain. */
+    value: text("value").notNull(),
+    code: text("code"),
+    /** The source's original text; set by the CarData import only. */
+    rawValue: text("raw_value"),
+    source: factorySource("source").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "factory_facts_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("factory_facts_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    uniqueIndex("factory_facts_standard_key_unique")
+      .on(table.ownerId, table.vehicleId, table.key)
+      .where(sql`${table.key} <> 'custom'`),
+    uniqueIndex("factory_facts_custom_label_unique")
+      .on(table.ownerId, table.vehicleId, sql`lower(${table.label})`)
+      .where(sql`${table.key} = 'custom'`),
+    check(
+      "factory_facts_label_valid",
+      sql`(${table.key} = 'custom') = (${table.label} is not null) and (${table.label} is null or (${boundedText(table.label, 40)}))`
+    ),
+    check("factory_facts_value_valid", boundedText(table.value, 120)),
+    check(
+      "factory_facts_code_valid",
+      sql`${table.code} is null or (${boundedText(table.code, 10)})`
+    ),
+    check(
+      "factory_facts_raw_value_valid",
+      sql`${table.rawValue} is null or (length(${table.rawValue}) between 1 and 200 and ${table.rawValue} !~ '[[:cntrl:]]')`
+    ),
+    check(
+      "factory_facts_raw_value_import_only",
+      sql`${table.rawValue} is null or ${table.source} = 'cardata_archive'`
+    )
+  ]
+);
+
+export const factoryOptions = pgTable(
+  "factory_options",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    /** Four characters 0–9/A–Z, stored upper-case. */
+    code: text("code").notNull(),
+    /** The user's name; the catalogue name applies when null. */
+    nameOverride: text("name_override"),
+    source: factorySource("source").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "factory_options_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("factory_options_owner_vehicle_code_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.code
+    ),
+    check("factory_options_code_valid", sql`${table.code} ~ '^[0-9A-Z]{4}$'`),
+    check(
+      "factory_options_name_override_valid",
+      sql`${table.nameOverride} is null or (${boundedText(table.nameOverride, 120)})`
+    )
+  ]
+);
+
+/**
+ * Files linked to a vehicle's factory specification (the target ID is the vehicle): the BMW
+ * vehicle image (at most one per vehicle) and build-sheet documents. The M5b join-table pattern.
+ */
+export const factoryAttachments = pgTable(
+  "factory_attachments",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    attachmentId: uuid("attachment_id").notNull(),
+    role: factoryAttachmentRole("role").notNull(),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({ name: "factory_attachments_pk", columns: [table.attachmentId, table.vehicleId] }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.attachmentId],
+      foreignColumns: [attachments.ownerId, attachments.vehicleId, attachments.id],
+      name: "factory_attachments_attachment_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "factory_attachments_vehicle_fk"
+    }).onDelete("restrict"),
+    uniqueIndex("factory_attachments_one_vehicle_image")
+      .on(table.ownerId, table.vehicleId)
+      .where(sql`${table.role} = 'vehicle_image'`),
+    index("factory_attachments_target_idx").on(table.ownerId, table.vehicleId)
+  ]
+);
+
+// ---------------------------------------------------------------------------------------------
 // Milestone 7: fuel log (ADR-019). Stations are owner-scoped and shared by the owner's vehicles;
 // each refuel owns exactly one `fuel` expense, written in the same transaction.
 

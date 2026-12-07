@@ -56,7 +56,11 @@ export function Launcher({
   disabledReason?: string;
   /** Opens the dialog on the first render (for example from a deep link). */
   initiallyOpen?: boolean;
-  children: (onSaved: (message: string, followUp?: SavedFollowUp) => void) => ReactNode;
+  /** `close` closes the dialog without saving (for an in-form Cancel button). */
+  children: (
+    onSaved: (message: string, followUp?: SavedFollowUp) => void,
+    close: () => void
+  ) => ReactNode;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(initiallyOpen);
@@ -107,12 +111,15 @@ export function Launcher({
         }}
       >
         <div key={session}>
-          {children((saved, next) => {
-            setMessage(saved);
-            setFollowUp(next ?? null);
-            setOpen(false);
-            router.refresh();
-          })}
+          {children(
+            (saved, next) => {
+              setMessage(saved);
+              setFollowUp(next ?? null);
+              setOpen(false);
+              router.refresh();
+            },
+            () => setOpen(false)
+          )}
         </div>
       </FormDialog>
     </>

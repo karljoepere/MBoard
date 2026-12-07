@@ -8,7 +8,7 @@ export default function GalleryPage() {
       title="Gallery"
       description="Private optimized photos, albums, and allowlisted external video links."
       icon={Images}
-      milestone="Milestone 10"
+      milestone="Milestone 10b"
       planned={[
         "Optimized photos with metadata removal and quota checks",
         "Albums reference existing assets rather than copying files",

@@ -116,3 +116,159 @@ export function syntheticZip(): Uint8Array {
   bytes.set([0x50, 0x4b, 0x03, 0x04], 0);
   return bytes;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Milestone 10a: a synthetic BMW CarData archive (format as described in BMW_INTEGRATION.md).
+// Every value is invented: the VIN is not a real vehicle's, the option list mixes catalogue codes
+// with invented ones, and the excluded sections carry made-up markers so tests can prove that
+// nothing outside the basic data and the image leaves the parser.
+
+/** A syntactically plausible but invented VIN used only in tests. */
+export const SYNTHETIC_ARCHIVE_VIN = "WBSYNTH0000000001";
+/** Markers inside the excluded sections; they must never appear in a parse result. */
+export const SYNTHETIC_EXCLUDED_MARKERS = [
+  "59.4370001",
+  "24.7535002",
+  "SYNTHETIC-FAULT-CODE-4711",
+  "Synthetic Service Partner Ltd",
+  "SYNTHETIC-CONTRACT-0815"
+] as const;
+
+/**
+ * A PNG with real transparency: a transparent canvas with an opaque blue block in the middle.
+ * The top-left pixel is fully transparent.
+ */
+export async function syntheticTransparentPng(
+  width = 200,
+  height = 120,
+  colour: { r: number; g: number; b: number } = { r: 20, g: 90, b: 200 }
+): Promise<Uint8Array> {
+  const block = await sharp({
+    create: {
+      width: Math.max(1, Math.floor(width / 2)),
+      height: Math.max(1, Math.floor(height / 2)),
+      channels: 4,
+      background: { ...colour, alpha: 1 }
+    }
+  })
+    .png()
+    .toBuffer();
+  return toBytes(
+    await sharp({
+      create: { width, height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+    })
+      .composite([{ input: block, gravity: "centre" }])
+      .png()
+      .toBuffer()
+  );
+}
+
+/** The synthetic basic values (BMW's names) of the default archive. */
+export const SYNTHETIC_ARCHIVE_BASIC_VALUES: ReadonlyArray<readonly [string, string]> = [
+  ["Activation status of the installed SIM card", "ACTIVE"],
+  ["Brand", "BMW"],
+  ["Development series", "F87"],
+  ["Series", "2"],
+  ["Model name", "M2 Competition"],
+  ["Model key", "2U71"],
+  ["Body type", "Coupe"],
+  ["Number of doors", "2"],
+  ["Navigation system", "True"],
+  ["Headunit", "NBTEVO"],
+  ["Sun roof", "False"],
+  ["Country code", "EE"],
+  ["Steering", "LL"],
+  ["Engine", "S55"],
+  ["Drive train", "CONV"],
+  ["Propulsion type", "BE"],
+  ["Colour description", "LONG BEACH BLUE METALLIC"],
+  ["Colour code raw", "C16"],
+  ["Construction date", "2020-03-13T00:00:00.000+0000"],
+  // Catalogue codes mixed with invented ones (ZZ01, ZZ02).
+  ["List of optional equipment", "01CA,02MK,0712,08KA,0760,ZZ01,0674,ZZ02"]
+];
+
+function escapeXml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export type SyntheticArchiveOptions = {
+  vin?: string;
+  basicValues?: ReadonlyArray<readonly [string, string]>;
+  /** PNG bytes, `null` for no `<vehicleImage>`, or raw text (for invalid base64). */
+  image?: Uint8Array | null | { rawText: string };
+  /** Include the excluded telemetry, contract and partner sections (default true). */
+  excludedSections?: boolean;
+  root?: string;
+  withBasicData?: boolean;
+  /** Raw text inserted after the XML declaration (for DOCTYPE/ENTITY tests). */
+  prolog?: string;
+};
+
+/** Builds a synthetic archive XML document. */
+export async function syntheticCarDataArchive(
+  options: SyntheticArchiveOptions = {}
+): Promise<Uint8Array> {
+  const vin = options.vin ?? SYNTHETIC_ARCHIVE_VIN;
+  const root = options.root ?? "customerArchiveContent";
+  const image = options.image === undefined ? await syntheticTransparentPng() : options.image;
+  const values = (options.basicValues ?? SYNTHETIC_ARCHIVE_BASIC_VALUES)
+    .map(
+      ([name, value]) =>
+        `    <telematicValue><name>${escapeXml(name)}</name><value>${escapeXml(value)}</value></telematicValue>`
+    )
+    .join("\n");
+  const imageXml =
+    image === null
+      ? ""
+      : "rawText" in image
+        ? `  <vehicleImage>${image.rawText}</vehicleImage>\n`
+        : `  <vehicleImage>\n${(
+            Buffer.from(image)
+              .toString("base64")
+              .match(/.{1,76}/g) ?? []
+          ).join("\n")}\n  </vehicleImage>\n`;
+  const excluded =
+    options.excludedSections === false
+      ? ""
+      : [
+          "  <casaContractDetailsDataList><contract><id>SYNTHETIC-CONTRACT-0815</id><partner>Synthetic Service Partner Ltd</partner></contract></casaContractDetailsDataList>",
+          '  <telematicValueList dataCategory="VEHICLE_STATUS">',
+          "    <telematicValue><name>Latitude</name><value>59.4370001</value></telematicValue>",
+          "    <telematicValue><name>Longitude</name><value>24.7535002</value></telematicValue>",
+          "  </telematicValueList>",
+          '  <telematicValueList dataCategory="EVENTS">',
+          "    <telematicValue><name>Fault memory</name><value>SYNTHETIC-FAULT-CODE-4711</value></telematicValue>",
+          "  </telematicValueList>",
+          "  <logoURL>https://example.invalid/logo.png</logoURL>",
+          "  <telematicCatalogName>Synthetic catalogue</telematicCatalogName>",
+          ""
+        ].join("\n");
+  const basic =
+    options.withBasicData === false
+      ? ""
+      : `  <basicVehicleData dataCategory="BASIC_DATA">\n${values}\n  </basicVehicleData>\n`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${options.prolog ?? ""}<${root} keyListFileName="BMW-CarData-KeyList_${escapeXml(vin)}_07-12-2026.xml" lang="EN" vin="${escapeXml(vin)}" requestDate="07-12-2026" unitOfLength="km">\n${basic}${excluded}${imageXml}</${root}>\n`;
+  return new TextEncoder().encode(xml);
+}
+
+/** Test helper: the alpha of the top-left pixel and of the centre pixel, and the format. */
+export async function imageAlphaSamples(
+  bytes: Uint8Array
+): Promise<{ format: string | undefined; corner: number; centre: number }> {
+  const format = (await sharp(bytes).metadata()).format;
+  const { data, info } = await sharp(bytes)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const alphaAt = (x: number, y: number) => data[(y * info.width + x) * info.channels + 3] ?? -1;
+  return {
+    format,
+    corner: alphaAt(0, 0),
+    centre: alphaAt(Math.floor(info.width / 2), Math.floor(info.height / 2))
+  };
+}

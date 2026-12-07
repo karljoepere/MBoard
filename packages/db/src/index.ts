@@ -15,3 +15,4 @@ export * from "./tire-repository";
 export * from "./fuel-repository";
 export * from "./expense-statistics-repository";
 export * from "./modification-repository";
+export * from "./factory-repository";

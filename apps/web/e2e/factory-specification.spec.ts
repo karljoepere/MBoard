@@ -1,0 +1,414 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { syntheticCarDataArchive, syntheticPdf } from "@mboard/integrations/testing";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+
+import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
+
+// Milestone 10a: the Factory Specification page and the Overview hero image (ADR-022). One
+// synthetic account per project (`e2e-m10a-<project>`, desktop and mobile) owns an M2 Competition
+// with the synthetic archive VIN and no factory data (see `seedFactoryFixtures`); the tests run in
+// order and build on each other. The archive is generated: synthetic VIN, catalogue codes mixed
+// with invented ones (ZZ01, ZZ02) and a generated PNG with transparency.
+
+test.describe.configure({ mode: "serial" });
+
+const MUTATION_TIMEOUT = 30_000;
+const MIRRORED = "matrix(-1, 0, 0, 1, 0, 0)";
+
+const storageState = join(
+  tmpdir(),
+  `mboard-e2e-m10a-${process.env.TEST_WORKER_INDEX ?? "main"}.json`
+);
+test.use({ storageState });
+
+test.beforeAll(async ({ browser }, testInfo) => {
+  if (testInfo.project.name === "tablet") return;
+  const baseURL = testInfo.project.use.baseURL;
+  if (!baseURL) throw new Error("The Playwright baseURL is not configured.");
+  const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  await signIn(page, accountEmail("m10a", testInfo));
+  await context.storageState({ path: storageState });
+  await context.close();
+});
+
+test.beforeEach(({}, testInfo) => {
+  test.skip(testInfo.project.name === "tablet", "M10a flows run on desktop and mobile.");
+});
+
+function dialog(page: Page, name: string): Locator {
+  return page.getByRole("dialog", { name });
+}
+
+async function gotoFactory(page: Page) {
+  await openPage(page, "/factory-specification");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Factory Specification" })
+  ).toBeVisible();
+}
+
+async function expectNoHorizontalOverflow(page: Page, label: string) {
+  const dimensions = await page.evaluate(() => ({
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth
+  }));
+  expect(dimensions.scrollWidth, `${label} overflowed`).toBeLessThanOrEqual(dimensions.clientWidth);
+}
+
+/** The project width plus 1024 px (desktop) or 320 px (phone), without horizontal overflow. */
+async function checkWidths(page: Page, testInfo: TestInfo, label: string) {
+  await expectNoHorizontalOverflow(page, `${testInfo.project.name} ${label}`);
+  await reviewScreenshot(page, `m10a-${label}-${testInfo.project.name}`);
+  const original = page.viewportSize();
+  const extra = testInfo.project.name === "desktop" ? 1024 : 320;
+  if (original) {
+    await page.setViewportSize({ width: extra, height: original.height });
+    await expectNoHorizontalOverflow(page, `${extra}px ${label}`);
+    await reviewScreenshot(page, `m10a-${label}-${extra}`);
+    await page.setViewportSize(original);
+  }
+}
+
+/** Runs an action that refreshes or navigates in the app and waits for that response to end. */
+async function settled(page: Page, action: () => Promise<void>) {
+  const response = page.waitForResponse(
+    (candidate) => {
+      const headers = candidate.request().headers();
+      return headers.rsc === "1" && headers["next-router-prefetch"] === undefined;
+    },
+    { timeout: MUTATION_TIMEOUT }
+  );
+  await action();
+  await (await response).finished();
+}
+
+async function archiveFile() {
+  return {
+    name: "BMW-CarData-KeyList_WBSYNTH0000000001_07-12-2026.xml",
+    mimeType: "text/xml",
+    buffer: Buffer.from(await syntheticCarDataArchive())
+  };
+}
+
+/** Opens the import dialog, chooses the synthetic archive and waits for the preview. */
+async function previewImport(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Import CarData archive" }).click();
+  const importDialog = dialog(page, "Import CarData archive");
+  await expect(importDialog).toBeVisible();
+  await importDialog.getByLabel(/CarData archive \(XML\)/).setInputFiles(await archiveFile());
+  await expect(importDialog.getByTestId("import-preview")).toBeVisible({
+    timeout: MUTATION_TIMEOUT
+  });
+  return importDialog;
+}
+
+async function applyImport(page: Page, importDialog: Locator) {
+  await settled(page, async () => {
+    await importDialog.getByRole("button", { name: "Apply import" }).click();
+    await expect(importDialog).toBeHidden({ timeout: MUTATION_TIMEOUT });
+  });
+}
+
+function factRow(page: Page, group: string, label: string): Locator {
+  return page
+    .getByTestId(`fact-group-${group}`)
+    .getByTestId("fact-row")
+    .filter({ has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) });
+}
+
+function optionRow(page: Page, code: string): Locator {
+  return page
+    .getByTestId("option-row")
+    .filter({ has: page.getByTestId("option-code").getByText(code, { exact: true }) });
+}
+
+test("empty state with both header buttons; dialogs return focus", async ({ page }, testInfo) => {
+  await gotoFactory(page);
+  await expect(page.getByText("How your car left the factory.")).toBeVisible();
+  const empty = page.getByTestId("factory-empty");
+  await expect(empty).toContainText("No factory data yet.");
+  await expect(empty).toContainText(
+    "Import your BMW CarData archive (MyBMW portal → BMW CarData) or enter the details yourself."
+  );
+  await expect(empty.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Import CarData archive" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(1);
+  await expect(page.getByTestId("factory-hero")).toHaveCount(0);
+  await expect(page.getByTestId("option-codes")).toContainText("Option codes (0)");
+  await checkWidths(page, testInfo, "empty");
+
+  for (const name of ["Import CarData archive", "Edit"]) {
+    const trigger = page.getByTestId("page-actions").getByRole("button", { name, exact: true });
+    await trigger.click();
+    const opened = page.getByRole("dialog");
+    await expect(opened).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(opened).toBeHidden();
+    await expect(trigger).toBeFocused();
+  }
+
+  // Without an image the Overview hero keeps its layout and has the Factory specification link.
+  await openPage(page, "/");
+  await expect(page.getByTestId("hero-image")).toHaveCount(0);
+  await expect(page.getByTestId("vehicle-paint")).toHaveCount(0);
+  await expect(page.getByTestId("factory-link")).toHaveText(/Factory specification/);
+});
+
+test("import the archive: preview, apply, facts, options and the unmirrored image", async ({
+  page
+}, testInfo) => {
+  await gotoFactory(page);
+  const importDialog = await previewImport(page);
+  const preview = importDialog.getByTestId("import-preview");
+  await expect(preview).toContainText("VIN matches this car");
+  await expect(preview).toContainText("WBSYNTH0000000001");
+  await expect(importDialog.getByTestId("import-fact-changes")).toContainText(
+    "Paint: Long Beach Blue metallic (C16)"
+  );
+  await expect(importDialog.getByTestId("import-fact-changes")).toContainText(
+    "Steering: Left-hand drive"
+  );
+  await expect(importDialog.getByTestId("import-options")).toContainText(
+    "8 options added: 01CA, 02MK, 0712, 08KA, 0760, ZZ01, 0674, ZZ02"
+  );
+  await expect(importDialog.getByTestId("import-image")).toHaveText("The BMW image will be added.");
+  await reviewScreenshot(page, `m10a-import-preview-${testInfo.project.name}`);
+  await applyImport(page, importDialog);
+
+  const hero = page.getByTestId("factory-hero");
+  await expect(hero.getByRole("heading", { level: 2 })).toHaveText("BMW M2 Competition");
+  await expect(page.getByTestId("factory-meta")).toHaveText("F87 · 2U71 · S55");
+  await expect(page.getByTestId("factory-paint")).toContainText("Long Beach Blue metallic");
+  await expect(page.getByTestId("factory-paint")).toContainText("C16");
+  await expect(page.getByTestId("factory-built")).toHaveText("Built 13 Mar 2020");
+  const image = page.getByTestId("factory-image");
+  await expect(image).toHaveAttribute("alt", "BMW image of your M2 Competition");
+  await expect
+    .poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  expect(await image.evaluate((element) => getComputedStyle(element).transform)).toBe("none");
+  if (testInfo.project.name === "mobile") {
+    // On phones the image sits above the text.
+    const imageBox = await image.boundingBox();
+    const titleBox = await hero.getByRole("heading", { level: 2 }).boundingBox();
+    expect(imageBox && titleBox && imageBox.y < titleBox.y).toBe(true);
+  }
+
+  await expect(factRow(page, "vehicle", "Steering")).toContainText("Left-hand drive");
+  await expect(factRow(page, "vehicle", "Steering").getByTestId("fact-source")).toHaveText(
+    "CarData"
+  );
+  await expect(factRow(page, "colour_trim", "Paint")).toContainText("C16");
+  await expect(factRow(page, "identification", "VIN")).toContainText("WBSYNTH0000000001");
+  await expect(factRow(page, "identification", "VIN").getByTestId("fact-source")).toHaveCount(0);
+  await expect(page.getByTestId("fact-group-production")).toBeVisible();
+  // Empty groups are hidden.
+  await expect(page.getByTestId("fact-group-other")).toHaveCount(0);
+  await expect(page.getByTestId("option-codes")).toContainText("Option codes (8)");
+  await checkWidths(page, testInfo, "full");
+});
+
+test("search options and toggle the technical and market codes", async ({ page }) => {
+  await gotoFactory(page);
+  const card = page.getByTestId("option-codes");
+  await expect(card.getByTestId("option-group-technical_market")).toHaveCount(0);
+  const toggle = card.getByTestId("technical-toggle");
+  await expect(toggle).toHaveText("Show technical and market codes (2)");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(card.getByTestId("option-group-technical_market")).toContainText(
+    "Oil service interval 24 months / 30,000 km"
+  );
+  await toggle.click();
+  await expect(card.getByTestId("option-group-technical_market")).toHaveCount(0);
+
+  await expect(card.getByTestId("option-group-other")).toContainText("Name not known");
+  const search = card.getByRole("searchbox", { name: "Search code or name" });
+  // BMW's original wording is searchable; the tidied name is shown.
+  await search.fill("transm.");
+  await expect(card.getByTestId("option-row")).toHaveCount(1);
+  await expect(optionRow(page, "02MK")).toContainText("M twin-clutch transmission with Drivelogic");
+  await expect(card.getByTestId("technical-toggle")).toHaveCount(0);
+  // Search covers the collapsed technical group too.
+  await search.fill("01ca");
+  await expect(optionRow(page, "01CA")).toBeVisible();
+  await search.fill("no such option");
+  await expect(card.getByTestId("options-no-match")).toBeVisible();
+  await search.fill("");
+  await expect(card.getByTestId("technical-toggle")).toBeVisible();
+});
+
+test("add, rename and remove an option", async ({ page }) => {
+  await gotoFactory(page);
+  const card = page.getByTestId("option-codes");
+  const add = card.getByRole("button", { name: "Add option" });
+  await add.click();
+  const addDialog = dialog(page, "Add option");
+  await addDialog.getByRole("textbox", { name: /^Code/ }).fill("zz03");
+  await expect(addDialog).toContainText("This code isn't in the catalogue, so it needs a name.");
+  await addDialog.getByRole("button", { name: "Add option" }).click();
+  await expect(addDialog.getByRole("alert")).toContainText("needs a name");
+  await addDialog.getByRole("textbox", { name: /^Name/ }).fill("Synthetic splitter");
+  await addDialog.getByLabel("Source").selectOption({ label: "BMW AIR report" });
+  await settled(page, async () => {
+    await addDialog.getByRole("button", { name: "Add option" }).click();
+    await expect(addDialog).toBeHidden({ timeout: MUTATION_TIMEOUT });
+  });
+  await expect(add).toBeFocused();
+  await expect(card.getByTestId("option-group-other")).toContainText("Synthetic splitter");
+  await expect(card).toContainText("Option codes (9)");
+
+  // Rename through the row menu (keyboard), focus returns to the menu button.
+  const menuButton = card.getByRole("button", { name: "Actions for option ZZ03" });
+  await menuButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menuButton).toBeFocused();
+  await menuButton.click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const rename = dialog(page, "Rename ZZ03");
+  await rename.getByRole("textbox", { name: /^Name/ }).fill("Synthetic front splitter");
+  await settled(page, async () => {
+    await rename.getByRole("button", { name: "Save name" }).click();
+    await expect(rename).toBeHidden({ timeout: MUTATION_TIMEOUT });
+  });
+  await expect(optionRow(page, "ZZ03")).toContainText("Synthetic front splitter");
+  await expect(card.getByRole("button", { name: "Actions for option ZZ03" })).toBeFocused();
+
+  await card.getByRole("button", { name: "Actions for option ZZ03" }).click();
+  await page.getByRole("menuitem", { name: "Remove" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Remove option ZZ03?" });
+  await expect(confirm).toContainText("It was entered by hand.");
+  await settled(page, async () => {
+    await confirm.getByRole("button", { name: "Remove option" }).click();
+    await expect(confirm).toBeHidden({ timeout: MUTATION_TIMEOUT });
+  });
+  await expect(optionRow(page, "ZZ03")).toHaveCount(0);
+  await expect(card).toContainText("Option codes (8)");
+});
+
+test("edit facts by hand; a re-import keeps them", async ({ page }, testInfo) => {
+  await gotoFactory(page);
+  const trigger = page
+    .getByTestId("page-actions")
+    .getByRole("button", { name: "Edit", exact: true });
+  await trigger.click();
+  const edit = dialog(page, "Edit factory specification");
+  await expect(edit).toBeVisible();
+  // Hints instead of example placeholders.
+  const plant = edit.getByTestId("edit-fact-plant").getByRole("textbox", { name: /^Plant/ });
+  expect(await plant.getAttribute("placeholder")).toBeNull();
+  const paint = edit.getByTestId("edit-fact-paint");
+  await paint.getByRole("textbox", { name: "Paint", exact: true }).fill("Long Beach Blue");
+  // Editing a CarData value makes it your entry; choose the AIR report instead.
+  await expect(paint.getByLabel("Source of Paint")).toHaveValue("owner");
+  await paint.getByLabel("Source of Paint").selectOption({ label: "BMW AIR report" });
+  await plant.fill("Leipzig");
+  await edit
+    .getByTestId("edit-fact-power_kw")
+    .getByRole("textbox", { name: /^Power/ })
+    .fill("302");
+  await edit.getByRole("button", { name: "Add field" }).click();
+  const custom = edit.getByTestId("edit-custom-field");
+  await custom.getByRole("textbox", { name: "Label" }).fill("Keys");
+  await custom.getByRole("textbox", { name: "Value" }).fill("2");
+  await reviewScreenshot(page, `m10a-edit-${testInfo.project.name}`);
+  await settled(page, async () => {
+    await edit.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(edit).toBeHidden({ timeout: MUTATION_TIMEOUT });
+  });
+  await expect(trigger).toBeFocused();
+  await expect(factRow(page, "colour_trim", "Paint")).toContainText("Long Beach Blue");
+  await expect(factRow(page, "colour_trim", "Paint").getByTestId("fact-source")).toHaveText("AIR");
+  await expect(factRow(page, "production", "Plant").getByTestId("fact-source")).toHaveText(
+    "Own entry"
+  );
+  await expect(factRow(page, "other", "Keys")).toContainText("2");
+  await expect(page.getByTestId("factory-meta")).toHaveText("F87 · 2U71 · S55 · 302 kW");
+  await expect(page.getByTestId("factory-built")).toHaveText("Built 13 Mar 2020 in Leipzig");
+
+  const importDialog = await previewImport(page);
+  await expect(importDialog.getByTestId("import-kept")).toContainText(
+    "Paint: Long Beach Blue (C16) (archive: Long Beach Blue metallic (C16))"
+  );
+  await expect(importDialog.getByTestId("import-image")).toHaveText("The BMW image is unchanged.");
+  await applyImport(page, importDialog);
+  await expect(factRow(page, "colour_trim", "Paint").getByTestId("fact-value")).toHaveText(
+    "Long Beach Blue"
+  );
+});
+
+test("attach a document to the factory specification", async ({ page }, testInfo) => {
+  await gotoFactory(page);
+  const files = page.getByRole("region", {
+    name: "Build sheet and documents of the factory specification"
+  });
+  const picker = files.getByLabel("Attach file to the factory specification");
+  await expect(picker).toHaveAttribute("accept", /application\/pdf/);
+  await settled(page, async () => {
+    await picker.setInputFiles({
+      name: "Synthetic AIR report.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(syntheticPdf("synthetic e2e AIR report"))
+    });
+  });
+  await expect(files.getByRole("link", { name: /Download Synthetic AIR report/ })).toBeVisible({
+    timeout: MUTATION_TIMEOUT
+  });
+  await expect(files.getByTestId("attachment-name")).toHaveText(["Synthetic AIR report.pdf"]);
+  await reviewScreenshot(page, `m10a-documents-${testInfo.project.name}`);
+});
+
+test("the Overview hero shows the mirrored image, the paint line and the link", async ({
+  page
+}, testInfo) => {
+  await openPage(page, "/");
+  const image = page.getByTestId("hero-image");
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute("alt", "BMW image of your M2 Competition");
+  expect(await image.evaluate((element) => getComputedStyle(element).transform)).toBe(MIRRORED);
+  // The paint line is the value without its code; the meta line is unchanged.
+  await expect(page.getByTestId("vehicle-paint")).toHaveText("Long Beach Blue");
+  await expect(page.getByTestId("vehicle-identity")).toHaveText("F87 · 2020 · S55");
+  await expect(page.getByTestId("mode-badge")).toBeVisible();
+  if (testInfo.project.name === "mobile") {
+    const imageBox = await image.boundingBox();
+    const titleBox = await page
+      .getByRole("heading", { level: 2, name: "M2 Competition" })
+      .boundingBox();
+    expect(imageBox && titleBox && imageBox.y < titleBox.y).toBe(true);
+  }
+  await checkWidths(page, testInfo, "overview-hero");
+
+  await settled(page, async () => {
+    await page.getByTestId("factory-link").click();
+  });
+  await expect(page).toHaveURL(/\/factory-specification$/);
+  expect(
+    await page
+      .getByTestId("factory-image")
+      .evaluate((element) => getComputedStyle(element).transform)
+  ).toBe("none");
+});
+
+test("remove the image from the edit dialog (confirmed, the file is deleted)", async ({ page }) => {
+  await gotoFactory(page);
+  await page.getByTestId("page-actions").getByRole("button", { name: "Edit", exact: true }).click();
+  const edit = dialog(page, "Edit factory specification");
+  await edit.getByRole("button", { name: "Remove image" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Remove the BMW image?" });
+  await expect(confirm).toContainText("The image file is deleted.");
+  await settled(page, async () => {
+    await confirm.getByRole("button", { name: "Remove and delete file" }).click();
+    await expect(confirm).toBeHidden({ timeout: MUTATION_TIMEOUT });
+  });
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeHidden();
+  await expect(page.getByTestId("factory-image")).toHaveCount(0);
+  // The facts stay; the hero is text only.
+  await expect(page.getByTestId("factory-hero")).toContainText("BMW M2 Competition");
+});

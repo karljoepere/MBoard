@@ -27,8 +27,14 @@ import {
   shouldAutoRefresh,
   stampedDetail
 } from "@/lib/overview-presentation";
+import { vehicleImageUrl } from "@/lib/server/factory-routes";
 import { requirePrincipal } from "@/lib/server/session";
-import { maintenanceService, overviewService, tireService } from "@/lib/server/services";
+import {
+  factorySpecificationService,
+  maintenanceService,
+  overviewService,
+  tireService
+} from "@/lib/server/services";
 
 function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
   const reading = model.odometer;
@@ -126,9 +132,10 @@ export default async function OverviewPage() {
 
   const now = new Date();
   const connected = model.health !== "none";
-  const [maintenance, tireSetup] = await Promise.all([
+  const [maintenance, tireSetup, factory] = await Promise.all([
     maintenanceService.overview(principal, model.vehicle.id),
-    tireService.currentSetup(principal, model.vehicle.id)
+    tireService.currentSetup(principal, model.vehicle.id),
+    factorySpecificationService.overviewExtras(principal, model.vehicle.id)
   ]);
   const fuel = fuelCardPresentation(model.telemetry, now);
   const hasBattery = connected && batteryCardPresentation(model.telemetry, now) !== null;
@@ -160,7 +167,19 @@ export default async function OverviewPage() {
         }
       />
       <OverviewAutoRefresh enabled={shouldAutoRefresh(model.health)} />
-      <OverviewHero vehicle={model.vehicle} modeLabel={modeBadgeLabel(model.mode)} />
+      <OverviewHero
+        vehicle={model.vehicle}
+        modeLabel={modeBadgeLabel(model.mode)}
+        paint={factory.paint}
+        image={
+          factory.imageAttachmentId
+            ? {
+                src: vehicleImageUrl(model.vehicle.id, factory.imageAttachmentId),
+                alt: `BMW image of your ${model.vehicle.model}`
+              }
+            : null
+        }
+      />
       <ConnectionStatus model={model} />
       {/*
        * Primary cards (M6 follow-up): Odometer, Fuel (fuel and range merged), Current tire setup

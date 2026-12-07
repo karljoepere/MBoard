@@ -22,10 +22,30 @@ export const ATTACHMENT_TARGET_KINDS = [
   "action_item",
   "tire_set",
   /** M9: modification photos and documents (images and PDFs). */
-  "modification"
+  "modification",
+  /**
+   * M10a: build sheets and other documents of the vehicle's factory specification (images and
+   * PDFs). The target ID is the vehicle ID.
+   */
+  "factory_specification"
 ] as const;
 export type AttachmentTargetKind = (typeof ATTACHMENT_TARGET_KINDS)[number];
 export type AttachmentTarget = { kind: AttachmentTargetKind; id: string };
+
+/**
+ * M10a: the BMW vehicle image of the factory specification (target ID = vehicle ID). It is an
+ * internal link kind: it appears in a file's links, so the M5b last-link rules count it, but the
+ * public attachment routes never accept it. It is set by the CarData import and removed through
+ * the factory specification.
+ */
+export const VEHICLE_IMAGE_LINK_KIND = "vehicle_image";
+export type AttachmentLinkKind = AttachmentTargetKind | typeof VEHICLE_IMAGE_LINK_KIND;
+export type AttachmentLink = { kind: AttachmentLinkKind; id: string };
+
+/** Whether a link kind can be targeted through the public attachment routes and service. */
+export function isPublicTargetKind(kind: string): kind is AttachmentTargetKind {
+  return (ATTACHMENT_TARGET_KINDS as readonly string[]).includes(kind);
+}
 
 export type AttachmentKind = "document" | "image";
 
@@ -231,8 +251,8 @@ export type AttachmentRecord = {
   byteSize: number;
   sha256: string;
   createdAt: Date;
-  /** Every record of the same vehicle this file is attached to. */
-  links: AttachmentTarget[];
+  /** Every record of the same vehicle this file is attached to (the vehicle image included). */
+  links: AttachmentLink[];
 };
 
 export type NewAttachment = {
@@ -244,7 +264,7 @@ export type NewAttachment = {
   sha256: string;
 };
 
-function targetKey(target: AttachmentTarget): string {
+function targetKey(target: AttachmentLink): string {
   return `${target.kind}:${target.id}`;
 }
 
@@ -457,6 +477,7 @@ export class AttachmentService {
     vehicleId: string,
     target: AttachmentTarget
   ): Promise<AttachmentRecord[] | null> {
+    if (!isPublicTargetKind(target.kind)) return null;
     if (!(await this.ownedVehicle(principal, vehicleId, false))) return null;
     if (!(await this.repository.targetExists(principal.userId, vehicleId, target))) return null;
     return attachmentsFor(await this.repository.listVehicle(principal.userId, vehicleId), target);
@@ -498,6 +519,8 @@ export class AttachmentService {
     input: UploadInput
   ): Promise<AttachmentResult<AttachmentRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    // The internal vehicle-image link is set only by the factory specification import.
+    if (!isPublicTargetKind(input.target.kind)) return { ok: false, error: "target_not_found" };
     if (input.bytes.length === 0) return { ok: false, error: "empty_file" };
     if (input.bytes.length > ATTACHMENT_MAX_BYTES) return { ok: false, error: "file_too_large" };
     if (!(await this.repository.targetExists(principal.userId, vehicleId, input.target)))
@@ -551,6 +574,7 @@ export class AttachmentService {
     target: AttachmentTarget
   ): Promise<AttachmentResult<{ record: AttachmentRecord; created: boolean }>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    if (!isPublicTargetKind(target.kind)) return { ok: false, error: "target_not_found" };
     // A file's kind never changes, so checking it before the link is race-free.
     const existing = await this.repository.find(principal.userId, vehicleId, attachmentId);
     if (!existing) return notFound;
@@ -571,6 +595,8 @@ export class AttachmentService {
     confirmFileDeletion: boolean
   ): Promise<AttachmentResult<{ fileDeleted: boolean }>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    // The vehicle image is removed through the factory specification, never here.
+    if (!isPublicTargetKind(target.kind)) return notFound;
     const result = await this.repository.unlink(
       principal.userId,
       vehicleId,

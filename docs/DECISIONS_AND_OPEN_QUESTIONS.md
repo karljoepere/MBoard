@@ -27,7 +27,7 @@ Current phase: M0–M5d are approved and merged; the current `main` baseline is 
 | Actual tire usage periods | 6 | resolved by M6: the owner enters the real sets, wheels and periods by hand (month precision and unknown km allowed); nothing is seeded |
 | Fuel price provider / logo rights | 7 | Closed 5 Dec 2026: fuel prices and logos dropped (no licence, user-reported and stale data); chains use coloured initial badges (ADR-019) |
 | Circuit maps | 9 | find rights-cleared/authorized SVG or user uploads; fallback flag icon; no generated inaccurate geometry |
-| Complete factory codes and BMW vehicle image rights | 10 | source verification, no paid VIN decoder solely for this purpose |
+| ~~Complete factory codes and BMW vehicle image rights~~ — closed in M10a (ADR-022) | 10a | facts and codes come from the owner's own CarData archive and hand entry from the BMW AIR report, with their source; no VIN decoder. The image is the render in the owner's own CarData archive, shown only to its owner; guest-link exposure is decided with sharing in M11 |
 | Guest link expiry defaults, quota, retention, privacy | 11–12 | proposed settings (7 day default, separate docs quota, data retention) refine with owner and legal checks |
 | Exact hosting provider, domain, cost & backup storage | 12 | recheck actual checkout, tax and availability, load/restore test before purchase |
 | Native app, commercialization and broader model support | Future | require product/legal review, observed usage and new scope |
@@ -129,6 +129,27 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 10a decisions (owner-approved, 6–7 Dec 2026)
+
+See ADR-022 for the full record.
+
+- **Item 10 split.** M10a = Factory Specification + the BMW vehicle image; M10b = Gallery (later, with "use my own photo" as the vehicle image). Reason: the factory page does not need the gallery's storage and quota design.
+- **No factory-versus-current comparison.** The page shows the complete factory specification only; modifications stay on their own page (closes the item ADR-021 deferred). Reason: no part-to-option mapping exists and the comparison would duplicate the Modifications page.
+- **Archive upload and hand entry.** The owner uploads the CarData archive XML (preview, then apply) and edits facts and option codes by hand. Reason: it is the owner's own data, and the preview shows what changes before anything is stored.
+- **Dependency `fast-xml-parser@5.12.1`, pinned exactly.** The newest stable version clearing the package-age policy (pnpm's one-day minimum release age, as applied to `sharp` in M5b; published 13 Nov 2026). Reason: pure JavaScript, a built-in validator and switchable entity processing (off). Its seven small dependencies (`@nodable/entities`, `anynum`, `fast-xml-builder`, `is-unsafe`, `path-expression-matcher`, `strnum`, `xml-naming`) are all older than the policy minimum.
+- **No live BMW request.** A live basicData + image fetch for connected vehicles comes later, before any friends beta.
+- **Option names in BMW's wording, tidied.** 58 catalogue entries; BMW's original wording stays searchable; unknown codes read "Name not known" until named; a name override always wins.
+- **Overview image mirrored, Factory page unmirrored.** CSS only; the stored file is unchanged; the backwards placeholder plate is accepted.
+- **No colour swatch.** BMW gives no colour value; the paint is text only and no hex colour is ever invented.
+
+### Deferred (recorded, not scheduled)
+
+- A live basicData/image fetch for connected vehicles — before a friends beta, with its own live-request authorization.
+- The gallery and "use my own photo" as the vehicle image — M10b.
+- A vehicle image in My Garage — not needed for the first version.
+- Showing the vehicle image on guest links — decided with sharing in M11.
+- A factory-versus-current comparison — dropped by the owner.
+
 ## Milestone 9 decisions (owner-approved, 6 Dec 2026)
 
 See ADR-021 for the full record.
@@ -150,7 +171,7 @@ See ADR-021 for the full record.
 - `replaced_by` and install/remove event links — a replacement is one record removed and another added; no current need for a structured chain.
 - Expense splits across records — one expense per payment stays the rule.
 - A Modifications card on Overview or Expenses, and "Modification: …" links on History rows — not needed for the first version.
-- A factory-versus-current comparison — with M10 Factory Specification.
+- A factory-versus-current comparison — with M10 Factory Specification (later dropped by the owner in M10a, ADR-022).
 
 ## Milestone 8 decisions (owner-approved, 5 Dec 2026)
 

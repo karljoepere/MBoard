@@ -43,7 +43,7 @@ const recordActions = [
 ] as const satisfies ReadonlyArray<{ kind: QuickRecordKind; [key: string]: unknown }>;
 
 const unavailableActions = [
-  { icon: Camera, label: "Add photo", milestone: "Milestone 10" }
+  { icon: Camera, label: "Add photo", milestone: "Milestone 10b" }
 ] as const;
 
 /** Bottom sheet on phones; centred dialog from the `md` breakpoint. */

@@ -35,8 +35,8 @@ The implemented Milestone 2–3 subset is executable through committed Drizzle m
 | circuit_layouts | circuit_id, name, length optional, configuration identifier |
 | track_days | vehicle_id, event_id, layout_id, date, start/end km, actual_track_km, optional lap count/best_ms, weather, conditions, setup_snapshot JSONB, notes |
 | lap_times | track_day_id, optional lap number, time_ms, source; optional only if recorded |
-| factory_spec | vehicle_id, typed identity fields, original source, raw reference, verification status; no modification overwrite |
-| factory_options | vehicle_id, SA code, original label, category, source; unique code per source/reconciled record |
+| factory_spec | built in M10a as `factory_facts` (one row per known fact: key, value, code, raw value, source; see "Milestone 10a physical additions"); no modification overwrite |
+| factory_options | built in M10a: vehicle_id, four-character code, optional name override, source; one row per code and vehicle (names and groups come from the domain catalogue) |
 | assets | owner_id, kind photo/document/thumbnail, storage key random, MIME, bytes, sha256, created_at, processing status, private; no public disk paths (M5b implements record attachments as `attachments`; see below) |
 | asset_links | asset_id and typed target FK (event, mod, tire set, track day, vehicle, album etc.), same owner checked; prefer explicit join tables over unconstrained polymorphic IDs |
 | albums / album_items | vehicle_id, title, cover, asset links, order; no file duplication |
@@ -154,3 +154,16 @@ Forward migration `0015_m9_modifications` adds two enums, two owner-scoped table
 | `expenses` | `modification_id` uuid null with `expenses_owner_modification_fk (owner_id, vehicle_id, modification_id)` → modifications (RESTRICT) and index `expenses_owner_modification_idx`; CHECK `expenses_single_link` (`tire_set_id` or `modification_id` is null) and CHECK `expenses_modification_not_fuel` |
 
 Both tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: USAGE on both enums; SELECT, INSERT, UPDATE, DELETE on `modifications`; SELECT, INSERT, DELETE on `modification_attachments`. Worker roles receive nothing (explicit REVOKE). The "fitted before ownership" rule (no installation after the acquisition) depends on the vehicle and is enforced by the domain service, not a CHECK. Deleting a modification with linked expenses or attachments is refused by the RESTRICT keys (SQLSTATE 23001) and earlier by the repository (`modification_in_use`).
+
+## Milestone 10a physical additions
+
+Forward migration `0016_m10a_factory_specification` adds three enums and three owner-scoped tables without altering applied migrations, existing rows or the `vehicles` table (ADR-022). It seeds no rows.
+
+| Table | Key columns and constraints |
+|---|---|
+| enums | `factory_source` (`cardata_archive`, `air_report`, `owner`), `factory_fact_key` (`brand`, `model`, `series`, `type_code`, `body`, `doors`, `steering`, `head_unit`, `navigation`, `sunroof`, `engine`, `power_kw`, `transmission`, `drive`, `fuel`, `powertrain`, `paint`, `upholstery`, `production_date`, `plant`, `first_delivery_date`, `first_delivery_to`, `warranty_start`, `market_version`, `engine_number`, `transmission_number`, `custom`), `factory_attachment_role` (`vehicle_image`, `document`) |
+| `factory_facts` | `(owner_id, vehicle_id)` → vehicles (`factory_facts_owner_vehicle_fk`, RESTRICT); `key`; `label` only and always for `custom`, 1–40, trimmed, no control characters (`factory_facts_label_valid`); `value` 1–120, trimmed (`factory_facts_value_valid`); `code` ≤ 10 (`factory_facts_code_valid`); `raw_value` ≤ 200 (`factory_facts_raw_value_valid`) and only with source `cardata_archive` (`factory_facts_raw_value_import_only`); `source`; timestamps; unique `(owner_id, vehicle_id, id)`; partial unique `factory_facts_standard_key_unique (owner_id, vehicle_id, key) where key <> 'custom'` and `factory_facts_custom_label_unique (owner_id, vehicle_id, lower(label)) where key = 'custom'`. Per-key value rules (dates, whole numbers) and the limit of 10 own fields are domain rules. |
+| `factory_options` | `(owner_id, vehicle_id)` → vehicles (`factory_options_owner_vehicle_fk`, RESTRICT); `code` `~ '^[0-9A-Z]{4}$'` (`factory_options_code_valid`, stored upper-case); `name_override` null or 1–120, trimmed (`factory_options_name_override_valid`); `source`; timestamps; unique `(owner_id, vehicle_id, code)` |
+| `factory_attachments` | primary key `(attachment_id, vehicle_id)` (`factory_attachments_pk`); `role`; owner+vehicle FKs to attachments (`factory_attachments_attachment_fk`) and vehicles (`factory_attachments_vehicle_fk`), RESTRICT; partial unique `factory_attachments_one_vehicle_image (owner_id, vehicle_id) where role = 'vehicle_image'`; index `factory_attachments_target_idx` |
+
+All three tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: USAGE on the three enums; SELECT, INSERT, UPDATE, DELETE on `factory_facts` and `factory_options`; SELECT, INSERT, DELETE on `factory_attachments`. Worker roles receive nothing (explicit REVOKE). The attachments target kind `factory_specification` maps to role `document` (target id = vehicle id); the vehicle image is role `vehicle_image`, counted by the M5b last-link rules but not reachable through the attachments routes.
