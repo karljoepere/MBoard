@@ -120,6 +120,13 @@
       "when": 1796598683749,
       "tag": "0016_m10a_factory_specification",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796646534649,
+      "tag": "0017_m10b_gallery",
+      "breakpoints": true
     }
   ]
 }

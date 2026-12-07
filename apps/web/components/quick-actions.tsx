@@ -42,10 +42,6 @@ const recordActions = [
   { icon: ListTodo, kind: "action", label: "Add action item", detail: "An issue or task" }
 ] as const satisfies ReadonlyArray<{ kind: QuickRecordKind; [key: string]: unknown }>;
 
-const unavailableActions = [
-  { icon: Camera, label: "Add photo", milestone: "Milestone 10b" }
-] as const;
-
 /** Bottom sheet on phones; centred dialog from the `md` breakpoint. */
 const dialogClassName =
   "md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-[min(32rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:pb-5";
@@ -139,6 +135,7 @@ export function QuickActionsMenu({
   triggerLabel?: string;
   children: ReactNode;
 }) {
+  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [odometerOpen, setOdometerOpen] = useState(false);
   const [odometerSession, setOdometerSession] = useState(0);
@@ -151,6 +148,7 @@ export function QuickActionsMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Set while the menu closes to open a follow-up dialog, so focus moves there, not to the trigger.
   const openingOdometer = useRef(false);
+  const navigatingToGallery = useRef(false);
 
   return (
     <>
@@ -170,6 +168,11 @@ export function QuickActionsMenu({
           onCloseAutoFocus={(event) => {
             // Focus moves into the odometer dialog instead of back to the trigger.
             if (openingOdometer.current) event.preventDefault();
+            // Focus moves to the Gallery's upload dialog after the navigation (one-shot).
+            if (navigatingToGallery.current) {
+              navigatingToGallery.current = false;
+              event.preventDefault();
+            }
           }}
         >
           <SheetTitle>Quick actions</SheetTitle>
@@ -266,24 +269,27 @@ export function QuickActionsMenu({
                 </span>
               </span>
             </Button>
-            {unavailableActions.map(({ icon: Icon, label, milestone }) => (
-              <Button
-                key={label}
-                type="button"
-                variant="subtle"
-                className="h-auto min-h-14 justify-start px-3 py-2 text-left"
-                disabled
-                title={`${label} becomes available in ${milestone}`}
-              >
-                <Icon className="size-5 shrink-0 text-accent" aria-hidden="true" />
-                <span>
-                  <span className="block">{label}</span>
-                  <span className="block text-[10px] font-normal text-muted">
-                    Available in {milestone}
-                  </span>
+            <Button
+              type="button"
+              variant="subtle"
+              className="h-auto min-h-14 justify-start px-3 py-2 text-left"
+              disabled={vehicleId === null}
+              title={vehicleId === null ? "Add or select a vehicle first" : undefined}
+              onClick={() => {
+                // The Gallery's upload dialog opens from the URL and takes focus there.
+                navigatingToGallery.current = true;
+                setMenuOpen(false);
+                router.push("/gallery?upload=1");
+              }}
+            >
+              <Camera className="size-5 shrink-0 text-accent" aria-hidden="true" />
+              <span>
+                <span className="block">Add photo</span>
+                <span className="block text-[10px] font-normal text-muted">
+                  {vehicleId === null ? "Add or select a vehicle first" : "Upload to the gallery"}
                 </span>
-              </Button>
-            ))}
+              </span>
+            </Button>
           </div>
         </SheetContent>
       </Sheet>

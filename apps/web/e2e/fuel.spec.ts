@@ -159,7 +159,7 @@ test("the Add refuel quick action records the first refuel at a new station", as
   const menu = await openQuickActions(page, testInfo);
   const action = menu.getByRole("button", { name: /Add refuel/ });
   await expect(action).toBeEnabled();
-  await expect(menu.getByRole("button", { name: /Add photo/ })).toBeDisabled();
+  await expect(menu.getByRole("button", { name: /Add photo/ })).toBeEnabled();
   await action.click();
   const form = dialog(page, "Add refuel");
   await expect(form.getByLabel("Litres")).toBeVisible({ timeout: MUTATION_TIMEOUT });

@@ -60,6 +60,16 @@ These are the implemented controls; ADR-016 records the decisions.
 - **Consistency and logging.** Files are written before rows and deleted again if the transaction refuses or fails. Deletes remove files only after commit. Storage failures are logged as an event name plus an error code (no paths, keys or names). Crash orphans are possible and reported by the read-only `pnpm storage:verify` (runtime role, per-owner read-only transactions, keys and counts only). Audit rows record upload, link, unlink and deletion with safe summaries (file kind and record type, never names, keys or content).
 - **E2E hardening.** The login form keeps its submit button disabled until hydration. That is the E2E readiness signal, and it also prevents a pre-hydration native GET submit from placing credentials in the URL.
 
+## Milestone 10b gallery controls
+
+ADR-023 records the decisions.
+
+- **EXIF.** Sharp extracts the EXIF block in memory; `exif-reader` parses it and only `DateTimeOriginal` and `DateTimeDigitized` are read. GPS and every other field (camera, serial numbers, the file's `DateTime`) are never read into application values, stored, returned or logged. The stored full image and thumbnail are re-encoded WebP without EXIF, XMP, IPTC or ICC; the original upload is never stored. Tests prove a synthetic GPS block and marker are absent from both stored files and every response.
+- **Type and size.** Magic bytes only: JPEG, PNG and WebP; HEIC/HEIF by its `ftyp` brand (also under a `.jpg` name) and everything else, PDFs included, are refused. 20 MB per photo enforced while streaming, the 80-megapixel limit, and the decoded format must match the magic bytes.
+- **Quota and consistency.** 500 MB per owner (full + thumbnail) checked exactly under the owner's gallery advisory lock, taken after the vehicle's share lock for every gallery mutation; files written before a refused or failed transaction are deleted; deletes remove files only after the commit; `pnpm storage:verify` includes gallery keys.
+- **Tenant isolation.** Composite owner+vehicle keys on all three tables, link FKs that keep a photo and its album on one vehicle, a cover FK that keeps the cover inside its album, forced RLS, web grants without UPDATE on links, no worker grant. Every route resolves the vehicle through the owner-scoped garage; foreign IDs behave like missing ones, and bulk requests fail as a whole without saying which ID was foreign.
+- **Content route.** `…/gallery/photos/{photoId}/content` uses the M5b hardened header set (`private, no-store`, `nosniff`, sandboxing CSP, `same-origin` CORP, `no-referrer`, `noindex`), answers 401 before any work without a session and 404 for another owner's or vehicle's photo; the download name is generated from the date, never from the uploaded file name (which is not stored).
+
 ## Milestone 5c history provenance and importer boundary
 
 ADR-017 records the decisions; `docs/IMPORT_FORMAT.md` documents the file.

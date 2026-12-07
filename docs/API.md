@@ -185,3 +185,20 @@ Owner-scoped like the other vehicle routes: session required (`401`, checked bef
 - `PATCH …/factory-specification/options/{code}` — `{ name: string | null }` (empty or the catalogue name clears the override). `DELETE …/options/{code}` removes the option whatever its source. The code is validated by the service; an invalid or unknown code is `404`.
 - `DELETE …/factory-specification/image?confirmFileDeletion=true` — removes the vehicle image; `409 file_deletion_confirmation_required` without the flag when the file would be deleted; `404` without an image. Returns `{ removed: true, fileDeleted }`.
 - Attachments: target kind `factory_specification` with `targetId` = the vehicle id (PDFs and images). The vehicle image is an internal link the attachments routes do not accept; its content is served by the usual `…/attachments/{attachmentId}/content` route.
+
+## Gallery (Milestone 10b)
+
+Owner-scoped like the other vehicle routes (ADR-023): session required (`401`, checked before any other work, also on GET and the content route), UUID path IDs (`400`), the exact same Origin on mutations (`403 invalid_origin`), strict JSON bodies, private/no-store responses; a foreign or unknown vehicle, photo or album behaves like a nonexistent one (`404`), and an archived vehicle is read-only (`404` on mutations). Every mutation writes a safe audit row (counts only, never captions, names or file data). Photo views never contain storage keys, checksums or EXIF fields other than the date: `{ id, vehicleId, caption, takenLocal, createdAt, date: { kind: "taken" | "added", date }, width, height, thumbnailWidth, thumbnailHeight, albumIds, thumbnailUrl, fullUrl, downloadUrl }`. Album views: `{ id, name, photoCount, coverPhotoId, cover: { photoId, thumbnailUrl, width, height } | null }`.
+
+- `GET /api/v1/vehicles/{vehicleId}/gallery` — `{ usage: { usedBytes, quotaBytes }, albums, photoCount, photos (first 48), nextCursor }`.
+- `GET …/gallery/photos?cursor=&album=` — the next page of all photos or of one album: `{ photos, nextCursor }`. `400 invalid_cursor`; an unknown album `404`.
+- `POST …/gallery/photos` — multipart with one field `file` and an optional `albumId`; `201` with the photo and `meta: { usedBytes, quotaBytes }`. Errors: `400 empty_file`, `400 invalid_album`, `400 invalid_request` (not multipart, not exactly one file), `413 file_too_large` (20 MB, enforced while streaming), `413 image_dimensions_too_large`, `413 gallery_quota_exceeded` ("Your gallery is full (500 MB). Delete photos to make room."), `415 heic_unsupported`, `415 unsupported_type` (PDFs included), `415 invalid_image`.
+- `PATCH …/gallery/photos/{photoId}` — `{ caption: string | null }` (blank clears); `400 invalid_caption`.
+- `DELETE …/gallery/photos/{photoId}` — deletes the photo from the gallery and every album (files after the commit); `{ deleted: 1 }` with usage.
+- `POST …/gallery/photos/delete` — `{ photoIds }` (1–100, all validated first, one transaction); `400 no_photos`, `too_many_photos`, `invalid_photos`.
+- `GET …/gallery/photos/{photoId}/content?size=thumb|full[&download=1]` — the WebP with the hardened file headers; inline, or `attachment` named "MBoard photo YYYY-MM-DD.webp". Another size → `400`.
+- `POST …/gallery/albums` — `{ name }` → `201`; `400 invalid_album_name`, `409 duplicate_album_name` ("You already have an album with that name.").
+- `PATCH …/gallery/albums/{albumId}` — `{ name?, coverPhotoId?: uuid | null }` (at least one); `400 invalid_cover` (not in the album), `409 duplicate_album_name`.
+- `DELETE …/gallery/albums/{albumId}` — deletes the album and its links only; the photos stay.
+- `POST …/gallery/albums/{albumId}/photos` — `{ photoIds }` (1–100) → `{ added }`; photos already in the album are not an error.
+- `DELETE …/gallery/albums/{albumId}/photos` — `{ photoIds }` → `{ removed }`; photos not in the album are ignored; removing the cover clears it.

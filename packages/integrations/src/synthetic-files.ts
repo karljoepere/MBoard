@@ -362,3 +362,72 @@ export async function imageSize(
   const metadata = await sharp(bytes).metadata();
   return { width: metadata.width, height: metadata.height, hasAlpha: metadata.hasAlpha };
 }
+
+/**
+ * M10b: a synthetic JPEG with chosen EXIF date fields (EXIF "YYYY:MM:DD HH:MM:SS" text) and, by
+ * default, a GPS block and the EXIF marker, so tests can prove the capture time is read and
+ * everything else is stripped. `colour` varies the pixels so files differ.
+ */
+export async function syntheticJpegWithExifDates(
+  options: {
+    dateTimeOriginal?: string;
+    dateTimeDigitized?: string;
+    /** The file's modification time (IFD0 DateTime), which the gallery must ignore. */
+    dateTime?: string;
+    gps?: boolean;
+    width?: number;
+    height?: number;
+    orientation?: number;
+    colour?: { r: number; g: number; b: number };
+  } = {}
+): Promise<Uint8Array> {
+  const {
+    width = 640,
+    height = 480,
+    gps = true,
+    orientation = 1,
+    colour = { r: 40, g: 90, b: 160 }
+  } = options;
+  const exifIfd: Record<string, string> = {};
+  if (options.dateTimeOriginal) exifIfd.DateTimeOriginal = options.dateTimeOriginal;
+  if (options.dateTimeDigitized) exifIfd.DateTimeDigitized = options.dateTimeDigitized;
+  const ifd0: Record<string, string> = {
+    ImageDescription: SYNTHETIC_EXIF_MARKER,
+    Make: "Synthetic Camera"
+  };
+  if (options.dateTime) ifd0.DateTime = options.dateTime;
+  const exif: Record<string, Record<string, string>> = { IFD0: ifd0 };
+  if (Object.keys(exifIfd).length > 0) exif.IFD2 = exifIfd;
+  if (gps)
+    exif.IFD3 = {
+      GPSLatitudeRef: "N",
+      GPSLatitude: "59/1 26/1 0/1",
+      GPSLongitudeRef: "E",
+      GPSLongitude: "24/1 45/1 0/1"
+    };
+  return toBytes(
+    await sharp({ create: { width, height, channels: 3, background: colour } })
+      .jpeg({ quality: 80 })
+      .withExif(exif)
+      .withMetadata({ orientation })
+      .toBuffer()
+  );
+}
+
+/** M10b test helper: whether an encoded image carries EXIF, XMP, ICC or IPTC metadata. */
+export async function imageMetadataPresence(bytes: Uint8Array): Promise<{
+  format: string | undefined;
+  exif: boolean;
+  xmp: boolean;
+  icc: boolean;
+  iptc: boolean;
+}> {
+  const metadata = await sharp(bytes).metadata();
+  return {
+    format: metadata.format,
+    exif: Boolean(metadata.exif),
+    xmp: Boolean(metadata.xmp),
+    icc: Boolean(metadata.icc),
+    iptc: Boolean(metadata.iptc)
+  };
+}

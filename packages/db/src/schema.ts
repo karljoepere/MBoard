@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  type PgTableExtraConfigValue,
   boolean,
   check,
   date,
@@ -1971,6 +1972,145 @@ export const factoryAttachments = pgTable(
       .on(table.ownerId, table.vehicleId)
       .where(sql`${table.role} = 'vehicle_image'`),
     index("factory_attachments_target_idx").on(table.ownerId, table.vehicleId)
+  ]
+);
+
+// ---------------------------------------------------------------------------------------------
+// Milestone 10b: gallery (ADR-023). Photos uploaded to the gallery only (record attachments stay
+// with their records), albums of references, and the album links. Files are processed WebP full
+// images and thumbnails in private storage; the original upload is never kept.
+
+/** One gallery photo: a processed full image and its thumbnail (two private files). */
+export const galleryPhotos = pgTable(
+  "gallery_photos",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    storageKey: text("storage_key").notNull(),
+    thumbnailStorageKey: text("thumbnail_storage_key").notNull(),
+    byteSize: integer("byte_size").notNull(),
+    thumbnailByteSize: integer("thumbnail_byte_size").notNull(),
+    sha256: text("sha256").notNull(),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    thumbnailWidth: integer("thumbnail_width").notNull(),
+    thumbnailHeight: integer("thumbnail_height").notNull(),
+    caption: text("caption"),
+    /**
+     * The camera's wall-clock capture time from EXIF (`DateTimeOriginal`, else
+     * `DateTimeDigitized`), deliberately without a time zone: EXIF does not reliably say which
+     * zone the camera clock was set to, so the value is kept as the camera showed it.
+     */
+    takenLocal: timestamp("taken_local", { mode: "string" }),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "gallery_photos_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("gallery_photos_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    unique("gallery_photos_storage_key_unique").on(table.storageKey),
+    unique("gallery_photos_thumbnail_storage_key_unique").on(table.thumbnailStorageKey),
+    index("gallery_photos_owner_idx").on(table.ownerId),
+    index("gallery_photos_owner_vehicle_idx").on(table.ownerId, table.vehicleId),
+    check(
+      "gallery_photos_storage_keys_valid",
+      sql`${table.storageKey} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and ${table.thumbnailStorageKey} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and ${table.storageKey} <> ${table.thumbnailStorageKey}`
+    ),
+    check(
+      "gallery_photos_byte_sizes_valid",
+      sql`${table.byteSize} between 1 and ${sql.raw(String(ATTACHMENT_MAX_STORED_BYTES))} and ${table.thumbnailByteSize} between 1 and ${sql.raw(String(ATTACHMENT_MAX_STORED_BYTES))}`
+    ),
+    check("gallery_photos_sha256_valid", sql`${table.sha256} ~ '^[0-9a-f]{64}$'`),
+    check(
+      "gallery_photos_dimensions_valid",
+      sql`${table.width} > 0 and ${table.height} > 0 and ${table.thumbnailWidth} > 0 and ${table.thumbnailHeight} > 0`
+    ),
+    check(
+      "gallery_photos_caption_valid",
+      sql`${table.caption} is null or (${boundedText(table.caption, 200)})`
+    ),
+    check(
+      "gallery_photos_taken_local_plausible",
+      sql`${table.takenLocal} is null or ${table.takenLocal} >= timestamp '1990-01-01 00:00:00'`
+    )
+  ]
+);
+
+export const galleryAlbums = pgTable(
+  "gallery_albums",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    name: text("name").notNull(),
+    /** The chosen cover; the composite FK keeps it a photo that is in this album. */
+    coverPhotoId: uuid("cover_photo_id"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table): PgTableExtraConfigValue[] => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "gallery_albums_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    // The cover must be one of the album's own links; clearing it is the repository's job in
+    // the transaction that removes the link (NO ACTION is checked at the end of the statement).
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.id, table.coverPhotoId],
+      foreignColumns: [
+        galleryAlbumPhotos.ownerId,
+        galleryAlbumPhotos.vehicleId,
+        galleryAlbumPhotos.albumId,
+        galleryAlbumPhotos.photoId
+      ],
+      name: "gallery_albums_cover_in_album_fk"
+    }),
+    unique("gallery_albums_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    uniqueIndex("gallery_albums_owner_vehicle_name_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      sql`lower(${table.name})`
+    ),
+    check("gallery_albums_name_valid", boundedText(table.name, 60))
+  ]
+);
+
+export const galleryAlbumPhotos = pgTable(
+  "gallery_album_photos",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    albumId: uuid("album_id").notNull(),
+    photoId: uuid("photo_id").notNull(),
+    addedAt: utcTimestamp("added_at").defaultNow().notNull()
+  },
+  (table): PgTableExtraConfigValue[] => [
+    primaryKey({ name: "gallery_album_photos_pk", columns: [table.albumId, table.photoId] }),
+    // Both sides carry owner and vehicle, so a link can never cross vehicles or owners; only the
+    // link rows cascade (deleting an album or a photo never deletes the other side).
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.albumId],
+      foreignColumns: [galleryAlbums.ownerId, galleryAlbums.vehicleId, galleryAlbums.id],
+      name: "gallery_album_photos_album_fk"
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.photoId],
+      foreignColumns: [galleryPhotos.ownerId, galleryPhotos.vehicleId, galleryPhotos.id],
+      name: "gallery_album_photos_photo_fk"
+    }).onDelete("cascade"),
+    unique("gallery_album_photos_owner_vehicle_unique").on(
+      table.ownerId,
+      table.vehicleId,
+      table.albumId,
+      table.photoId
+    ),
+    index("gallery_album_photos_photo_idx").on(table.ownerId, table.vehicleId, table.photoId)
   ]
 );
 

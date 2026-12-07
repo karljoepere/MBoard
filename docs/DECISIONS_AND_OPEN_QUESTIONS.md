@@ -129,6 +129,28 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 10b decisions (owner-approved, 7 Dec 2026)
+
+See ADR-023 for the full record.
+
+- **Photos and albums only.** No video links. Reason: video metadata needs its own allowlist and fetch policy.
+- **Gallery photos only.** The gallery shows photos uploaded to it; record attachments stay with their records, without cross-linking, and keep their own 250 MB quota. The gallery quota is 500 MB per owner, counting the full image and the thumbnail.
+- **The Overview keeps the BMW image.** "Use my own photo" is not built.
+- **Sort by date taken; dependency `exif-reader@2.0.3`, pinned exactly.** The newest stable version clearing the package-age policy (pnpm's one-day minimum release age; published 12 Dec 2025); MIT, no dependencies. Only `DateTimeOriginal`, else `DateTimeDigitized`, is read (camera wall time, stored without a time zone); before 1990 or more than a day ahead is ignored; never `DateTime`; GPS and all other fields are never read or kept.
+- **Select mode** with Add to album, Remove from album and Delete; at most 100 photos per request.
+- **Albums are references.** A photo can be in several albums; deleting an album never deletes photos.
+- **iPhone.** JPEG/PNG/WebP accepted; HEIC refused with "HEIC photos aren't supported. Upload from your iPhone through the browser (it converts to JPEG), or export as JPEG."
+- **Interpretations (recorded with the implementation).** New gallery error codes (`415 heic_unsupported`, `415 unsupported_type`, `413 gallery_quota_exceeded`) beside the unchanged attachment codes; unknown or foreign IDs in a body answer `400 invalid_photos` (a single-photo DELETE `404`), a cover outside the album `400 invalid_cover`; albums listed by name; a plausible `DateTimeDigitized` is used when `DateTimeOriginal` is implausible; a deep link loads whole pages through the photo; the thumbnail is encoded from the same decoded pixels as the full image; the usage line rounds down and reads "Less than 1 MB used" below 1 MB; the upload dialog refreshes the grid when it closes (not after every batch); the gallery quota has no test override.
+
+### Deferred (recorded, not scheduled)
+
+- Video links (YouTube/Vimeo metadata).
+- Record photos in the gallery, and gallery photos on records.
+- "Use my own photo" as the vehicle image.
+- Favourites, search and filters.
+- The storage overview in Settings and guest links to albums — M11.
+- Real iPhone testing — M12. HEIC decoding is not planned.
+
 ## Milestone 10a decisions (owner-approved, 6–7 Dec 2026)
 
 See ADR-022 for the full record.
@@ -147,7 +169,7 @@ See ADR-022 for the full record.
 ### Deferred (recorded, not scheduled)
 
 - A live basicData/image fetch for connected vehicles — before a friends beta, with its own live-request authorization.
-- The gallery and "use my own photo" as the vehicle image — M10b.
+- The gallery and "use my own photo" as the vehicle image — M10b (the gallery is built; "use my own photo" was not chosen, ADR-023).
 - A vehicle image in My Garage — not needed for the first version.
 - Showing the vehicle image on guest links — decided with sharing in M11.
 - A factory-versus-current comparison — dropped by the owner.

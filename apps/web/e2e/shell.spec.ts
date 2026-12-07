@@ -69,10 +69,10 @@ test("mobile navigation changes routes and closes dialogs", async ({ page }, tes
   await expect(page).toHaveURL(/\/history$/);
   await page.getByRole("button", { name: "Open quick actions" }).click();
   const quickActions = page.getByRole("dialog");
-  // Log maintenance (M5a) and Add refuel (M7) are enabled; Add photo stays disabled (M10).
+  // Log maintenance (M5a), Add refuel (M7) and Add photo (M10b) are enabled.
   await expect(quickActions.getByRole("button", { name: /Log maintenance/ })).toBeEnabled();
   await expect(quickActions.getByRole("button", { name: /Add refuel/ })).toBeEnabled();
-  await expect(quickActions.getByRole("button", { name: /Add photo/ })).toBeDisabled();
+  await expect(quickActions.getByRole("button", { name: /Add photo/ })).toBeEnabled();
   await quickActions.getByRole("button", { name: "Close" }).click();
   await expect(quickActions).toBeHidden();
   await page.getByRole("button", { name: "Open more navigation" }).click();

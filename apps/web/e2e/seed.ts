@@ -991,6 +991,26 @@ async function seedFactoryFixtures() {
   }
 }
 
+const m10bAccounts = (["desktop", "mobile"] as const).map((project) => ({
+  email: `e2e-m10b-${project}@example.invalid`,
+  otherEmail: `e2e-m10b-other-${project}@example.invalid`
+}));
+
+/**
+ * M10b (gallery.spec.ts): one owner per project with one vehicle and an empty gallery (the spec
+ * uploads generated images), plus another owner per project for the cross-tenant checks. Every
+ * value and image is synthetic.
+ */
+async function seedGalleryFixtures() {
+  const garage = new GarageRepository(database.db);
+  for (const account of m10bAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    await garage.create(ownerId, { ...syntheticVehicle, model: "M2 Competition" });
+    const otherId = await createVerifiedUser(account.otherEmail);
+    await garage.create(otherId, { ...syntheticVehicle, model: "Synthetic other car" });
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -1035,6 +1055,7 @@ async function main() {
     await seedExpenseFixtures();
     await seedModificationFixtures();
     await seedFactoryFixtures();
+    await seedGalleryFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

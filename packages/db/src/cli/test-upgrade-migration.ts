@@ -125,6 +125,7 @@ try {
   await verifyMilestone7Upgrade();
   await verifyMilestone9Upgrade();
   await verifyMilestone10aUpgrade();
+  await verifyMilestone10bUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -1083,6 +1084,154 @@ async function verifyMilestone10aUpgrade(): Promise<void> {
       throw new Error("The worker must have no grant on the Milestone 10a tables.");
     process.stdout.write(
       "Verified guarded 0015 → current upgrade: vehicles (columns and values), modifications, attachments, links and expenses preserved; M10a tables empty with forced RLS, policies, constraints, indexes, enums and no worker grant.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 10b upgrade: apply the applied history 0000–0016, seed a synthetic vehicle, a records
+ * attachment and a factory option, then apply the current forward migrations and verify every row
+ * survives unchanged while the three gallery tables arrive empty with forced RLS, owner policies,
+ * constraints, indexes and no worker grant. The records attachments table is untouched.
+ */
+async function verifyMilestone10bUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0016-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 16);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0016 Owner', 'upgrade-0016-owner@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query(
+      "insert into vehicles (id, owner_id, model, vin, chassis, engine, fuel_type, acquired_on, acquisition_km) values ($1, $2, 'Synthetic 0016 Model', 'WBSYNTH0000000002', 'F87', 'S55', 'gasoline', '2024-07-08', 60000)",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into attachments (id, owner_id, vehicle_id, storage_key, display_name, media_type, kind, byte_size, sha256) values ($1, $2, $3, $4, 'Synthetic photo.webp', 'image/webp', 'image', 3456, $5)",
+      [randomUUID(), ownerId, vehicleId, randomUUID(), "c".repeat(64)]
+    );
+    await pool.query(
+      "insert into factory_options (owner_id, vehicle_id, code, source) values ($1, $2, '9ZZZ', 'owner')",
+      [ownerId, vehicleId]
+    );
+    const snapshotQuery = `select concat_ws('|',
+         (select row(v.*)::text from vehicles v where v.id = $1),
+         (select row(a.*)::text from attachments a where a.vehicle_id = $1),
+         (select row(o.*)::text from factory_options o where o.vehicle_id = $1)
+       ) as snapshot`;
+    const before = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+    const columns = async (table: string) =>
+      (
+        await pool.query<{ column_name: string }>(
+          "select column_name from information_schema.columns where table_schema = 'public' and table_name = $1 order by column_name",
+          [table]
+        )
+      ).rows
+        .map((row) => row.column_name)
+        .join(",");
+    const vehicleColumnsBefore = await columns("vehicles");
+    const attachmentColumnsBefore = await columns("attachments");
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const after = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+    if (!before.rows[0]?.snapshot || before.rows[0].snapshot !== after.rows[0]?.snapshot)
+      throw new Error("Milestone 10b upgrade did not preserve the existing rows.");
+    if (
+      (await columns("vehicles")) !== vehicleColumnsBefore ||
+      (await columns("attachments")) !== attachmentColumnsBefore
+    )
+      throw new Error("Milestone 10b must not change the vehicles or attachments tables.");
+    const tables = ["gallery_photos", "gallery_albums", "gallery_album_photos"];
+    const forced = await pool.query(
+      "select relname from pg_class where relname = any($1::text[]) and relrowsecurity and relforcerowsecurity",
+      [tables]
+    );
+    if (forced.rowCount !== 3)
+      throw new Error("Milestone 10b tables are missing or lack forced row-level security.");
+    const policies = await pool.query(
+      "select tablename from pg_policies where tablename = any($1::text[])",
+      [tables]
+    );
+    if (policies.rowCount !== 3) throw new Error("Milestone 10b owner policies are missing.");
+    const seeded = await pool.query<{ count: string }>(
+      "select (select count(*) from gallery_photos) + (select count(*) from gallery_albums) + (select count(*) from gallery_album_photos) as count"
+    );
+    if (seeded.rows[0]?.count !== "0")
+      throw new Error("Milestone 10b migration must not seed gallery rows.");
+    const expectedConstraints = [
+      "gallery_photos_owner_vehicle_fk",
+      "gallery_photos_owner_vehicle_id_unique",
+      "gallery_photos_storage_key_unique",
+      "gallery_photos_thumbnail_storage_key_unique",
+      "gallery_photos_storage_keys_valid",
+      "gallery_photos_byte_sizes_valid",
+      "gallery_photos_sha256_valid",
+      "gallery_photos_dimensions_valid",
+      "gallery_photos_caption_valid",
+      "gallery_photos_taken_local_plausible",
+      "gallery_albums_owner_vehicle_fk",
+      "gallery_albums_owner_vehicle_id_unique",
+      "gallery_albums_cover_in_album_fk",
+      "gallery_albums_name_valid",
+      "gallery_album_photos_pk",
+      "gallery_album_photos_owner_vehicle_unique",
+      "gallery_album_photos_album_fk",
+      "gallery_album_photos_photo_fk"
+    ];
+    const constraints = await pool.query(
+      "select conname from pg_constraint where conname = any($1::text[])",
+      [expectedConstraints]
+    );
+    if (constraints.rowCount !== expectedConstraints.length)
+      throw new Error("Milestone 10b constraints are missing.");
+    const indexes = await pool.query(
+      "select indexname from pg_indexes where indexname = any($1::text[])",
+      [
+        [
+          "gallery_photos_owner_idx",
+          "gallery_photos_owner_vehicle_idx",
+          "gallery_albums_owner_vehicle_name_unique",
+          "gallery_album_photos_photo_idx"
+        ]
+      ]
+    );
+    if (indexes.rowCount !== 4) throw new Error("Milestone 10b indexes are missing.");
+    const workerGrants = await pool.query(
+      "select 1 from information_schema.role_table_grants where grantee in ('mboard_worker', 'mboard_test_worker') and table_name = any($1::text[])",
+      [tables]
+    );
+    if (workerGrants.rowCount !== 0)
+      throw new Error("The worker must have no grant on the Milestone 10b tables.");
+    process.stdout.write(
+      "Verified guarded 0016 → current upgrade: vehicles, attachments and factory options preserved (columns and values); M10b gallery tables empty with forced RLS, policies, constraints, indexes and no worker grant.\n"
     );
   } finally {
     await pool.end();

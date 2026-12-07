@@ -210,9 +210,20 @@ export function contentDisposition(type: "attachment" | "inline", filename: stri
 /** Hardened headers for every attachment download. */
 export function downloadHeaders(record: AttachmentRecord, forceDownload: boolean): Headers {
   const inline = record.kind === "image" && !forceDownload;
+  return privateFileHeaders(
+    record.mediaType,
+    contentDisposition(inline ? "inline" : "attachment", record.displayName)
+  );
+}
+
+/**
+ * The hardened header set of every private file response (attachments and, since M10b, gallery
+ * photos): private and never stored, no sniffing, a sandboxing CSP, same-origin only.
+ */
+export function privateFileHeaders(contentType: string, disposition: string): Headers {
   return new Headers({
-    "content-type": record.mediaType,
-    "content-disposition": contentDisposition(inline ? "inline" : "attachment", record.displayName),
+    "content-type": contentType,
+    "content-disposition": disposition,
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff",
     "content-security-policy":

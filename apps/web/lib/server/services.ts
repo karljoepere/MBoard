@@ -7,6 +7,8 @@ import {
   ExpenseStatisticsService,
   FactorySpecificationService,
   FuelService,
+  GALLERY_QUOTA_BYTES,
+  GalleryService,
   MaintenanceService,
   ModificationService,
   OverviewService,
@@ -21,6 +23,7 @@ import {
   ExpenseStatisticsRepository,
   FactoryRepository,
   FuelRepository,
+  GalleryRepository,
   GarageRepository,
   MaintenanceRepository,
   ModificationRepository,
@@ -31,6 +34,7 @@ import {
 } from "@mboard/db";
 import { LocalFileStorage } from "@mboard/integrations";
 import { CarDataArchiveParser } from "@mboard/integrations/cardata-archive";
+import { SharpGalleryProcessor } from "@mboard/integrations/gallery";
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
 
 import { database } from "./database";
@@ -110,6 +114,18 @@ export const factorySpecificationService = new FactorySpecificationService(
   new SharpUploadProcessor(),
   fileStorage,
   { quotaBytes: attachmentQuotaBytes, log: logAttachmentEvent }
+);
+
+/**
+ * Milestone 10b: the gallery. Photos are processed into a full WebP and a thumbnail (the original
+ * is never kept) and count towards the separate 500 MB gallery quota.
+ */
+export const galleryService = new GalleryService(
+  garageRepository,
+  new GalleryRepository(database.db),
+  fileStorage,
+  new SharpGalleryProcessor(),
+  { quotaBytes: GALLERY_QUOTA_BYTES, log: logAttachmentEvent }
 );
 
 export const bmwConnectionRepository = new BmwConnectionRepository(database.db);
