@@ -6,12 +6,14 @@ import { ChevronLeft, ChevronRight, Download, ImagePlus, Star, X } from "lucide-
 import { useState, type KeyboardEvent } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
+import { MapPinFilledIcon } from "@/components/icons/map-pin-icon";
 import { ConfirmDialog } from "@/components/maintenance/form-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { removeFromAlbum, updateAlbum, updateCaption } from "@/lib/client/gallery-client";
 import {
   deletePhotosQuestion,
   photoDateLabel,
+  photoPlaceLabel,
   type GalleryAlbumItem,
   type GalleryPhotoItem
 } from "@/lib/gallery-presentation";
@@ -161,6 +163,7 @@ export function PhotoViewer({
     setStatus(null);
   }
   const photoAlbums = albums.filter((entry) => photo.albumIds.includes(entry.id));
+  const placeLabel = photoPlaceLabel(photo);
   const isCover =
     album !== null && album.cover?.photoId === photo.id && album.coverPhotoId === photo.id;
 
@@ -189,7 +192,29 @@ export function PhotoViewer({
           aria-describedby={undefined}
           data-testid="photo-viewer"
         >
-          <div className="relative flex h-[56dvh] shrink-0 items-center justify-center bg-black md:h-auto md:min-h-0 md:flex-1 lg:h-full">
+          <div
+            className="relative isolate flex h-[56dvh] shrink-0 items-center justify-center overflow-hidden bg-black md:h-auto md:min-h-0 md:flex-1 lg:h-full"
+            data-testid="viewer-image-area"
+          >
+            {/*
+              Decorative backdrop: the photo's thumbnail (already loaded by the grid) covering the
+              image area, blurred, saturated and darkened, instead of black bars. It reaches 80 px
+              (twice the blur) past every edge and is scaled 1.1, and the area clips it, so the
+              blur's faded edges never show. Black stays until the thumbnail has loaded.
+            */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-20 -z-10"
+              data-testid="viewer-backdrop"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- the grid's private thumbnail */}
+              <img
+                key={photo.id}
+                src={photo.thumbnailUrl}
+                alt=""
+                className="size-full scale-110 object-cover [filter:blur(40px)_saturate(1.4)_brightness(0.38)]"
+              />
+            </div>
             {/* eslint-disable-next-line @next/next/no-img-element -- a private, already optimized photo */}
             <img
               key={photo.id}
@@ -229,6 +254,18 @@ export function PhotoViewer({
                 <Dialog.Title className="text-lg font-semibold" data-testid="viewer-date">
                   {photoDateLabel(photo)}
                 </Dialog.Title>
+                {placeLabel ? (
+                  <p
+                    className="mt-0.5 flex items-center gap-1.5 text-sm text-foreground"
+                    data-testid="viewer-place"
+                  >
+                    <MapPinFilledIcon className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 break-words">
+                      <span className="sr-only">Location: </span>
+                      {placeLabel}
+                    </span>
+                  </p>
+                ) : null}
                 <p className="text-xs text-muted" data-testid="viewer-position">
                   {position} of {total}
                 </p>

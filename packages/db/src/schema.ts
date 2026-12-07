@@ -2003,6 +2003,12 @@ export const galleryPhotos = pgTable(
      * zone the camera clock was set to, so the value is kept as the camera showed it.
      */
     takenLocal: timestamp("taken_local", { mode: "string" }),
+    /**
+     * M10b follow-up (0018): the nearest town to the EXIF GPS position at upload (GeoNames
+     * `name`) and its ISO country code; both or neither. The coordinates are never stored.
+     */
+    placeName: text("place_name"),
+    placeCountryCode: text("place_country_code"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -2037,6 +2043,18 @@ export const galleryPhotos = pgTable(
     check(
       "gallery_photos_taken_local_plausible",
       sql`${table.takenLocal} is null or ${table.takenLocal} >= timestamp '1990-01-01 00:00:00'`
+    ),
+    check(
+      "gallery_photos_place_complete",
+      sql`(${table.placeName} is null) = (${table.placeCountryCode} is null)`
+    ),
+    check(
+      "gallery_photos_place_name_valid",
+      sql`${table.placeName} is null or (${boundedText(table.placeName, 100)})`
+    ),
+    check(
+      "gallery_photos_place_country_code_valid",
+      sql`${table.placeCountryCode} is null or ${table.placeCountryCode} ~ '^[A-Z]{2}$'`
     )
   ]
 );

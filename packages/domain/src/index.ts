@@ -17,4 +17,5 @@ export * from "./factory-options-catalogue";
 export * from "./factory";
 export * from "./factory-service";
 export * from "./gallery";
+export * from "./gallery-place";
 export * from "./gallery-service";

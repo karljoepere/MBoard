@@ -1,0 +1,5 @@
+ALTER TABLE "gallery_photos" ADD COLUMN "place_name" text;--> statement-breakpoint
+ALTER TABLE "gallery_photos" ADD COLUMN "place_country_code" text;--> statement-breakpoint
+ALTER TABLE "gallery_photos" ADD CONSTRAINT "gallery_photos_place_complete" CHECK (("gallery_photos"."place_name" is null) = ("gallery_photos"."place_country_code" is null));--> statement-breakpoint
+ALTER TABLE "gallery_photos" ADD CONSTRAINT "gallery_photos_place_name_valid" CHECK ("gallery_photos"."place_name" is null or (length("gallery_photos"."place_name") between 1 and 100 and "gallery_photos"."place_name" = btrim("gallery_photos"."place_name") and "gallery_photos"."place_name" !~ '[[:cntrl:]]'));--> statement-breakpoint
+ALTER TABLE "gallery_photos" ADD CONSTRAINT "gallery_photos_place_country_code_valid" CHECK ("gallery_photos"."place_country_code" is null or "gallery_photos"."place_country_code" ~ '^[A-Z]{2}$');

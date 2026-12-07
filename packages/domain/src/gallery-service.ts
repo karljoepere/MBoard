@@ -20,6 +20,7 @@ import {
   normalizePhotoIds,
   type GalleryCursor
 } from "./gallery";
+import { galleryPlace, type GalleryPlace } from "./gallery-place";
 import type { ApplicationPrincipal, GarageRepositoryPort, VehicleRecord } from "./vehicle-service";
 
 /** Why a gallery upload is refused before anything is stored. */
@@ -49,7 +50,10 @@ export type GalleryResult<T> = { ok: true; value: T } | { ok: false; error: Gall
 
 export type ProcessedImageFile = { bytes: Uint8Array; width: number; height: number };
 
-/** A decoded, re-encoded photo: never the original bytes, never any EXIF field but the date. */
+/**
+ * A decoded, re-encoded photo: never the original bytes, and of the EXIF block only the capture
+ * date and the town derived from the GPS position (never the position itself).
+ */
 export type ProcessedGalleryPhoto = {
   full: ProcessedImageFile;
   thumbnail: ProcessedImageFile;
@@ -57,6 +61,8 @@ export type ProcessedGalleryPhoto = {
   sha256: string;
   /** Capture wall time `YYYY-MM-DDTHH:mm:ss` (no zone), or `null`. */
   takenLocal: string | null;
+  /** The nearest town within 30 km of the EXIF GPS position, or `null`. No coordinates. */
+  place: GalleryPlace | null;
 };
 
 export interface GalleryImageProcessorPort {
@@ -83,6 +89,8 @@ export type GalleryPhotoRecord = {
   thumbnailHeight: number;
   caption: string | null;
   takenLocal: string | null;
+  /** The town the photo was taken in (from EXIF GPS at upload), or `null`. */
+  place: GalleryPlace | null;
   createdAt: Date;
   updatedAt: Date;
   /** The albums of this vehicle the photo is in. */
@@ -114,6 +122,9 @@ export type NewGalleryPhoto = {
   thumbnailWidth: number;
   thumbnailHeight: number;
   takenLocal: string | null;
+  /** Both set or both `null` (a database CHECK). */
+  placeName: string | null;
+  placeCountryCode: string | null;
 };
 
 export type GalleryPage = { photos: GalleryPhotoRecord[]; nextCursor: string | null };
@@ -212,6 +223,15 @@ export type GalleryOverview = {
 export type GalleryAlbumView = { album: GalleryAlbumRecord; page: GalleryPage };
 
 const notFound = { ok: false, error: "not_found" } as const;
+
+/** The stored place columns: both set from a valid place, else both `null`. */
+function placeColumns(place: GalleryPlace | null): {
+  placeName: string | null;
+  placeCountryCode: string | null;
+} {
+  const valid = place ? galleryPlace(place.name, place.countryCode) : null;
+  return { placeName: valid?.name ?? null, placeCountryCode: valid?.countryCode ?? null };
+}
 
 /** Owner-scoped gallery use cases. */
 export class GalleryService {
@@ -412,7 +432,8 @@ export class GalleryService {
           height: full.height,
           thumbnailWidth: thumbnail.width,
           thumbnailHeight: thumbnail.height,
-          takenLocal: processed.value.takenLocal
+          takenLocal: processed.value.takenLocal,
+          ...placeColumns(processed.value.place)
         },
         input.albumId,
         this.options.quotaBytes

@@ -167,6 +167,7 @@ type PhotoData = {
   id: string;
   caption: string | null;
   takenLocal: string | null;
+  place: { name: string; countryCode: string } | null;
   createdAt: string;
   date: { kind: "taken" | "added"; date: string };
   width: number;
@@ -1158,5 +1159,103 @@ describe("cross-vehicle and cross-tenant access", () => {
       ctx(vehicleA)
     );
     expect(noOrigin.status).toBe(403);
+  });
+});
+
+describe("photo location (town name only, M10b follow-up)", () => {
+  // Synthetic positions only: Tartu town hall (public), the mid-Atlantic and 0, 0.
+  const TARTU_TOWN_HALL = { latitude: 58.38, longitude: 26.722 };
+  const COORDINATE_TEXT = /58[.,]3|26[.,]7|58\/1|26\/1|latitude|longitude|gps/i;
+
+  async function placeColumns(photoId: string) {
+    const row = await administrative.pool.query<{
+      place_name: string | null;
+      place_country_code: string | null;
+    }>("select place_name, place_country_code from gallery_photos where id = $1", [photoId]);
+    return row.rows[0];
+  }
+
+  it("names the town from EXIF GPS, stores only the name and country, and strips EXIF", async () => {
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+      vi.spyOn(console, level)
+    );
+    const jpeg = await syntheticJpegWithExifDates({
+      dateTimeOriginal: "2025:08:01 10:00:00",
+      gps: TARTU_TOWN_HALL,
+      colour: { r: 120, g: 30, b: 60 }
+    });
+    const photo = await upload(A, vehicleA, jpeg);
+    expect(photo.place).toEqual({ name: "Tartu", countryCode: "EE" });
+    expect(JSON.stringify(photo)).not.toMatch(COORDINATE_TEXT);
+    expect(await placeColumns(photo.id)).toEqual({ place_name: "Tartu", place_country_code: "EE" });
+    // No coordinate in any column of the row.
+    const row = await administrative.pool.query<{ row: string }>(
+      "select to_jsonb(p)::text as row from gallery_photos p where id = $1",
+      [photo.id]
+    );
+    expect(row.rows[0]?.row).not.toMatch(COORDINATE_TEXT);
+    // Nothing about the position was logged.
+    for (const spy of logs) {
+      for (const call of spy.mock.calls) expect(JSON.stringify(call)).not.toMatch(COORDINATE_TEXT);
+      spy.mockRestore();
+    }
+    // The GET payloads carry the place too.
+    const listed = (await overview(A, vehicleA)).photos.find((entry) => entry.id === photo.id);
+    expect(listed?.place).toEqual({ name: "Tartu", countryCode: "EE" });
+    session.currentPrincipal.mockResolvedValue(A);
+    const page = await photosRoute.GET(json("GET", `${base(vehicleA)}/photos`), ctx(vehicleA));
+    const paged = (await body<{ data: { photos: PhotoData[] } }>(page)).data.photos.find(
+      (entry) => entry.id === photo.id
+    );
+    expect(paged?.place).toEqual({ name: "Tartu", countryCode: "EE" });
+    const caption = await photoRoute.PATCH(
+      json("PATCH", `${base(vehicleA)}/photos/${photo.id}`, { caption: "Town hall square" }),
+      photoCtx(vehicleA, photo.id)
+    );
+    expect((await body<{ data: PhotoData }>(caption)).data.place).toEqual({
+      name: "Tartu",
+      countryCode: "EE"
+    });
+    // The stored WebP files (full and thumbnail) carry no EXIF and so no GPS.
+    for (const key of await storageKeys(photo.id)) {
+      const file = (await storedFiles()).find((path) => path.endsWith(key));
+      if (!file) throw new Error("Stored file missing.");
+      const bytes = new Uint8Array(await readFile(file));
+      expect(await imageMetadataPresence(bytes)).toMatchObject({ format: "webp", exif: false });
+    }
+  });
+
+  it("stores no place far from any town, at 0, 0, for malformed GPS or without GPS", async () => {
+    for (const [index, gps] of [
+      { latitude: 30, longitude: -40 },
+      { latitude: 0, longitude: 0 },
+      { fields: { GPSLatitudeRef: "N", GPSLatitude: "58/1 22/1 48/1", GPSLongitudeRef: "E" } },
+      false
+    ].entries()) {
+      const photo = await upload(
+        A,
+        vehicleA,
+        await syntheticJpegWithExifDates({ gps, colour: { r: 10 + index, g: 200, b: 90 } })
+      );
+      expect(photo.place, JSON.stringify(gps)).toBeNull();
+      expect(await placeColumns(photo.id)).toEqual({ place_name: null, place_country_code: null });
+    }
+  });
+
+  it("refuses a half-set or malformed place in the database", async () => {
+    const photo = await upload(A, vehicleA, await syntheticPng(24, 16));
+    for (const [name, code] of [
+      ["Tartu", null],
+      [null, "EE"],
+      ["Tartu", "ee"],
+      [" Tartu", "EE"]
+    ]) {
+      await expect(
+        administrative.pool.query(
+          "update gallery_photos set place_name = $1, place_country_code = $2 where id = $3",
+          [name, code, photo.id]
+        )
+      ).rejects.toMatchObject({ code: "23514" });
+    }
   });
 });

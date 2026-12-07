@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import {
   encodeGalleryCursor,
+  galleryPlace,
   galleryQuotaDecision,
   GALLERY_TIME_ZONE,
   type AlbumUpdate,
@@ -121,6 +122,8 @@ const photoColumns = {
   thumbnailHeight: galleryPhotos.thumbnailHeight,
   caption: galleryPhotos.caption,
   takenLocal: galleryPhotos.takenLocal,
+  placeName: galleryPhotos.placeName,
+  placeCountryCode: galleryPhotos.placeCountryCode,
   createdAt: galleryPhotos.createdAt,
   updatedAt: galleryPhotos.updatedAt,
   // Exact keyset values (microseconds), so the cursor never skips or repeats a photo.
@@ -155,6 +158,7 @@ function toPhotoRecord(row: PhotoRow): GalleryPhotoRecord {
     thumbnailHeight: row.thumbnailHeight,
     caption: row.caption,
     takenLocal: wallTime(row.takenLocal),
+    place: galleryPlace(row.placeName, row.placeCountryCode),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     albumIds: Array.isArray(row.albumIds) ? [...row.albumIds] : []

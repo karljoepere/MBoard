@@ -1,5 +1,5 @@
 /** Presentation helpers for the Gallery (M10b; pure, shared by the server page and the client). */
-import { GALLERY_BULK_MAX, MEGABYTE } from "@mboard/domain";
+import { GALLERY_BULK_MAX, MEGABYTE, formatGalleryPlace } from "@mboard/domain";
 
 /** The browser-facing photo (the shape of `galleryPhotoView` in `server/gallery-http.ts`). */
 export type GalleryPhotoItem = {
@@ -7,6 +7,8 @@ export type GalleryPhotoItem = {
   vehicleId: string;
   caption: string | null;
   takenLocal: string | null;
+  /** The town the photo was taken in (from EXIF GPS at upload), or `null`. */
+  place: { name: string; countryCode: string } | null;
   createdAt: string;
   date: { kind: "taken" | "added"; date: string };
   width: number;
@@ -55,6 +57,11 @@ export function formatGalleryDay(date: string): string {
 /** "Taken 12 Jul 2025" (capture date) or "Added 7 Dec 2026" (when it was uploaded). */
 export function photoDateLabel(photo: Pick<GalleryPhotoItem, "date">): string {
   return `${photo.date.kind === "taken" ? "Taken" : "Added"} ${formatGalleryDay(photo.date.date)}`;
+}
+
+/** "Tartu, Estonia" for a photo with a place, else `null` (the viewer omits the line). */
+export function photoPlaceLabel(photo: Pick<GalleryPhotoItem, "place">): string | null {
+  return photo.place ? formatGalleryPlace(photo.place) : null;
 }
 
 export function photoCountLabel(count: number): string {

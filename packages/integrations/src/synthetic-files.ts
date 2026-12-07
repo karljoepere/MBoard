@@ -363,10 +363,38 @@ export async function imageSize(
   return { width: metadata.width, height: metadata.height, hasAlpha: metadata.hasAlpha };
 }
 
+/** EXIF GPS rationals `"d/1 m/1 s/100"` for the magnitude of decimal degrees. */
+function gpsRationals(decimal: number): string {
+  const magnitude = Math.abs(decimal);
+  const degrees = Math.floor(magnitude);
+  const minutesExact = (magnitude - degrees) * 60;
+  const minutes = Math.floor(minutesExact);
+  const hundredthSeconds = Math.round((minutesExact - minutes) * 6000);
+  return `${degrees}/1 ${minutes}/1 ${hundredthSeconds}/100`;
+}
+
+/**
+ * The EXIF GPS fields for a signed decimal position (synthetic test positions only), e.g.
+ * `{ latitude: 58.38, longitude: 26.722 }` → `N 58/1 22/1 4800/100`, `E 26/1 43/1 1920/100`.
+ */
+export function syntheticGpsFields(position: {
+  latitude: number;
+  longitude: number;
+}): Record<string, string> {
+  return {
+    GPSLatitudeRef: position.latitude < 0 ? "S" : "N",
+    GPSLatitude: gpsRationals(position.latitude),
+    GPSLongitudeRef: position.longitude < 0 ? "W" : "E",
+    GPSLongitude: gpsRationals(position.longitude)
+  };
+}
+
 /**
  * M10b: a synthetic JPEG with chosen EXIF date fields (EXIF "YYYY:MM:DD HH:MM:SS" text) and, by
- * default, a GPS block and the EXIF marker, so tests can prove the capture time is read and
- * everything else is stripped. `colour` varies the pixels so files differ.
+ * default, a GPS block (central Tallinn, 59.433 N 24.75 E) and the EXIF marker, so tests can
+ * prove the capture time and the town are read and everything else is stripped. `gps` may be a
+ * synthetic position or raw GPS fields (`syntheticGpsFields`, or malformed values). `colour`
+ * varies the pixels so files differ.
  */
 export async function syntheticJpegWithExifDates(
   options: {
@@ -374,7 +402,7 @@ export async function syntheticJpegWithExifDates(
     dateTimeDigitized?: string;
     /** The file's modification time (IFD0 DateTime), which the gallery must ignore. */
     dateTime?: string;
-    gps?: boolean;
+    gps?: boolean | { latitude: number; longitude: number } | { fields: Record<string, string> };
     width?: number;
     height?: number;
     orientation?: number;
@@ -398,13 +426,15 @@ export async function syntheticJpegWithExifDates(
   if (options.dateTime) ifd0.DateTime = options.dateTime;
   const exif: Record<string, Record<string, string>> = { IFD0: ifd0 };
   if (Object.keys(exifIfd).length > 0) exif.IFD2 = exifIfd;
-  if (gps)
+  if (gps === true)
     exif.IFD3 = {
       GPSLatitudeRef: "N",
       GPSLatitude: "59/1 26/1 0/1",
       GPSLongitudeRef: "E",
       GPSLongitude: "24/1 45/1 0/1"
     };
+  else if (gps && "fields" in gps) exif.IFD3 = { ...gps.fields };
+  else if (gps) exif.IFD3 = syntheticGpsFields(gps);
   return toBytes(
     await sharp({ create: { width, height, channels: 3, background: colour } })
       .jpeg({ quality: 80 })

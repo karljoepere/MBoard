@@ -181,3 +181,14 @@ Forward migration `0017_m10b_gallery` adds three owner-scoped tables without alt
 `taken_local` is the camera's wall-clock time from EXIF, stored without a time zone because EXIF gives none reliably; it is never converted. Ordering compares it with `created_at at time zone 'Europe/Tallinn'`.
 
 All three tables have forced RLS with the `mboard.owner_id` owner policy. Web runtime grants: SELECT, INSERT, UPDATE, DELETE on `gallery_photos` and `gallery_albums`; SELECT, INSERT, DELETE on `gallery_album_photos`. Worker roles receive nothing (explicit REVOKE). Usage for the 500 MB gallery quota is the sum of `byte_size + thumbnail_byte_size` over the owner's photos. The guarded upgrade check applies `0000`–`0016`, seeds a vehicle, an attachment and a factory option, applies `0017` and verifies those rows and the `vehicles`/`attachments` columns are unchanged and the new tables are empty with their RLS, policies, constraints, indexes and no worker grant.
+
+### Migration 0018 — photo location (M10b follow-up, 8 Dec 2026)
+
+Forward migration `0018_m10b_photo_location` (additive; `0017` is unchanged and already applied to `mboard_dev` by the owner) adds two nullable `text` columns to `gallery_photos`:
+
+| Column | Constraint |
+|---|---|
+| `place_name` | null or 1–100 characters, trimmed, no control characters (`gallery_photos_place_name_valid`) |
+| `place_country_code` | null or `^[A-Z]{2}$` (`gallery_photos_place_country_code_valid`) |
+
+`gallery_photos_place_complete` requires both null or both set. The town is derived from EXIF GPS at upload; the coordinates themselves are never stored (there is no coordinate column). Existing rows keep both null (no backfill: originals are not kept); no default, no table rewrite. Table-level grants and forced RLS cover the columns unchanged. The guarded upgrade check applies `0000`–`0017`, seeds a vehicle, a gallery photo with a capture time and caption, an album with that photo as its cover and the link, applies `0018` and verifies every existing value unchanged, the existing photo without a place, both columns nullable `text`, no coordinate-like column, the three CHECKs refusing a half-set place, a lower-case or three-letter code, an untrimmed, empty, 101-character or tab-containing name and accepting "Pärnu"/"EE", and forced RLS and the missing worker grant unchanged.

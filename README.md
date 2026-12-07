@@ -55,6 +55,12 @@ pnpm.cmd storage:verify   # read-only: rows with missing files, orphan files, si
 
 `storage:verify` changes nothing and prints only counts and random storage keys. If you use Claude Code with an existing `.claude/settings.local.json`, merge the template's `Read(.mboard-storage/**)` and `Edit(.mboard-storage/**)` deny rules into it.
 
+## Gallery photo places
+
+Gallery photos show the town they were taken in, derived at upload from EXIF GPS against an offline place list; the coordinates are never stored, logged or sent anywhere (ADR-023). The list `packages/integrations/data/places-cities1000.tsv.gz` is generated, not hand-edited: `node --import tsx scripts/generate-place-names.ts` downloads GeoNames `cities1000` and rewrites it (see the script for the format).
+
+Place names: GeoNames, geonames.org, CC BY 4.0. See `THIRD_PARTY_NOTICES.md`.
+
 ## One-off history import
 
 `pnpm import:history` imports an owner's earlier service history (previous owners' jobs, the owner's jobs and costs, and their documents) once, from a JSON file described in [`docs/IMPORT_FORMAT.md`](docs/IMPORT_FORMAT.md). Keep the file and its documents in the ignored `private/` directory; never commit them. Create the vehicle's maintenance schedules first.

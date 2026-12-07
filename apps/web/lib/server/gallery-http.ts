@@ -74,7 +74,10 @@ export function galleryThumbnailUrl(vehicleId: string, photoId: string): string 
   return `${photoBase(vehicleId, photoId)}/content?size=thumb`;
 }
 
-/** The browser-facing photo: never storage keys, owners, checksums or any EXIF field but the date. */
+/**
+ * The browser-facing photo: never storage keys, owners or checksums; of the EXIF block only the
+ * capture date and the town (name and country code, never coordinates).
+ */
 export function galleryPhotoView(record: GalleryPhotoRecord) {
   const base = photoBase(record.vehicleId, record.id);
   return {
@@ -82,6 +85,7 @@ export function galleryPhotoView(record: GalleryPhotoRecord) {
     vehicleId: record.vehicleId,
     caption: record.caption,
     takenLocal: record.takenLocal,
+    place: record.place ? { name: record.place.name, countryCode: record.place.countryCode } : null,
     createdAt: record.createdAt.toISOString(),
     date: galleryPhotoDate(record),
     width: record.width,

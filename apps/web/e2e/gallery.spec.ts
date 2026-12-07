@@ -542,3 +542,218 @@ test("refuses another owner's photos and anonymous requests through the API", as
   expect(content.status()).toBe(401);
   await anonymous.close();
 });
+
+test("the viewer shows the town with a pin and a blurred photo background", async ({
+  page
+}, testInfo) => {
+  // Two synthetic photos uploaded through the API: a portrait taken at Tartu town hall (a public
+  // town-centre position) and a landscape without GPS. Dated 2 and 1 Jan 2026 so they sit next to
+  // each other in the grid, portrait first.
+  await gotoGallery(page);
+  const origin = new URL(page.url()).origin;
+  const vehicles = await page.request.get("/api/v1/vehicles");
+  const vehicleId = ((await vehicles.json()) as { data: Array<{ id: string }> }).data[0]?.id ?? "";
+  const uploadPhoto = async (name: string, bytes: Uint8Array) => {
+    const response = await page.request.post(`/api/v1/vehicles/${vehicleId}/gallery/photos`, {
+      headers: { origin },
+      multipart: { file: { name, mimeType: "image/jpeg", buffer: Buffer.from(bytes) } }
+    });
+    expect(response.status()).toBe(201);
+    return (
+      (await response.json()) as {
+        data: { id: string; place: { name: string; countryCode: string } | null };
+      }
+    ).data;
+  };
+  const portrait = await uploadPhoto(
+    "Portrait.jpg",
+    await syntheticJpegWithExifDates({
+      dateTimeOriginal: "2026:01:02 12:00:00",
+      gps: { latitude: 58.38, longitude: 26.722 },
+      width: 600,
+      height: 900,
+      colour: { r: 220, g: 120, b: 30 }
+    })
+  );
+  const landscape = await uploadPhoto(
+    "Landscape.jpg",
+    await syntheticJpegWithExifDates({
+      dateTimeOriginal: "2026:01:01 12:00:00",
+      gps: false,
+      width: 1200,
+      height: 600,
+      colour: { r: 30, g: 150, b: 220 }
+    })
+  );
+  expect(portrait.place).toEqual({ name: "Tartu", countryCode: "EE" });
+  expect(landscape.place).toBeNull();
+
+  await openPage(page, "/gallery");
+  await expectThumbnailsLoaded(page);
+  // The backdrop reuses the thumbnail the grid already loaded: count thumbnail requests from here.
+  const thumbnailRequests: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (
+      url.includes("content?size=thumb") &&
+      (url.includes(portrait.id) || url.includes(landscape.id))
+    )
+      thumbnailRequests.push(url);
+  });
+
+  const viewer = page.getByTestId("photo-viewer");
+  await page.locator(`[data-photo-tile="${portrait.id}"]`).click();
+  await expect(viewer).toBeVisible();
+  await expect(viewer.getByTestId("viewer-date")).toHaveText("Taken 2 Jan 2026");
+
+  // The place line: directly under the title, above the counter, pin and text in one colour.
+  const place = viewer.getByTestId("viewer-place");
+  await expect(place).toHaveText("Location: Tartu, Estonia");
+  await expect(place.getByText("Tartu, Estonia")).toBeVisible();
+  const line = await place.evaluate((element) => {
+    const icon = element.querySelector("svg");
+    const path = icon?.querySelector("path");
+    const text = element.querySelector("span");
+    const box = icon?.getBoundingClientRect();
+    const title = document.querySelector('[data-testid="viewer-date"]');
+    const counter = document.querySelector('[data-testid="viewer-position"]');
+    return {
+      iconWidth: box?.width ?? 0,
+      iconHeight: box?.height ?? 0,
+      iconHidden: icon?.getAttribute("aria-hidden"),
+      iconColour: icon ? getComputedStyle(icon).color : "",
+      fill: path ? getComputedStyle(path).fill : "",
+      textColour: text ? getComputedStyle(text).color : "",
+      afterTitle: title?.nextElementSibling === element,
+      beforeCounter: element.nextElementSibling === counter
+    };
+  });
+  expect(line).toMatchObject({
+    iconWidth: 16,
+    iconHeight: 16,
+    iconHidden: "true",
+    afterTitle: true,
+    beforeCounter: true
+  });
+  expect(line.iconColour).toBe(line.textColour);
+  expect(line.fill).toBe(line.textColour);
+
+  /** The blurred thumbnail fills (and overhangs) the clipped image area behind the photo. */
+  async function expectBackdrop(photo: { id: string }, orientation: "portrait" | "landscape") {
+    const area = viewer.getByTestId("viewer-image-area");
+    const backdrop = viewer.getByTestId("viewer-backdrop");
+    await expect(backdrop).toHaveAttribute("aria-hidden", "true");
+    const image = backdrop.locator("img");
+    await expect(image).toHaveAttribute("alt", "");
+    await expect(image).toHaveAttribute(
+      "src",
+      new RegExp(`/photos/${photo.id}/content\\?size=thumb$`)
+    );
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (element) =>
+            (element as HTMLImageElement).complete && (element as HTMLImageElement).naturalWidth > 0
+        )
+      )
+      .toBe(true);
+    await expect(viewer.getByTestId("viewer-image")).toHaveAttribute(
+      "src",
+      new RegExp(`/photos/${photo.id}/content\\?size=full$`)
+    );
+    const geometry = await area.evaluate((element) => {
+      const backdropElement = element.querySelector('[data-testid="viewer-backdrop"]');
+      const backdropImage = backdropElement?.querySelector("img");
+      const photoImage = element.querySelector('[data-testid="viewer-image"]');
+      const rect = (target: Element | null | undefined) => {
+        const box = target?.getBoundingClientRect();
+        return box
+          ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+          : { left: 0, top: 0, right: 0, bottom: 0 };
+      };
+      const style = backdropImage ? getComputedStyle(backdropImage) : null;
+      return {
+        area: rect(element),
+        backdrop: rect(backdropElement),
+        photo: rect(photoImage),
+        overflow: getComputedStyle(element).overflow,
+        isolation: getComputedStyle(element).isolation,
+        areaBackground: getComputedStyle(element).backgroundColor,
+        zIndex: backdropElement ? getComputedStyle(backdropElement).zIndex : "",
+        filter: style?.filter ?? "",
+        objectFit: style?.objectFit ?? "",
+        scale: style?.scale ?? "",
+        photoFit: photoImage ? getComputedStyle(photoImage).objectFit : ""
+      };
+    });
+    expect(geometry.overflow).toBe("hidden");
+    expect(geometry.isolation).toBe("isolate");
+    expect(geometry.areaBackground).toBe("rgb(0, 0, 0)");
+    expect(geometry.zIndex).toBe("-10");
+    expect(geometry.filter).toBe("blur(40px) saturate(1.4) brightness(0.38)");
+    expect(geometry.objectFit).toBe("cover");
+    expect(geometry.photoFit).toBe("contain");
+    expect(geometry.scale).toBe("1.1");
+    // The backdrop overhangs every edge of the area by its 80 px bleed.
+    expect(geometry.backdrop.left).toBeLessThanOrEqual(geometry.area.left - 79);
+    expect(geometry.backdrop.top).toBeLessThanOrEqual(geometry.area.top - 79);
+    expect(geometry.backdrop.right).toBeGreaterThanOrEqual(geometry.area.right + 79);
+    expect(geometry.backdrop.bottom).toBeGreaterThanOrEqual(geometry.area.bottom + 79);
+    // The photo is letterboxed: the backdrop shows beside (portrait) or above/below (landscape).
+    const photoWidth = geometry.photo.right - geometry.photo.left;
+    const photoHeight = geometry.photo.bottom - geometry.photo.top;
+    const areaWidth = geometry.area.right - geometry.area.left;
+    const areaHeight = geometry.area.bottom - geometry.area.top;
+    if (orientation === "portrait") expect(photoWidth).toBeLessThan(areaWidth - 40);
+    else expect(photoHeight).toBeLessThan(areaHeight - 40);
+  }
+
+  // Desktop checks the backdrop behind the portrait, phones behind the landscape (both are
+  // letterboxed in both layouts; each project covers the case the owner named).
+  if (testInfo.project.name === "desktop") {
+    await expectBackdrop(portrait, "portrait");
+    await reviewScreenshot(page, `m10b-viewer-place-${testInfo.project.name}`, {
+      fullPage: false
+    });
+  } else {
+    await reviewScreenshot(page, `m10b-viewer-place-${testInfo.project.name}`, {
+      fullPage: false
+    });
+  }
+
+  // The next photo has no place: the line is omitted, the counter follows the title.
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByTestId("viewer-date")).toHaveText("Taken 1 Jan 2026");
+  await expect(viewer.getByTestId("viewer-place")).toHaveCount(0);
+  expect(
+    await viewer
+      .getByTestId("viewer-date")
+      .evaluate(
+        (title) =>
+          title.nextElementSibling === document.querySelector('[data-testid="viewer-position"]')
+      )
+  ).toBe(true);
+  if (testInfo.project.name !== "desktop") await expectBackdrop(landscape, "landscape");
+  await reviewScreenshot(page, `m10b-viewer-backdrop-${testInfo.project.name}`, {
+    fullPage: false
+  });
+  // Neither backdrop asked the server for the thumbnail again.
+  expect(thumbnailRequests).toEqual([]);
+
+  // No horizontal overflow at 320 px with the place line shown.
+  await page.keyboard.press("ArrowLeft");
+  await expect(viewer.getByTestId("viewer-place")).toBeVisible();
+  const original = page.viewportSize();
+  if (!original) throw new Error("No viewport.");
+  await page.setViewportSize({ width: 320, height: original.height });
+  await expectNoHorizontalOverflow(page, "320px viewer");
+  expect(await viewer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  const placeBox = await viewer.getByTestId("viewer-place").boundingBox();
+  expect((placeBox?.x ?? 0) + (placeBox?.width ?? 0)).toBeLessThanOrEqual(320);
+  await reviewScreenshot(page, `m10b-viewer-place-320-${testInfo.project.name}`, {
+    fullPage: false
+  });
+  await page.setViewportSize(original);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+});

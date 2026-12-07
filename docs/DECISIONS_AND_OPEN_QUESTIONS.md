@@ -142,6 +142,13 @@ See ADR-023 for the full record.
 - **iPhone.** JPEG/PNG/WebP accepted; HEIC refused with "HEIC photos aren't supported. Upload from your iPhone through the browser (it converts to JPEG), or export as JPEG."
 - **Interpretations (recorded with the implementation).** New gallery error codes (`415 heic_unsupported`, `415 unsupported_type`, `413 gallery_quota_exceeded`) beside the unchanged attachment codes; unknown or foreign IDs in a body answer `400 invalid_photos` (a single-photo DELETE `404`), a cover outside the album `400 invalid_cover`; albums listed by name; a plausible `DateTimeDigitized` is used when `DateTimeOriginal` is implausible; a deep link loads whole pages through the photo; the thumbnail is encoded from the same decoded pixels as the full image; the usage line rounds down and reads "Less than 1 MB used" below 1 MB; the upload dialog refreshes the grid when it closes (not after every batch); the gallery quota has no test override.
 
+### Follow-up decisions (owner UI test, 8 Dec 2026)
+
+- **Viewer background.** A blurred, saturated, darkened copy of the photo's already-loaded thumbnail fills the image area behind the photo at every width instead of black bars (decorative, no new request, no server change).
+- **Photo location, town name only.** ADR-023's "GPS is never read" becomes "GPS is read in memory only to derive the nearest town name; coordinates are never stored, logged or sent anywhere." The nearest town within 30 km from an offline GeoNames `cities1000` list (CC BY 4.0, attribution in `THIRD_PARTY_NOTICES.md` and the README) shipped as a committed, generated data asset (`scripts/generate-place-names.ts`; 1.9 MB gzipped, no npm dependency). Additive migration `0018` (`place_name`, `place_country_code`, both or neither). Shown in the viewer as "Tartu, Estonia" with a custom filled map pin under the title; not on tiles.
+- **Interpretations.** City sections (`PPLX`) and historical/abandoned/destroyed places are left out of the list so photos are named after towns; the place list is committed gzipped because it is 4.6 MB uncompressed; the place is also returned by the upload and caption responses (the same photo view); screen readers hear "Location: …" before the place.
+- **Out of scope:** map views, editing the place, editing the capture date (maybe later); M11 guest links will hide the place by default.
+
 ### Deferred (recorded, not scheduled)
 
 - Video links (YouTube/Vimeo metadata).

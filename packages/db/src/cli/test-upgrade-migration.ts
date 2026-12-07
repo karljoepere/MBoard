@@ -126,6 +126,7 @@ try {
   await verifyMilestone9Upgrade();
   await verifyMilestone10aUpgrade();
   await verifyMilestone10bUpgrade();
+  await verifyMilestone10bLocationUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -1232,6 +1233,167 @@ async function verifyMilestone10bUpgrade(): Promise<void> {
       throw new Error("The worker must have no grant on the Milestone 10b tables.");
     process.stdout.write(
       "Verified guarded 0016 → current upgrade: vehicles, attachments and factory options preserved (columns and values); M10b gallery tables empty with forced RLS, policies, constraints, indexes and no worker grant.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * M10b follow-up upgrade (photo location): apply the applied history 0000–0017, seed a synthetic
+ * vehicle, a gallery photo (with a capture time and caption), an album with that photo as its cover
+ * and the album link, then apply the current forward migrations and verify every existing value
+ * survives unchanged, the existing photo has no place (no backfill), the two place columns and
+ * their constraints exist, the constraints refuse a half-set or malformed place and accept a valid
+ * one, and forced RLS and the worker's lack of a grant are unchanged.
+ */
+async function verifyMilestone10bLocationUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0017-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 17);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    const photoId = randomUUID();
+    const albumId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0017 Owner', 'upgrade-0017-owner@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+    await pool.query(
+      "insert into vehicles (id, owner_id, model, vin, chassis, engine, fuel_type, acquired_on, acquisition_km) values ($1, $2, 'Synthetic 0017 Model', 'WBSYNTH0000000003', 'F87', 'S55', 'gasoline', '2024-07-08', 60000)",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into gallery_photos (id, owner_id, vehicle_id, storage_key, thumbnail_storage_key, byte_size, thumbnail_byte_size, sha256, width, height, thumbnail_width, thumbnail_height, caption, taken_local) values ($1, $2, $3, $4, $5, 120000, 9000, $6, 2560, 1707, 480, 320, 'Synthetic caption', '2025-07-12 14:03:22')",
+      [photoId, ownerId, vehicleId, randomUUID(), randomUUID(), "d".repeat(64)]
+    );
+    await pool.query(
+      "insert into gallery_albums (id, owner_id, vehicle_id, name) values ($1, $2, $3, 'Synthetic album')",
+      [albumId, ownerId, vehicleId]
+    );
+    await pool.query(
+      "insert into gallery_album_photos (owner_id, vehicle_id, album_id, photo_id) values ($1, $2, $3, $4)",
+      [ownerId, vehicleId, albumId, photoId]
+    );
+    await pool.query("update gallery_albums set cover_photo_id = $1 where id = $2", [
+      photoId,
+      albumId
+    ]);
+    const snapshotQuery = `select concat_ws('|',
+         (select row(v.*)::text from vehicles v where v.id = $1),
+         (select (to_jsonb(p) - 'place_name' - 'place_country_code')::text from gallery_photos p where p.vehicle_id = $1),
+         (select row(a.*)::text from gallery_albums a where a.vehicle_id = $1),
+         (select row(l.*)::text from gallery_album_photos l where l.vehicle_id = $1)
+       ) as snapshot`;
+    const before = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const after = await pool.query<{ snapshot: string }>(snapshotQuery, [vehicleId]);
+    if (!before.rows[0]?.snapshot || before.rows[0].snapshot !== after.rows[0]?.snapshot)
+      throw new Error("The photo location upgrade did not preserve the existing gallery rows.");
+    const place = await pool.query<{
+      place_name: string | null;
+      place_country_code: string | null;
+    }>("select place_name, place_country_code from gallery_photos where id = $1", [photoId]);
+    if (place.rows[0]?.place_name !== null || place.rows[0]?.place_country_code !== null)
+      throw new Error("Existing photos must stay without a place (no backfill).");
+    const columns = await pool.query<{
+      column_name: string;
+      is_nullable: string;
+      data_type: string;
+    }>(
+      "select column_name, is_nullable, data_type from information_schema.columns where table_schema = 'public' and table_name = 'gallery_photos' and column_name in ('place_name', 'place_country_code') order by column_name"
+    );
+    if (
+      columns.rowCount !== 2 ||
+      columns.rows.some((row) => row.is_nullable !== "YES" || row.data_type !== "text")
+    )
+      throw new Error("The nullable text place columns are missing.");
+    const coordinateColumns = await pool.query(
+      "select 1 from information_schema.columns where table_schema = 'public' and table_name = 'gallery_photos' and (column_name like '%lat%' or column_name like '%lon%' or column_name like '%gps%')"
+    );
+    if (coordinateColumns.rowCount !== 0)
+      throw new Error("The gallery must not have a coordinate column.");
+    const expectedConstraints = [
+      "gallery_photos_place_complete",
+      "gallery_photos_place_name_valid",
+      "gallery_photos_place_country_code_valid"
+    ];
+    const constraints = await pool.query(
+      "select conname from pg_constraint where conname = any($1::text[])",
+      [expectedConstraints]
+    );
+    if (constraints.rowCount !== expectedConstraints.length)
+      throw new Error("The photo location constraints are missing.");
+    const refused: Array<[string | null, string | null]> = [
+      ["Tartu", null],
+      [null, "EE"],
+      ["Tartu", "ee"],
+      ["Tartu", "EST"],
+      [" Tartu", "EE"],
+      ["", "EE"],
+      ["x".repeat(101), "EE"],
+      ["Tar\ttu", "EE"]
+    ];
+    for (const [name, code] of refused) {
+      const attempt = await pool
+        .query("update gallery_photos set place_name = $1, place_country_code = $2 where id = $3", [
+          name,
+          code,
+          photoId
+        ])
+        .then(
+          () => "accepted",
+          (error: unknown) =>
+            (error as { code?: string }).code === "23514" ? "refused" : String(error)
+        );
+      if (attempt !== "refused")
+        throw new Error(`The place constraints accepted (${name}, ${code}): ${attempt}.`);
+    }
+    await pool.query(
+      "update gallery_photos set place_name = 'Pärnu', place_country_code = 'EE' where id = $1",
+      [photoId]
+    );
+    const tables = ["gallery_photos", "gallery_albums", "gallery_album_photos"];
+    const forced = await pool.query(
+      "select relname from pg_class where relname = any($1::text[]) and relrowsecurity and relforcerowsecurity",
+      [tables]
+    );
+    if (forced.rowCount !== 3)
+      throw new Error("The gallery tables lost forced row-level security.");
+    const workerGrants = await pool.query(
+      "select 1 from information_schema.role_table_grants where grantee in ('mboard_worker', 'mboard_test_worker') and table_name = any($1::text[])",
+      [tables]
+    );
+    if (workerGrants.rowCount !== 0)
+      throw new Error("The worker must have no grant on the gallery tables.");
+    process.stdout.write(
+      "Verified guarded 0017 → current upgrade: vehicle, gallery photo, album and link preserved; existing photo without a place; place columns nullable with complete/name/country-code CHECKs; no coordinate column; forced RLS and no worker grant unchanged.\n"
     );
   } finally {
     await pool.end();

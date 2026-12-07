@@ -247,6 +247,7 @@ describe("GalleryService", () => {
     deletePhotos?: GalleryRepositoryPort["deletePhotos"];
     vehicleOwner?: string;
     used?: number;
+    place?: { name: string; countryCode: string } | null;
   }) {
     const events: string[] = [];
     const garage = {
@@ -274,7 +275,8 @@ describe("GalleryService", () => {
           full: { bytes: new Uint8Array(20), width: 4, height: 3 },
           thumbnail: { bytes: new Uint8Array(10), width: 4, height: 3 },
           sha256: "a".repeat(64),
-          takenLocal: null
+          takenLocal: null,
+          place: options.place ?? null
         }
       }))
     };
@@ -355,6 +357,46 @@ describe("GalleryService", () => {
       })
     ).toEqual({ ok: false, error: "invalid_album" });
     expect(processor.process).not.toHaveBeenCalled();
+  });
+
+  it("stores the processed place as both columns, and neither without a valid place", async () => {
+    for (const [place, expected] of [
+      [
+        { name: "Tartu", countryCode: "EE" },
+        { placeName: "Tartu", placeCountryCode: "EE" }
+      ],
+      [null, { placeName: null, placeCountryCode: null }],
+      [
+        { name: "Tartu", countryCode: "ee" },
+        { placeName: null, placeCountryCode: null }
+      ],
+      [
+        { name: " ", countryCode: "EE" },
+        { placeName: null, placeCountryCode: null }
+      ]
+    ] as const) {
+      const { service, repository } = setup({ place });
+      await service.upload(principal, "vehicle-1", { bytes: new Uint8Array([1]), albumId: null });
+      const input = vi.mocked(repository.createPhoto).mock.calls[0]?.[2];
+      expect(input).toMatchObject(expected);
+      // Nothing but the two place columns: no coordinate reaches the repository.
+      expect(Object.keys(input ?? {}).sort()).toEqual(
+        [
+          "byteSize",
+          "height",
+          "placeCountryCode",
+          "placeName",
+          "sha256",
+          "storageKey",
+          "takenLocal",
+          "thumbnailByteSize",
+          "thumbnailHeight",
+          "thumbnailStorageKey",
+          "thumbnailWidth",
+          "width"
+        ].sort()
+      );
+    }
   });
 
   it("deletes files only after the transaction committed, and none when it refuses", async () => {

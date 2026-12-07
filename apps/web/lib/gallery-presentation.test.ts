@@ -12,6 +12,7 @@ import {
   photoAccessibleName,
   photoCountLabel,
   photoDateLabel,
+  photoPlaceLabel,
   selectAll,
   toggleSelection,
   viewerNeighbours
@@ -47,6 +48,15 @@ describe("labels", () => {
     expect(photoDateLabel({ date: { kind: "added", date: "2026-12-07" } })).toBe(
       "Added 7 Dec 2026"
     );
+  });
+
+  it("shows the place as town and English country name, or nothing", () => {
+    expect(photoPlaceLabel({ place: { name: "Tartu", countryCode: "EE" } })).toBe("Tartu, Estonia");
+    expect(photoPlaceLabel({ place: { name: "Pärnu", countryCode: "EE" } })).toBe("Pärnu, Estonia");
+    expect(photoPlaceLabel({ place: { name: "Helsinki", countryCode: "FI" } })).toBe(
+      "Helsinki, Finland"
+    );
+    expect(photoPlaceLabel({ place: null })).toBeNull();
   });
 
   it("names tiles by caption and date", () => {
