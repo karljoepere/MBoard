@@ -157,13 +157,16 @@ function cardPadding(width: number): number {
   return width >= 640 ? 24 : 16;
 }
 
+/** How the car sits beside the text, derived from the measured free space (see `heroGeometry`). */
+type HeroPlacement = "split" | "floor" | "shrunk";
+
 type HeroGeometry = {
   width: number;
   card: Rect;
   text: Rect;
   image: Rect;
-  /** Beside the text: the space either side of the car within the free space. */
-  gaps: { left: number; right: number } | null;
+  /** Beside the text: the space either side of the car within the free space, and its case. */
+  side: { left: number; right: number; placement: HeroPlacement } | null;
 };
 
 type HeroIds = {
@@ -172,11 +175,21 @@ type HeroIds = {
   image: string;
   /** Kept clear at the right of the card's content box (the Overview's 7 rem stripe zone). */
   clearRight: number;
+  /** The image's height cap beside the text (`h-[min(100%,cap)]`): 176 Overview, 160 Factory. */
+  heightCap: number;
 };
+
+/** The hero's side-by-side breakpoint: a 40 rem card content width (container query). */
+const HERO_CONTAINER_BREAKPOINT = 640;
+/** The gap between the text and the image's free space (`gap-6`). */
+const HERO_TEXT_GAP = 24;
+/** The minimum right gap (`min-w-4`). */
+const HERO_MIN_RIGHT_GAP = 16;
 
 /**
  * Resizes the viewport to `width` (the caller restores it), then measures a hero card and checks
- * the shared layout rules.
+ * the layout rules. Every expectation is derived from measured values (card, text, the image's
+ * aspect ratio), not from the viewport width, because font metrics differ between platforms.
  */
 async function heroGeometry(page: Page, width: number, ids: HeroIds): Promise<HeroGeometry> {
   await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
@@ -190,49 +203,79 @@ async function heroGeometry(page: Page, width: number, ids: HeroIds): Promise<He
     card: await boxOf(page.getByTestId(ids.card)),
     text: await boxOf(page.getByTestId(ids.text)),
     image: await renderedImage(image),
-    gaps: null
+    side: null
   };
+  const label = `${width}px ${ids.card}`;
   // The car never overlaps the text and stays inside the card.
-  expect(overlaps(geometry.image, geometry.text), `${width}px car over text`).toBe(false);
+  expect(overlaps(geometry.image, geometry.text), `${label} car over text`).toBe(false);
   expect(geometry.image.left).toBeGreaterThanOrEqual(geometry.card.left);
   expect(geometry.image.right).toBeLessThanOrEqual(geometry.card.right);
   expect(geometry.image.top).toBeGreaterThanOrEqual(geometry.card.top);
   expect(geometry.image.bottom).toBeLessThanOrEqual(geometry.card.bottom);
   const padding = cardPadding(width);
-  const inner = geometry.card.width - 2 * padding;
-  if (geometry.image.bottom <= geometry.text.top + 1) {
+  // The card's content box (1 px border each side), which the container query measures.
+  const content = {
+    width: geometry.card.width - 2 - 2 * padding,
+    height: geometry.card.height - 2 - 2 * padding
+  };
+  if (content.width < HERO_CONTAINER_BREAKPOINT) {
     // Stacked (phones and narrow cards): above the text, centred, 88 % of the inner width
     // (at most 28 rem on wider stacked cards).
-    const expected = Math.min(inner * 0.88, 448);
+    expect(geometry.image.bottom, `${label} stacked`).toBeLessThanOrEqual(geometry.text.top + 1);
+    const expected = Math.min((geometry.card.width - 2 * padding) * 0.88, 448);
     expect(Math.abs(geometry.image.width - expected)).toBeLessThan(2);
     const centre = geometry.card.left + geometry.card.width / 2;
     expect(Math.abs(geometry.image.left + geometry.image.width / 2 - centre)).toBeLessThan(2);
-  } else {
-    // Beside the text, vertically centred, and the text alone sets the card height.
-    const middle = (geometry.card.top + geometry.card.bottom) / 2;
-    expect(Math.abs(geometry.image.top + geometry.image.height / 2 - middle)).toBeLessThan(2);
-    // Padding plus the 1 px border on each side, with 1 px of rounding.
-    expect(geometry.card.height).toBeLessThanOrEqual(geometry.text.height + 2 * padding + 3);
-    // Follow-up 2: the free space runs from the text (plus the 24 px gap) to the stripe zone
-    // (Overview) or the card's inner right edge (Factory). The car leaves at least 16 px on its
-    // right; whatever the car leaves over is split 3:1, so the left gap is three times the right.
-    // Where the space is too tight for a 16 px right gap at 3:1 (left gap under 48 px), the right
-    // gap holds at 16 px and the car shrinks only once the left gap reaches zero.
-    const freeLeft = geometry.text.right + 24;
-    const freeRight = geometry.card.right - 1 - padding - ids.clearRight;
-    const gaps = {
-      left: geometry.image.left - freeLeft,
-      right: freeRight - geometry.image.right
-    };
-    expect(gaps.right, `${width}px right gap`).toBeGreaterThanOrEqual(15.5);
-    expect(gaps.left, `${width}px left gap`).toBeGreaterThanOrEqual(-0.5);
-    if (gaps.right > 16.5) {
-      expect(Math.abs(gaps.left - 3 * gaps.right), `${width}px 3:1 split`).toBeLessThan(2);
-    } else {
-      expect(gaps.left, `${width}px left gap at the 16 px floor`).toBeLessThanOrEqual(48.5);
-    }
-    geometry.gaps = gaps;
+    return geometry;
   }
+  // Beside the text, vertically centred, and the text alone sets the card height.
+  expect(geometry.image.left, `${label} beside the text`).toBeGreaterThan(geometry.text.right);
+  const middle = (geometry.card.top + geometry.card.bottom) / 2;
+  expect(Math.abs(geometry.image.top + geometry.image.height / 2 - middle)).toBeLessThan(2);
+  // Padding plus the 1 px border on each side, with 1 px of rounding.
+  expect(geometry.card.height).toBeLessThanOrEqual(geometry.text.height + 2 * padding + 3);
+  expect(geometry.image.height, `${label} height cap`).toBeLessThanOrEqual(ids.heightCap + 0.5);
+  // The free space runs from the text (plus the 24 px gap) to the stripe zone (Overview) or the
+  // card's inner right edge (Factory). The image box reaches 20 px into the padding above and
+  // below (`-my-5`), so the full height is min(that box, the cap), and the full-height car is as
+  // wide as that height times its measured aspect ratio.
+  const freeLeft = geometry.text.right + HERO_TEXT_GAP;
+  const freeRight = geometry.card.right - 1 - padding - ids.clearRight;
+  const free = freeRight - freeLeft;
+  const fullHeight = Math.min(ids.heightCap, content.height + 40);
+  const fullWidth = fullHeight * (geometry.image.width / geometry.image.height);
+  const spare = free - fullWidth;
+  const gaps = { left: geometry.image.left - freeLeft, right: freeRight - geometry.image.right };
+  expect(gaps.right, `${label} right gap`).toBeGreaterThanOrEqual(HERO_MIN_RIGHT_GAP - 0.5);
+  expect(gaps.left, `${label} left gap`).toBeGreaterThanOrEqual(-0.5);
+  let placement: HeroPlacement;
+  if (spare >= 4 * HERO_MIN_RIGHT_GAP) {
+    // Room for the full-height car and a 3:1 split with at least 16 px on the right.
+    placement = "split";
+    expect(Math.abs(geometry.image.height - fullHeight), `${label} full height`).toBeLessThan(0.5);
+    expect(Math.abs(gaps.left - 3 * gaps.right), `${label} 3:1 split`).toBeLessThan(2);
+  } else {
+    // Too tight for a 3:1 split: the right gap holds at 16 px.
+    expect(Math.abs(gaps.right - HERO_MIN_RIGHT_GAP), `${label} 16 px right gap`).toBeLessThan(0.5);
+    if (spare >= HERO_MIN_RIGHT_GAP) {
+      // The full-height car still fits: it keeps its size and the left gap takes the rest.
+      placement = "floor";
+      expect(Math.abs(geometry.image.height - fullHeight), `${label} full height`).toBeLessThan(
+        0.5
+      );
+      expect(Math.abs(gaps.left - (spare - HERO_MIN_RIGHT_GAP)), `${label} left gap`).toBeLessThan(
+        2
+      );
+    } else {
+      // Narrower than the full-height car: the car fills the space left of the 16 px gap.
+      placement = "shrunk";
+      expect(
+        Math.abs(geometry.image.width - (free - HERO_MIN_RIGHT_GAP)),
+        `${label} car fills the space`
+      ).toBeLessThan(2);
+    }
+  }
+  geometry.side = { ...gaps, placement };
   return geometry;
 }
 
@@ -240,6 +283,17 @@ const HERO_WIDTHS = { desktop: [1707, 1440, 1280, 1024, 768, 640], mobile: [390,
 
 function heroWidths(testInfo: TestInfo): readonly number[] {
   return testInfo.project.name === "desktop" ? HERO_WIDTHS.desktop : HERO_WIDTHS.mobile;
+}
+
+/**
+ * The measured cases must include what the project is for: on desktop the car beside the text
+ * with a true 3:1 split at one width at least (the widest has hundreds of pixels to spare) and the
+ * stacked layout; on phones only the stacked layout.
+ */
+function expectHeroCoverage(testInfo: TestInfo, placements: readonly string[]) {
+  expect(placements).toContain("stacked");
+  if (testInfo.project.name === "desktop") expect(placements).toContain("split");
+  else expect(new Set(placements)).toEqual(new Set(["stacked"]));
 }
 
 /** Opens the import dialog, chooses the synthetic archive and waits for the preview. */
@@ -349,24 +403,17 @@ test("import the archive: preview, apply, facts, options and the unmirrored imag
     card: "factory-hero",
     text: "factory-hero-text",
     image: "factory-image",
-    clearRight: 0
+    clearRight: 0,
+    heightCap: 160
   };
   const viewport = page.viewportSize();
+  const placements: (HeroPlacement | "stacked")[] = [];
   for (const width of heroWidths(testInfo)) {
     const geometry = await heroGeometry(page, width, factoryIds);
-    // From 1024 px the car sits beside the text (the card's content box is then ≥ 640 px). From
-    // 1280 px it is right of centre in the free space, a true 3:1 split; at 1024 px the free space
-    // is narrower than the full-height car, so the right gap holds at 16 px (see `heroGeometry`).
-    if (width >= 1024) expect(geometry.image.left).toBeGreaterThan(geometry.text.right);
-    if (width >= 1280) expect(geometry.gaps?.right ?? 0).toBeGreaterThan(16.5);
-    // About 160 px tall (the size is unchanged by the 3:1 position).
-    if (width >= 1280) {
-      expect(geometry.image.height).toBeGreaterThan(140);
-      expect(geometry.image.height).toBeLessThanOrEqual(160.5);
-    }
-    if (width < 640) expect(geometry.image.bottom).toBeLessThanOrEqual(geometry.text.top);
+    placements.push(geometry.side?.placement ?? "stacked");
     await reviewScreenshot(page, `m10a-factory-hero-${width}`, { fullPage: false });
   }
+  expectHeroCoverage(testInfo, placements);
   if (viewport) await page.setViewportSize(viewport);
 
   await expect(factRow(page, "vehicle", "Steering")).toContainText("Left-hand drive");
@@ -553,12 +600,15 @@ test("the Overview hero shows the mirrored image and the link, without a paint l
     card: "overview-hero",
     text: "hero-text",
     image: "hero-image",
-    clearRight: 112
+    clearRight: 112,
+    heightCap: 176
   };
   const stripes = page.getByTestId("hero-stripes");
   const viewport = page.viewportSize();
+  const placements: (HeroPlacement | "stacked")[] = [];
   for (const width of heroWidths(testInfo)) {
     const geometry = await heroGeometry(page, width, overviewIds);
+    placements.push(geometry.side?.placement ?? "stacked");
     // The car stays left of the stripes' skewed edge wherever their heights meet.
     const stripesBox = await boxOf(stripes);
     if (overlaps(geometry.image, { ...stripesBox, left: geometry.card.left })) {
@@ -567,19 +617,12 @@ test("the Overview hero shows the mirrored image and the link, without a paint l
         await stripesLeftEdge(stripes, lowest)
       );
     }
-    // Beside the text from 1024 px; from 1280 px right of centre, a true 3:1 split (at 1024 px
-    // the free space is narrower than the full-height car: 16 px right gap, see `heroGeometry`).
-    if (width >= 1024) expect(geometry.image.left).toBeGreaterThan(geometry.text.right);
-    if (width >= 1280) expect(geometry.gaps?.right ?? 0).toBeGreaterThan(16.5);
-    if (width >= 1280) {
-      expect(geometry.image.height).toBeGreaterThan(170);
-      expect(geometry.image.height).toBeLessThanOrEqual(176.5);
-      // Shorter than before the follow-up (about 280 px at the owner's 1707 px viewport).
-      expect(geometry.card.height).toBeLessThan(220);
-    }
-    if (width < 640) expect(geometry.image.bottom).toBeLessThanOrEqual(geometry.text.top);
+    // Beside the text the card is shorter than before the follow-up (about 280 px at the owner's
+    // 1707 px viewport).
+    if (geometry.side) expect(geometry.card.height).toBeLessThan(220);
     await reviewScreenshot(page, `m10a-overview-hero-${width}`, { fullPage: false });
   }
+  expectHeroCoverage(testInfo, placements);
   if (viewport) await page.setViewportSize(viewport);
   await checkWidths(page, testInfo, "overview-hero");
 
