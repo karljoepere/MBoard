@@ -170,7 +170,6 @@ export default async function OverviewPage() {
       <OverviewHero
         vehicle={model.vehicle}
         modeLabel={modeBadgeLabel(model.mode)}
-        paint={factory.paint}
         image={
           factory.imageAttachmentId
             ? {

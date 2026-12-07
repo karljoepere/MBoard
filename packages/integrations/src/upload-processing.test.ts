@@ -3,14 +3,23 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 
-import { SharpUploadProcessor } from "./upload-processing";
+import {
+  SharpUploadProcessor,
+  TRIM_PADDING_PX,
+  nonTransparentBounds,
+  padBox
+} from "./upload-processing";
 import {
   SYNTHETIC_EXIF_MARKER,
+  SYNTHETIC_PADDED_LAYOUT,
   SYNTHETIC_SVG,
   fakePdfHeader,
   syntheticExecutable,
   syntheticHeicHeader,
   syntheticJpegWithGps,
+  syntheticPaddedContentBox,
+  syntheticPaddedTransparentPng,
+  syntheticPaddedVehiclePng,
   syntheticPdf,
   syntheticPng,
   syntheticPngWithIcc,
@@ -101,6 +110,15 @@ describe("image processing", () => {
     expect((await sharp(output.bytes).metadata()).hasAlpha).toBe(true);
   });
 
+  it("keeps a general upload's transparent margins (no trim unless asked)", async () => {
+    const output = await processed(await syntheticPaddedTransparentPng(), "photo.png");
+    const metadata = await sharp(output.bytes).metadata();
+    expect([metadata.width, metadata.height]).toEqual([
+      SYNTHETIC_PADDED_LAYOUT.width,
+      SYNTHETIC_PADDED_LAYOUT.height
+    ]);
+  });
+
   it("rejects an image above the pixel limit before decoding it", async () => {
     const limited = new SharpUploadProcessor({ maxInputPixels: 10_000, maxLongEdge: 2560 });
     expect(await limited.process(await syntheticPng(101, 100), "big.png")).toEqual({
@@ -164,6 +182,101 @@ describe("PDF and rejected types", () => {
     expect(await processor.process(new Uint8Array(), "empty.pdf")).toEqual({
       ok: false,
       error: "empty_file"
+    });
+  });
+});
+
+describe("transparent edge trimming (M10a follow-up, factory vehicle image only)", () => {
+  async function trimmed(bytes: Uint8Array) {
+    const result = await processor.process(bytes, "BMW vehicle image.png", {
+      trimTransparentEdges: true
+    });
+    if (!result.ok) throw new Error(`Unexpected rejection ${result.error}`);
+    return result.value;
+  }
+
+  async function rgba(bytes: Uint8Array) {
+    return sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  }
+
+  it("crops to the non-transparent box plus 1 px, keeping the faint shadow and the alpha", async () => {
+    const output = await trimmed(await syntheticPaddedTransparentPng());
+    expect(output.mediaType).toBe("image/webp");
+    const metadata = await sharp(output.bytes).metadata();
+    expect(metadata.format).toBe("webp");
+    expect(metadata.hasAlpha).toBe(true);
+    // The content box includes the shadow strip (alpha 6), which is wider than the block.
+    const content = syntheticPaddedContentBox();
+    expect([metadata.width, metadata.height]).toEqual([
+      content.width + 2 * TRIM_PADDING_PX,
+      content.height + 2 * TRIM_PADDING_PX
+    ]);
+    const { data, info } = await rgba(output.bytes);
+    const alphaAt = (x: number, y: number) => data[(y * info.width + x) * info.channels + 3];
+    // The 1 px border is transparent; the block is opaque; the faint shadow survives.
+    expect(alphaAt(0, 0)).toBe(0);
+    expect(alphaAt(info.width - 1, info.height - 1)).toBe(0);
+    expect(alphaAt(Math.floor(info.width / 2), Math.floor(info.height / 3))).toBe(255);
+    expect(alphaAt(Math.floor(info.width / 2), info.height - 1 - TRIM_PADDING_PX)).toBeGreaterThan(
+      0
+    );
+    expect(alphaAt(Math.floor(info.width / 2), info.height - 1 - TRIM_PADDING_PX)).toBeLessThan(40);
+    // Re-measured, the content fills the output except for the 1 px border.
+    expect(nonTransparentBounds(data, info.width, info.height, info.channels)).toEqual({
+      left: TRIM_PADDING_PX,
+      top: TRIM_PADDING_PX,
+      width: content.width,
+      height: content.height
+    });
+  });
+
+  it("is deterministic: the same input gives the same bytes and SHA-256", async () => {
+    const input = await syntheticPaddedTransparentPng();
+    const first = await trimmed(input);
+    const second = await trimmed(input);
+    expect(Buffer.from(first.bytes).equals(Buffer.from(second.bytes))).toBe(true);
+    expect(first.sha256).toBe(second.sha256);
+    expect(first.sha256).toBe(createHash("sha256").update(first.bytes).digest("hex"));
+  });
+
+  it("trims a car-like image by its own content, with no fixed size", async () => {
+    const output = await trimmed(await syntheticPaddedVehiclePng());
+    const metadata = await sharp(output.bytes).metadata();
+    // The silhouette and its shadow span about 744 × 291 px of the 1000 × 600 canvas.
+    expect(metadata.width).toBeGreaterThanOrEqual(744);
+    expect(metadata.width).toBeLessThanOrEqual(750);
+    expect(metadata.height).toBeGreaterThanOrEqual(291);
+    expect(metadata.height).toBeLessThanOrEqual(297);
+  });
+
+  it("leaves an image without transparent margins, or without alpha, uncropped", async () => {
+    const opaque = await trimmed(await syntheticPng(300, 200));
+    const opaqueMetadata = await sharp(opaque.bytes).metadata();
+    expect([opaqueMetadata.width, opaqueMetadata.height]).toEqual([300, 200]);
+    const edgeToEdge = await trimmed(
+      await syntheticPaddedTransparentPng({
+        width: 120,
+        height: 80,
+        block: { left: 0, top: 0, width: 120, height: 80 },
+        shadow: { height: 0, overhang: 0, alpha: 0 }
+      })
+    );
+    const edgeMetadata = await sharp(edgeToEdge.bytes).metadata();
+    expect([edgeMetadata.width, edgeMetadata.height]).toEqual([120, 80]);
+  });
+
+  it("measures bounds by alpha only and clamps the padding to the image", () => {
+    // 4 × 3 RGBA: one white pixel with alpha 0 (ignored) and one black pixel with alpha 1.
+    const data = new Uint8Array(4 * 3 * 4);
+    data.set([255, 255, 255, 0], (0 * 4 + 0) * 4);
+    data.set([0, 0, 0, 1], (1 * 4 + 2) * 4);
+    expect(nonTransparentBounds(data, 4, 3, 4)).toEqual({ left: 2, top: 1, width: 1, height: 1 });
+    expect(nonTransparentBounds(new Uint8Array(4 * 3 * 4), 4, 3, 4)).toBeNull();
+    expect(padBox({ left: 0, top: 1, width: 4, height: 1 }, 1, 4, 3)).toEqual({
+      left: 0,
+      top: 0,
+      width: 4,
+      height: 3
     });
   });
 });

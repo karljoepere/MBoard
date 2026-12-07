@@ -7,11 +7,12 @@ import {
   hasPdfStructure,
   sanitizeDisplayName,
   type DetectedFileType,
+  type ProcessUploadOptions,
   type ProcessedUpload,
   type UploadProcessorPort,
   type UploadRejectionCode
 } from "@mboard/domain";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 
 // Never keep decoded user images in sharp's operation cache.
 sharp.cache(false);
@@ -30,7 +31,52 @@ function sha256(bytes: Uint8Array): string {
 
 const SHARP_FORMAT = { jpeg: "jpeg", png: "png", webp: "webp" } as const;
 
+const WEBP_QUALITY = 82;
+
 export type UploadProcessingOptions = { maxInputPixels: number; maxLongEdge: number };
+
+/** The transparent border kept around the trimmed content (M10a follow-up). */
+export const TRIM_PADDING_PX = 1;
+
+export type PixelBox = { left: number; top: number; width: number; height: number };
+
+/**
+ * The bounding box of every pixel that is not fully transparent (alpha > 0), so faint ground
+ * shadows count as content; colour is ignored. `null` when every pixel is transparent.
+ * `data` is raw interleaved pixels with the alpha in the last of `channels` channels.
+ */
+export function nonTransparentBounds(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  channels: number
+): PixelBox | null {
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width * channels + channels - 1;
+    for (let x = 0; x < width; x += 1) {
+      if (data[row + x * channels] === 0) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  }
+  if (right < 0) return null;
+  return { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/** Grows a box by `padding` on every side, clamped to the image. */
+export function padBox(box: PixelBox, padding: number, width: number, height: number): PixelBox {
+  const left = Math.max(0, box.left - padding);
+  const top = Math.max(0, box.top - padding);
+  const right = Math.min(width, box.left + box.width + padding);
+  const bottom = Math.min(height, box.top + box.height + padding);
+  return { left, top, width: right - left, height: bottom - top };
+}
 
 /**
  * Server-side upload processing. The type comes from magic bytes only. PDFs are checked
@@ -48,7 +94,8 @@ export class SharpUploadProcessor implements UploadProcessorPort {
 
   async process(
     bytes: Uint8Array,
-    originalName: string
+    originalName: string,
+    options: ProcessUploadOptions = {}
   ): Promise<{ ok: true; value: ProcessedUpload } | Rejection> {
     const detected = detectFileType(bytes);
     if (!detected.accepted) return rejection(detected.reason);
@@ -79,16 +126,16 @@ export class SharpUploadProcessor implements UploadProcessorPort {
       if (!metadata.width || !metadata.height) return { ok: false, error: "invalid_image" };
       if (metadata.width * metadata.height > this.options.maxInputPixels)
         return { ok: false, error: "image_dimensions_too_large" };
-      const output = await image
-        .rotate()
-        .resize({
-          width: this.options.maxLongEdge,
-          height: this.options.maxLongEdge,
-          fit: "inside",
-          withoutEnlargement: true
-        })
-        .webp({ quality: 82 })
-        .toBuffer();
+      const resized = image.rotate().resize({
+        width: this.options.maxLongEdge,
+        height: this.options.maxLongEdge,
+        fit: "inside",
+        withoutEnlargement: true
+      });
+      const output =
+        options.trimTransparentEdges && metadata.hasAlpha
+          ? await trimmedWebp(resized)
+          : await resized.webp({ quality: WEBP_QUALITY }).toBuffer();
       const processed = new Uint8Array(output.buffer, output.byteOffset, output.byteLength);
       return {
         ok: true,
@@ -106,4 +153,21 @@ export class SharpUploadProcessor implements UploadProcessorPort {
       return { ok: false, error: "invalid_image" };
     }
   }
+}
+
+/**
+ * M10a follow-up: decodes the processed pixels, crops fully transparent edges by alpha (keeping
+ * a 1 px transparent border) and encodes WebP with alpha. A fully transparent image is kept
+ * whole. Deterministic: the same input gives the same bytes.
+ */
+async function trimmedWebp(pipeline: Sharp): Promise<Buffer> {
+  const { data, info } = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const raw = sharp(data, {
+    raw: { width: info.width, height: info.height, channels: info.channels }
+  });
+  const bounds = nonTransparentBounds(data, info.width, info.height, info.channels);
+  const cropped = bounds
+    ? raw.extract(padBox(bounds, TRIM_PADDING_PX, info.width, info.height))
+    : raw;
+  return cropped.webp({ quality: WEBP_QUALITY }).toBuffer();
 }

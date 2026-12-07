@@ -322,10 +322,20 @@ export type ProcessedUpload = {
   sha256: string;
 };
 
+export type ProcessUploadOptions = {
+  /**
+   * M10a follow-up: crop fully transparent edges of an image (alpha 0 only, so faint shadows
+   * stay), keeping a 1 px transparent border. Only the factory vehicle image asks for this;
+   * general uploads keep their full canvas.
+   */
+  trimTransparentEdges?: boolean;
+};
+
 export interface UploadProcessorPort {
   process(
     bytes: Uint8Array,
-    originalName: string
+    originalName: string,
+    options?: ProcessUploadOptions
   ): Promise<{ ok: true; value: ProcessedUpload } | { ok: false; error: UploadRejectionCode }>;
 }
 

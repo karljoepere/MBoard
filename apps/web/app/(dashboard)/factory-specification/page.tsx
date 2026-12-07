@@ -25,12 +25,22 @@ import {
 
 const TITLE = "Factory Specification";
 
+/**
+ * M10a follow-up: the text sets the card height. From a 640 px content width (container query,
+ * as the Overview hero) the car sits in the free space to the right of the text, at most 10 rem
+ * (160 px) tall and reaching 20 px into the vertical padding; narrower cards show it above the
+ * text at 88 % of the inner width (at most 28 rem). Unmirrored; sized by the trimmed image's own
+ * aspect ratio.
+ */
 function FactoryHero({ view }: { view: FactorySpecificationView }) {
   const { hero, image, vehicle } = view;
   return (
-    <Card className="mb-4 overflow-hidden p-4 sm:p-6" data-testid="factory-hero">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
+    <Card className="@container mb-4 overflow-hidden p-4 sm:p-6" data-testid="factory-hero">
+      <div className="flex flex-col gap-4 @[40rem]:flex-row @[40rem]:items-center @[40rem]:gap-6">
+        <div
+          className="min-w-0 @[40rem]:max-w-[60%] @[40rem]:flex-none"
+          data-testid="factory-hero-text"
+        >
           <h2 className="break-words text-2xl font-bold tracking-tight sm:text-3xl">
             {hero.title}
           </h2>
@@ -54,15 +64,15 @@ function FactoryHero({ view }: { view: FactorySpecificationView }) {
           ) : null}
         </div>
         {image ? (
-          // eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route
-          <img
-            src={vehicleImageUrl(vehicle.id, image.attachmentId)}
-            alt={`BMW image of your ${vehicle.model}`}
-            width={1000}
-            height={600}
-            className="order-first h-auto w-full max-w-md self-center object-contain sm:order-none sm:w-[45%] sm:max-w-sm"
-            data-testid="factory-image"
-          />
+          <div className="order-first @[40rem]:relative @[40rem]:order-none @[40rem]:-my-5 @[40rem]:min-w-0 @[40rem]:flex-1 @[40rem]:self-stretch">
+            {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
+            <img
+              src={vehicleImageUrl(vehicle.id, image.attachmentId)}
+              alt={`BMW image of your ${vehicle.model}`}
+              className="mx-auto block h-auto w-[88%] max-w-md @[40rem]:absolute @[40rem]:inset-0 @[40rem]:m-auto @[40rem]:h-[min(100%,10rem)] @[40rem]:w-full @[40rem]:max-w-none @[40rem]:object-contain"
+              data-testid="factory-image"
+            />
+          </div>
         ) : null}
       </div>
     </Card>

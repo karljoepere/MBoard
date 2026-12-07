@@ -143,7 +143,7 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(page.getByTestId("battery-section")).toHaveCount(0);
   await expect(page.getByTestId("connection-status")).toHaveCount(0);
   // M10a: the hero links to the Factory Specification (deferred in M4); without factory data
-  // there is no paint line and no image.
+  // there is no image (and the Overview never shows a paint line since the M10a follow-up).
   await expect(main.getByRole("link", { name: /Factory specification/i })).toHaveAttribute(
     "href",
     "/factory-specification"

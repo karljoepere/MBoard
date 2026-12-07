@@ -123,7 +123,7 @@ export type ImportPreview = { plan: ImportPlan };
 export type ImportApplied = { plan: ImportPlan; result: ReturnType<typeof importPlanCounts> };
 
 /** The Overview hero's factory extras: the paint text and the vehicle image, if any. */
-export type FactoryOverviewExtras = { paint: string | null; imageAttachmentId: string | null };
+export type FactoryOverviewExtras = { imageAttachmentId: string | null };
 
 const notFound = { ok: false, error: "not_found" } as const;
 const IMAGE_ORIGINAL_NAME = "BMW vehicle image.png";
@@ -172,18 +172,15 @@ export class FactorySpecificationService {
     };
   }
 
-  /** The paint line and the image for the Overview hero; empty for a foreign vehicle. */
+  /** The image for the Overview hero; empty for a foreign vehicle. */
   async overviewExtras(
     principal: ApplicationPrincipal,
     vehicleId: string
   ): Promise<FactoryOverviewExtras> {
     const vehicle = await this.ownedVehicle(principal, vehicleId, false);
-    if (!vehicle) return { paint: null, imageAttachmentId: null };
+    if (!vehicle) return { imageAttachmentId: null };
     const state = await this.repository.read(principal.userId, vehicle.id);
-    return {
-      paint: factoryHeroSummary(state.facts, vehicle.model).paint?.value ?? null,
-      imageAttachmentId: state.image?.attachmentId ?? null
-    };
+    return { imageAttachmentId: state.image?.attachmentId ?? null };
   }
 
   /** Parses, VIN-checks and maps the archive and processes its image (nothing is stored). */
@@ -207,8 +204,11 @@ export class FactorySpecificationService {
     let image: { bytes: Uint8Array; sha256: string; displayName: string } | null = null;
     if (parsed.value.image) {
       // The archive's PNG goes through the M5b pipeline (magic bytes, pixel limit, metadata
-      // stripping, WebP ≤ 2560 px); transparency is kept.
-      const processed = await this.processor.process(parsed.value.image, IMAGE_ORIGINAL_NAME);
+      // stripping, WebP ≤ 2560 px); transparency is kept. Its fully transparent margins are
+      // trimmed (M10a follow-up) so the car fills the image box in the heroes.
+      const processed = await this.processor.process(parsed.value.image, IMAGE_ORIGINAL_NAME, {
+        trimTransparentEdges: true
+      });
       if (!processed.ok || processed.value.kind !== "image")
         return { ok: false, error: "invalid_archive" };
       image = {

@@ -163,6 +163,88 @@ export async function syntheticTransparentPng(
   );
 }
 
+/** The layout of {@link syntheticPaddedTransparentPng}: canvas, opaque block and faint shadow. */
+export type SyntheticPaddedLayout = {
+  width: number;
+  height: number;
+  block: { left: number; top: number; width: number; height: number };
+  /** A faint strip under the block, `overhang` px wider on each side, with this alpha. */
+  shadow: { height: number; overhang: number; alpha: number };
+};
+
+export const SYNTHETIC_PADDED_LAYOUT: SyntheticPaddedLayout = {
+  width: 400,
+  height: 240,
+  block: { left: 70, top: 60, width: 240, height: 90 },
+  shadow: { height: 8, overhang: 12, alpha: 6 }
+};
+
+/** The content box of a padded layout: every pixel with alpha > 0 (block and shadow). */
+export function syntheticPaddedContentBox(
+  layout: SyntheticPaddedLayout = SYNTHETIC_PADDED_LAYOUT
+): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  const { block, shadow } = layout;
+  return {
+    left: block.left - shadow.overhang,
+    top: block.top,
+    width: block.width + 2 * shadow.overhang,
+    height: block.height + shadow.height
+  };
+}
+
+/**
+ * M10a follow-up: a PNG with large fully transparent margins around an opaque block and a faint
+ * (nearly invisible) shadow strip under it, built pixel by pixel so the content box is exact.
+ */
+export async function syntheticPaddedTransparentPng(
+  layout: SyntheticPaddedLayout = SYNTHETIC_PADDED_LAYOUT
+): Promise<Uint8Array> {
+  const { width, height, block, shadow } = layout;
+  const data = new Uint8Array(width * height * 4);
+  const paint = (left: number, top: number, w: number, h: number, rgba: number[]) => {
+    for (let y = top; y < top + h; y += 1)
+      for (let x = left; x < left + w; x += 1) data.set(rgba, (y * width + x) * 4);
+  };
+  paint(block.left, block.top, block.width, block.height, [20, 90, 200, 255]);
+  paint(
+    block.left - shadow.overhang,
+    block.top + block.height,
+    block.width + 2 * shadow.overhang,
+    shadow.height,
+    [0, 0, 0, shadow.alpha]
+  );
+  return toBytes(
+    await sharp(data, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer()
+  );
+}
+
+/**
+ * M10a follow-up (E2E review screenshots): a 1000 × 600 transparent canvas with a simple,
+ * generated car silhouette (nose to the right) and a faint ground shadow, the visible content
+ * spanning about x 130–874 and y 205–496, like the margins of BMW's archive image. Not BMW art.
+ */
+export async function syntheticPaddedVehiclePng(): Promise<Uint8Array> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600">
+  <ellipse cx="502" cy="478" rx="372" ry="18" fill="#000" fill-opacity="0.14"/>
+  <path d="M150 440 L150 360 Q160 318 230 308 L330 300 L410 216 Q420 205 440 205 L610 205 Q640 205 660 222 L740 296 L820 312 Q850 320 852 356 L852 440 Z" fill="#2a5fb8"/>
+  <path d="M352 300 L420 226 L520 226 L520 300 Z M540 226 L615 226 Q632 226 646 240 L700 300 L540 300 Z" fill="#9fc0ea" fill-opacity="0.85"/>
+  <rect x="826" y="336" width="24" height="14" rx="4" fill="#f2f6ff"/>
+  <rect x="152" y="340" width="18" height="12" rx="4" fill="#c0392b"/>
+  <circle cx="290" cy="440" r="48" fill="#15181d"/>
+  <circle cx="290" cy="440" r="26" fill="#8d96a3"/>
+  <circle cx="712" cy="440" r="48" fill="#15181d"/>
+  <circle cx="712" cy="440" r="26" fill="#8d96a3"/>
+</svg>`;
+  return toBytes(await sharp(Buffer.from(svg)).png().toBuffer());
+}
+
 /** The synthetic basic values (BMW's names) of the default archive. */
 export const SYNTHETIC_ARCHIVE_BASIC_VALUES: ReadonlyArray<readonly [string, string]> = [
   ["Activation status of the installed SIM card", "ACTIVE"],
@@ -271,4 +353,12 @@ export async function imageAlphaSamples(
     corner: alphaAt(0, 0),
     centre: alphaAt(Math.floor(info.width / 2), Math.floor(info.height / 2))
   };
+}
+
+/** Test helper (M10a follow-up): the pixel size and alpha flag of an encoded image. */
+export async function imageSize(
+  bytes: Uint8Array
+): Promise<{ width: number | undefined; height: number | undefined; hasAlpha: boolean }> {
+  const metadata = await sharp(bytes).metadata();
+  return { width: metadata.width, height: metadata.height, hasAlpha: metadata.hasAlpha };
 }

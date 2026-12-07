@@ -24,8 +24,11 @@ import {
   SYNTHETIC_ARCHIVE_VIN,
   SYNTHETIC_EXCLUDED_MARKERS,
   imageAlphaSamples,
+  imageSize,
   syntheticCarDataArchive,
   syntheticPdf,
+  syntheticPaddedContentBox,
+  syntheticPaddedTransparentPng,
   syntheticTransparentPng
 } from "@mboard/integrations/testing";
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
@@ -698,6 +701,38 @@ describe("CarData archive import", () => {
       before.image.attachmentId
     ]);
     expect(oldRow.rowCount).toBe(0);
+  });
+
+  it("trims the image's transparent margins at import; the same archive is then unchanged", async () => {
+    const archive = await syntheticCarDataArchive({ image: await syntheticPaddedTransparentPng() });
+    const applied = await importRoute.POST(upload(vehicleA, "apply", archive), ctx(vehicleA));
+    expect(applied.status).toBe(200);
+    expect((await body<{ data: { plan: { image: string } } }>(applied)).data.plan.image).toBe(
+      "replaced"
+    );
+    const data = await spec(A, vehicleA);
+    if (!data.image) throw new Error("Image expected.");
+    const response = await contentRoute.GET(json("GET", `${origin}${data.image.contentUrl}`), {
+      params: Promise.resolve({ vehicleId: vehicleA, attachmentId: data.image.attachmentId })
+    });
+    expect(response.status).toBe(200);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    // The opaque block and the faint shadow plus a 1 px transparent border, alpha kept.
+    const content = syntheticPaddedContentBox();
+    expect(await imageSize(bytes)).toEqual({
+      width: content.width + 2,
+      height: content.height + 2,
+      hasAlpha: true
+    });
+    expect(await imageAlphaSamples(bytes)).toEqual({ format: "webp", corner: 0, centre: 255 });
+    // Deterministic: re-importing the same archive finds the same SHA-256.
+    const filesBefore = await storedFiles();
+    const again = await importRoute.POST(upload(vehicleA, "apply", archive), ctx(vehicleA));
+    expect((await body<{ data: { plan: { image: string } } }>(again)).data.plan.image).toBe(
+      "unchanged"
+    );
+    expect((await spec(A, vehicleA)).image?.attachmentId).toBe(data.image.attachmentId);
+    expect(await storedFiles()).toBe(filesBefore);
   });
 });
 

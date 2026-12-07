@@ -141,6 +141,7 @@ See ADR-022 for the full record.
 - **Option names in BMW's wording, tidied.** 58 catalogue entries; BMW's original wording stays searchable; unknown codes read "Name not known" until named; a name override always wins.
 - **Overview image mirrored, Factory page unmirrored.** CSS only; the stored file is unchanged; the backwards placeholder plate is accepted.
 - **No colour swatch.** BMW gives no colour value; the paint is text only and no hex colour is ever invented.
+- **Follow-up (owner UI test, 7 Dec 2026): hero image sizing.** The vehicle image's transparent margins are trimmed at import (alpha only, 1 px border; general uploads untouched); the Overview hero drops the paint line; both heroes size the car by its own aspect ratio in the free space beside the text (Overview ≤ 176 px, Factory ≤ 160 px) without adding card height, or above the text at 88 % width on narrow cards. Interpretation: the switch uses the card's content width (640 px container query) rather than the 640 px viewport, because with the sidebar the card is only about 420 px wide at a 768 px viewport.
 
 ### Deferred (recorded, not scheduled)
 

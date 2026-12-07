@@ -59,7 +59,7 @@ ROADMAP item 10 combined Factory Specification and Gallery. UI_SPECIFICATION §0
   Every route checks sign-in first. The option code is not a UUID, so only the vehicle id goes through the UUID guard and the service validates the code (an invalid one is not found).
 - **UI:**
   - `/factory-specification`: a header with "Import CarData archive" and "Edit"; a hero with the summary and the unmirrored image; fact group cards; an option codes card with search, a collapsed technical/market group and per-row Rename/Remove; and build sheet and documents through the M5b attachments section.
-  - The Overview hero gains the mirrored image, the paint line and a "Factory specification" link.
+  - The Overview hero gains the mirrored image and a "Factory specification" link. (The paint line it first had was removed in the follow-up of 7 Dec 2026; the image is trimmed of transparent margins at import and sized by its own aspect ratio.)
 
 ## Rights and exposure
 

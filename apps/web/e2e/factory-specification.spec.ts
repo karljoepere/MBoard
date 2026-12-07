@@ -1,7 +1,11 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { syntheticCarDataArchive, syntheticPdf } from "@mboard/integrations/testing";
+import {
+  syntheticCarDataArchive,
+  syntheticPaddedVehiclePng,
+  syntheticPdf
+} from "@mboard/integrations/testing";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
 import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
@@ -10,7 +14,8 @@ import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
 // synthetic account per project (`e2e-m10a-<project>`, desktop and mobile) owns an M2 Competition
 // with the synthetic archive VIN and no factory data (see `seedFactoryFixtures`); the tests run in
 // order and build on each other. The archive is generated: synthetic VIN, catalogue codes mixed
-// with invented ones (ZZ01, ZZ02) and a generated PNG with transparency.
+// with invented ones (ZZ01, ZZ02) and a generated 1000 × 600 PNG whose car-like silhouette sits in
+// large transparent margins, as in BMW's archive image (trimmed at import, M10a follow-up).
 
 test.describe.configure({ mode: "serial" });
 
@@ -88,8 +93,122 @@ async function archiveFile() {
   return {
     name: "BMW-CarData-KeyList_WBSYNTH0000000001_07-12-2026.xml",
     mimeType: "text/xml",
-    buffer: Buffer.from(await syntheticCarDataArchive())
+    buffer: Buffer.from(await syntheticCarDataArchive({ image: await syntheticPaddedVehiclePng() }))
   };
+}
+
+type Rect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
+
+function rect(left: number, top: number, width: number, height: number): Rect {
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
+
+/** The painted area of an `object-fit: contain` image (its box for an `h-auto` image). */
+async function renderedImage(image: Locator): Promise<Rect> {
+  const box = await image.evaluate((element) => {
+    const img = element as HTMLImageElement;
+    const r = img.getBoundingClientRect();
+    const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+    const width = img.naturalWidth * scale;
+    const height = img.naturalHeight * scale;
+    return {
+      left: r.left + (r.width - width) / 2,
+      top: r.top + (r.height - height) / 2,
+      width,
+      height
+    };
+  });
+  return rect(box.left, box.top, box.width, box.height);
+}
+
+async function boxOf(locator: Locator): Promise<Rect> {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("Element not rendered.");
+  return rect(box.x, box.y, box.width, box.height);
+}
+
+function overlaps(a: Rect, b: Rect): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/**
+ * The left edge of the skewed stripes (`skewX(-20deg)` about their centre) at the lowest y of a
+ * range, where it reaches furthest left: x(y) = AABB left + tan · (AABB bottom − y), with the tan
+ * taken from the transformed and untransformed widths.
+ */
+async function stripesLeftEdge(stripes: Locator, y: number): Promise<number> {
+  return stripes.evaluate((element, atY) => {
+    const html = element as HTMLElement;
+    const r = html.getBoundingClientRect();
+    const tan = (r.width - html.offsetWidth) / html.offsetHeight;
+    return r.left + tan * (r.bottom - atY);
+  }, y);
+}
+
+/** Card padding: 24 px from 640 px, 16 px below. */
+function cardPadding(width: number): number {
+  return width >= 640 ? 24 : 16;
+}
+
+type HeroGeometry = { width: number; card: Rect; text: Rect; image: Rect };
+
+/**
+ * Resizes the viewport to `width` (the caller restores it), then measures a hero card and checks
+ * the shared layout rules.
+ */
+async function heroGeometry(
+  page: Page,
+  width: number,
+  ids: { card: string; text: string; image: string }
+): Promise<HeroGeometry> {
+  await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
+  const image = page.getByTestId(ids.image);
+  await expect
+    .poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  await expectNoHorizontalOverflow(page, `${width}px ${ids.card}`);
+  const geometry = {
+    width,
+    card: await boxOf(page.getByTestId(ids.card)),
+    text: await boxOf(page.getByTestId(ids.text)),
+    image: await renderedImage(image)
+  };
+  // The car never overlaps the text and stays inside the card.
+  expect(overlaps(geometry.image, geometry.text), `${width}px car over text`).toBe(false);
+  expect(geometry.image.left).toBeGreaterThanOrEqual(geometry.card.left);
+  expect(geometry.image.right).toBeLessThanOrEqual(geometry.card.right);
+  expect(geometry.image.top).toBeGreaterThanOrEqual(geometry.card.top);
+  expect(geometry.image.bottom).toBeLessThanOrEqual(geometry.card.bottom);
+  const padding = cardPadding(width);
+  const inner = geometry.card.width - 2 * padding;
+  if (geometry.image.bottom <= geometry.text.top + 1) {
+    // Stacked (phones and narrow cards): above the text, centred, 88 % of the inner width
+    // (at most 28 rem on wider stacked cards).
+    const expected = Math.min(inner * 0.88, 448);
+    expect(Math.abs(geometry.image.width - expected)).toBeLessThan(2);
+    const centre = geometry.card.left + geometry.card.width / 2;
+    expect(Math.abs(geometry.image.left + geometry.image.width / 2 - centre)).toBeLessThan(2);
+  } else {
+    // Beside the text, vertically centred, and the text alone sets the card height.
+    const middle = (geometry.card.top + geometry.card.bottom) / 2;
+    expect(Math.abs(geometry.image.top + geometry.image.height / 2 - middle)).toBeLessThan(2);
+    // Padding plus the 1 px border on each side, with 1 px of rounding.
+    expect(geometry.card.height).toBeLessThanOrEqual(geometry.text.height + 2 * padding + 3);
+  }
+  return geometry;
+}
+
+const HERO_WIDTHS = { desktop: [1707, 1440, 1280, 1024, 768, 640], mobile: [390, 320] } as const;
+
+function heroWidths(testInfo: TestInfo): readonly number[] {
+  return testInfo.project.name === "desktop" ? HERO_WIDTHS.desktop : HERO_WIDTHS.mobile;
 }
 
 /** Opens the import dialog, chooses the synthetic archive and waits for the preview. */
@@ -189,12 +308,29 @@ test("import the archive: preview, apply, facts, options and the unmirrored imag
     .poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
   expect(await image.evaluate((element) => getComputedStyle(element).transform)).toBe("none");
-  if (testInfo.project.name === "mobile") {
-    // On phones the image sits above the text.
-    const imageBox = await image.boundingBox();
-    const titleBox = await hero.getByRole("heading", { level: 2 }).boundingBox();
-    expect(imageBox && titleBox && imageBox.y < titleBox.y).toBe(true);
+  // M10a follow-up: the stored image is trimmed to the silhouette, so its own aspect ratio is wide.
+  const natural = await image.evaluate((element) => ({
+    width: (element as HTMLImageElement).naturalWidth,
+    height: (element as HTMLImageElement).naturalHeight
+  }));
+  expect(natural.width / natural.height).toBeGreaterThan(2.4);
+  const factoryIds = { card: "factory-hero", text: "factory-hero-text", image: "factory-image" };
+  const viewport = page.viewportSize();
+  for (const width of heroWidths(testInfo)) {
+    const geometry = await heroGeometry(page, width, factoryIds);
+    // From 1024 px the car sits beside the text (the card's content box is then ≥ 640 px).
+    if (width >= 1024) expect(geometry.image.left).toBeGreaterThan(geometry.text.right);
+    if (width >= 1280) {
+      // About 160 px tall, centred in the free space to the right of the text.
+      expect(geometry.image.height).toBeGreaterThan(140);
+      expect(geometry.image.height).toBeLessThanOrEqual(160.5);
+      const freeCentre = (geometry.text.right + 24 + geometry.card.right - 24) / 2;
+      expect(Math.abs(geometry.image.left + geometry.image.width / 2 - freeCentre)).toBeLessThan(2);
+    }
+    if (width < 640) expect(geometry.image.bottom).toBeLessThanOrEqual(geometry.text.top);
+    await reviewScreenshot(page, `m10a-factory-hero-${width}`, { fullPage: false });
   }
+  if (viewport) await page.setViewportSize(viewport);
 
   await expect(factRow(page, "vehicle", "Steering")).toContainText("Left-hand drive");
   await expect(factRow(page, "vehicle", "Steering").getByTestId("fact-source")).toHaveText(
@@ -363,7 +499,7 @@ test("attach a document to the factory specification", async ({ page }, testInfo
   await reviewScreenshot(page, `m10a-documents-${testInfo.project.name}`);
 });
 
-test("the Overview hero shows the mirrored image, the paint line and the link", async ({
+test("the Overview hero shows the mirrored image and the link, without a paint line", async ({
   page
 }, testInfo) => {
   await openPage(page, "/");
@@ -371,17 +507,35 @@ test("the Overview hero shows the mirrored image, the paint line and the link", 
   await expect(image).toBeVisible();
   await expect(image).toHaveAttribute("alt", "BMW image of your M2 Competition");
   expect(await image.evaluate((element) => getComputedStyle(element).transform)).toBe(MIRRORED);
-  // The paint line is the value without its code; the meta line is unchanged.
-  await expect(page.getByTestId("vehicle-paint")).toHaveText("Long Beach Blue");
+  // M10a follow-up: no paint line on the Overview (it stays on the Factory Specification page).
+  await expect(page.getByTestId("vehicle-paint")).toHaveCount(0);
+  await expect(page.getByTestId("overview-hero")).not.toContainText("Long Beach Blue");
   await expect(page.getByTestId("vehicle-identity")).toHaveText("F87 · 2020 · S55");
   await expect(page.getByTestId("mode-badge")).toBeVisible();
-  if (testInfo.project.name === "mobile") {
-    const imageBox = await image.boundingBox();
-    const titleBox = await page
-      .getByRole("heading", { level: 2, name: "M2 Competition" })
-      .boundingBox();
-    expect(imageBox && titleBox && imageBox.y < titleBox.y).toBe(true);
+  const overviewIds = { card: "overview-hero", text: "hero-text", image: "hero-image" };
+  const stripes = page.getByTestId("hero-stripes");
+  const viewport = page.viewportSize();
+  for (const width of heroWidths(testInfo)) {
+    const geometry = await heroGeometry(page, width, overviewIds);
+    // The car stays left of the stripes' skewed edge wherever their heights meet.
+    const stripesBox = await boxOf(stripes);
+    if (overlaps(geometry.image, { ...stripesBox, left: geometry.card.left })) {
+      const lowest = Math.min(geometry.image.bottom, stripesBox.bottom);
+      expect(geometry.image.right, `${width}px car over stripes`).toBeLessThanOrEqual(
+        await stripesLeftEdge(stripes, lowest)
+      );
+    }
+    if (width >= 1024) expect(geometry.image.left).toBeGreaterThan(geometry.text.right);
+    if (width >= 1280) {
+      expect(geometry.image.height).toBeGreaterThan(170);
+      expect(geometry.image.height).toBeLessThanOrEqual(176.5);
+      // Shorter than before the follow-up (about 280 px at the owner's 1707 px viewport).
+      expect(geometry.card.height).toBeLessThan(220);
+    }
+    if (width < 640) expect(geometry.image.bottom).toBeLessThanOrEqual(geometry.text.top);
+    await reviewScreenshot(page, `m10a-overview-hero-${width}`, { fullPage: false });
   }
+  if (viewport) await page.setViewportSize(viewport);
   await checkWidths(page, testInfo, "overview-hero");
 
   await settled(page, async () => {
