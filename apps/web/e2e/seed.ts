@@ -969,6 +969,28 @@ async function seedModificationFixtures() {
   }
 }
 
+const m10aAccounts = (["desktop", "mobile"] as const).map((project) => ({
+  email: `e2e-m10a-${project}@example.invalid`
+}));
+
+/**
+ * M10a (factory-specification.spec.ts): one owner per project with an M2 Competition carrying the
+ * synthetic archive VIN (`WBSYNTH0000000001`, the VIN of the generated test archive) and no
+ * factory data yet; the spec imports the synthetic archive. Every value is synthetic.
+ */
+async function seedFactoryFixtures() {
+  const garage = new GarageRepository(database.db);
+  for (const account of m10aAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "M2 Competition",
+      vin: "WBSYNTH0000000001",
+      engine: "S55"
+    });
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -1012,6 +1034,7 @@ async function main() {
     await seedFuelFixtures();
     await seedExpenseFixtures();
     await seedModificationFixtures();
+    await seedFactoryFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

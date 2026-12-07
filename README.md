@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–8 are approved and merged (M7 Fuel through PR #13, M8 Expenses through PR #14). Milestone 9 — Modifications (installed and removed parts with custom fields, files and costs derived from linked expenses) is implemented on `feat/m9-modifications` and awaits owner review; Track Days is a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Milestones 0–9 are approved and merged (M8 Expenses through PR #14, M9 Modifications through PR #15). Milestone 10a — Factory Specification (CarData archive import with preview, hand-edited facts and option codes with their source, build-sheet documents) and the BMW vehicle image on Overview is implemented on `feat/m10a-factory-specification` and awaits owner review; the Gallery is Milestone 10b and Track Days a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Windows local startup
 

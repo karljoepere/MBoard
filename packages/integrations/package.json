@@ -6,13 +6,15 @@
   "exports": {
     ".": "./src/index.ts",
     "./uploads": "./src/upload-processing.ts",
-    "./testing": "./src/synthetic-files.ts"
+    "./testing": "./src/synthetic-files.ts",
+    "./cardata-archive": "./src/cardata-archive.ts"
   },
   "scripts": {
     "typecheck": "tsc --project tsconfig.json"
   },
   "dependencies": {
     "@mboard/domain": "workspace:*",
+    "fast-xml-parser": "5.12.1",
     "mqtt": "5.16.1",
     "sharp": "0.35.5",
     "zod": "4.6.7"

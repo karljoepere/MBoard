@@ -2,6 +2,8 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   quotaDecision,
   type AttachmentErrorCode,
+  type AttachmentLink,
+  type AttachmentLinkKind,
   type AttachmentRecord,
   type AttachmentRepositoryPort,
   type AttachmentResult,
@@ -20,6 +22,7 @@ import {
   auditRecords,
   expenseAttachments,
   expenses,
+  factoryAttachments,
   modificationAttachments,
   modifications,
   refuels,
@@ -72,12 +75,14 @@ async function lockActiveVehicle(
   return Boolean(row);
 }
 
-const TARGET_LABEL: Record<AttachmentTargetKind, string> = {
+const TARGET_LABEL: Record<AttachmentLinkKind, string> = {
   service_event: "service event",
   expense: "expense",
   action_item: "action item",
   tire_set: "tire set",
-  modification: "modification"
+  modification: "modification",
+  factory_specification: "factory specification",
+  vehicle_image: "factory specification image"
 };
 
 async function audit(
@@ -170,6 +175,17 @@ async function lockTarget(
         .limit(1);
       return Boolean(row);
     }
+    case "factory_specification": {
+      // M10a: the target is the vehicle itself (its factory specification).
+      if (target.id !== vehicleId) return false;
+      const [row] = await tx
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(and(eq(vehicles.ownerId, ownerId), eq(vehicles.id, vehicleId)))
+        .for("share")
+        .limit(1);
+      return Boolean(row);
+    }
     case "modification": {
       const [row] = await tx
         .select({ id: modifications.id })
@@ -247,6 +263,19 @@ async function insertLink(
             .returning({ id: modificationAttachments.attachmentId })
         ).length > 0
       );
+    case "factory_specification":
+      // One row per file and vehicle: a file that is already the vehicle image is not also
+      // linked as a document (the conflict leaves it unchanged).
+      if (target.id !== vehicleId) return false;
+      return (
+        (
+          await tx
+            .insert(factoryAttachments)
+            .values({ ...common, role: "document" })
+            .onConflictDoNothing()
+            .returning({ id: factoryAttachments.attachmentId })
+        ).length > 0
+      );
   }
 }
 
@@ -255,7 +284,7 @@ async function deleteLinks(
   tx: Transaction,
   ownerId: string,
   vehicleId: string,
-  kind: AttachmentTargetKind,
+  kind: AttachmentLinkKind,
   targetIds: readonly string[],
   attachmentId: string | null
 ): Promise<string[]> {
@@ -331,19 +360,36 @@ async function deleteLinks(
           )
           .returning({ attachmentId: modificationAttachments.attachmentId })
       ).map((row) => row.attachmentId);
+    case "factory_specification":
+    case "vehicle_image":
+      // The factory specification's target ID is the vehicle ID.
+      if (!targetIds.includes(vehicleId)) return [];
+      return (
+        await tx
+          .delete(factoryAttachments)
+          .where(
+            and(
+              eq(factoryAttachments.ownerId, ownerId),
+              eq(factoryAttachments.vehicleId, vehicleId),
+              eq(factoryAttachments.role, kind === "vehicle_image" ? "vehicle_image" : "document"),
+              attachmentId ? eq(factoryAttachments.attachmentId, attachmentId) : undefined
+            )
+          )
+          .returning({ attachmentId: factoryAttachments.attachmentId })
+      ).map((row) => row.attachmentId);
   }
 }
 
 /** Every link of the given attachments (or of all the vehicle's attachments). */
-async function linksOf(
+export async function linksOf(
   tx: Transaction,
   ownerId: string,
   vehicleId: string,
   attachmentIds: readonly string[] | null
-): Promise<Map<string, AttachmentTarget[]>> {
-  const links = new Map<string, AttachmentTarget[]>();
+): Promise<Map<string, AttachmentLink[]>> {
+  const links = new Map<string, AttachmentLink[]>();
   if (attachmentIds !== null && attachmentIds.length === 0) return links;
-  const add = (attachmentId: string, target: AttachmentTarget) =>
+  const add = (attachmentId: string, target: AttachmentLink) =>
     links.set(attachmentId, [...(links.get(attachmentId) ?? []), target]);
   const ids = attachmentIds === null ? null : [...attachmentIds];
   // Sequential: one transaction client runs one query at a time.
@@ -411,17 +457,33 @@ async function linksOf(
       )
     )
     .orderBy(asc(modificationAttachments.createdAt));
+  const factoryRows = await tx
+    .select({ attachmentId: factoryAttachments.attachmentId, role: factoryAttachments.role })
+    .from(factoryAttachments)
+    .where(
+      and(
+        eq(factoryAttachments.ownerId, ownerId),
+        eq(factoryAttachments.vehicleId, vehicleId),
+        ids ? inArray(factoryAttachments.attachmentId, ids) : undefined
+      )
+    )
+    .orderBy(asc(factoryAttachments.createdAt));
   for (const row of events) add(row.attachmentId, { kind: "service_event", id: row.id });
   for (const row of expenseRows) add(row.attachmentId, { kind: "expense", id: row.id });
   for (const row of items) add(row.attachmentId, { kind: "action_item", id: row.id });
   for (const row of tireRows) add(row.attachmentId, { kind: "tire_set", id: row.id });
   for (const row of modificationRows) add(row.attachmentId, { kind: "modification", id: row.id });
+  for (const row of factoryRows)
+    add(row.attachmentId, {
+      kind: row.role === "vehicle_image" ? "vehicle_image" : "factory_specification",
+      id: vehicleId
+    });
   return links;
 }
 
 type AttachmentRow = typeof attachments.$inferSelect;
 
-function toRecord(row: AttachmentRow, links: AttachmentTarget[]): AttachmentRecord {
+export function toAttachmentRecord(row: AttachmentRow, links: AttachmentLink[]): AttachmentRecord {
   return {
     id: row.id,
     ownerId: row.ownerId,
@@ -506,7 +568,8 @@ export async function detachRecordsInTransaction(
     "expense",
     "action_item",
     "tire_set",
-    "modification"
+    "modification",
+    "factory_specification"
   ] as const)
     removedLinks += (await deleteLinks(tx, ownerId, vehicleId, kind, idsOf(kind), null)).length;
   const remaining = await linksOf(
@@ -542,12 +605,13 @@ async function linksOfTargets(
 ): Promise<string[]> {
   const idsOf = (kind: AttachmentTargetKind) =>
     targets.filter((target) => target.kind === kind).map((target) => target.id);
-  const [events, expenseIds, items, tires, mods] = [
+  const [events, expenseIds, items, tires, mods, factory] = [
     idsOf("service_event"),
     idsOf("expense"),
     idsOf("action_item"),
     idsOf("tire_set"),
-    idsOf("modification")
+    idsOf("modification"),
+    idsOf("factory_specification").filter((id) => id === vehicleId)
   ];
   const rows = [
     events.length
@@ -607,6 +671,18 @@ async function linksOfTargets(
               eq(modificationAttachments.ownerId, ownerId),
               eq(modificationAttachments.vehicleId, vehicleId),
               inArray(modificationAttachments.modificationId, mods)
+            )
+          )
+      : [],
+    factory.length
+      ? await tx
+          .select({ id: factoryAttachments.attachmentId })
+          .from(factoryAttachments)
+          .where(
+            and(
+              eq(factoryAttachments.ownerId, ownerId),
+              eq(factoryAttachments.vehicleId, vehicleId),
+              eq(factoryAttachments.role, "document")
             )
           )
       : []
@@ -696,7 +772,7 @@ export class AttachmentRepository implements AttachmentRepositoryPort {
         entityId: row.id,
         summary: `Owner uploaded ${fileNoun(row.kind)} to a ${TARGET_LABEL[target.kind]}.`
       });
-      return { ok: true, value: toRecord(row, [target]) };
+      return { ok: true, value: toAttachmentRecord(row, [target]) };
     });
   }
 
@@ -725,7 +801,10 @@ export class AttachmentRepository implements AttachmentRepositoryPort {
           summary: `Owner attached an existing ${row.kind === "document" ? "PDF document" : "image"} to a ${TARGET_LABEL[target.kind]}.`
         });
       const links = await linksOf(tx, ownerId, vehicleId, [row.id]);
-      return { ok: true, value: { record: toRecord(row, links.get(row.id) ?? []), created } };
+      return {
+        ok: true,
+        value: { record: toAttachmentRecord(row, links.get(row.id) ?? []), created }
+      };
     });
   }
 
@@ -778,7 +857,7 @@ export class AttachmentRepository implements AttachmentRepositoryPort {
         .where(and(eq(attachments.ownerId, ownerId), eq(attachments.vehicleId, vehicleId)))
         .orderBy(desc(attachments.createdAt), desc(attachments.id));
       const links = await linksOf(tx, ownerId, vehicleId, null);
-      return rows.map((row) => toRecord(row, links.get(row.id) ?? []));
+      return rows.map((row) => toAttachmentRecord(row, links.get(row.id) ?? []));
     });
   }
 
@@ -802,7 +881,7 @@ export class AttachmentRepository implements AttachmentRepositoryPort {
         .limit(1);
       if (!row) return null;
       const links = await linksOf(tx, ownerId, vehicleId, [row.id]);
-      return toRecord(row, links.get(row.id) ?? []);
+      return toAttachmentRecord(row, links.get(row.id) ?? []);
     });
   }
 
@@ -830,7 +909,7 @@ export class AttachmentRepository implements AttachmentRepositoryPort {
   }
 }
 
-async function usedBytes(tx: Transaction, ownerId: string): Promise<number> {
+export async function usedBytes(tx: Transaction, ownerId: string): Promise<number> {
   const [row] = await tx
     .select({ used: sql<string>`coalesce(sum(${attachments.byteSize}), 0)::bigint` })
     .from(attachments)

@@ -415,7 +415,7 @@ test("quick actions enable the record forms and keep later actions disabled", as
     /Add refuel/
   ])
     await expect(menu.getByRole("button", { name })).toBeEnabled();
-  // M7 enabled Add refuel; Add photo stays disabled until Milestone 10.
+  // M7 enabled Add refuel; Add photo stays disabled until Milestone 10b (Gallery).
   const photo = menu.getByRole("button", { name: /Add photo/ });
   await expect(photo).toBeDisabled();
   await expect(photo).toContainText(/Available in Milestone \d+/);

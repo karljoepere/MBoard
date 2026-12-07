@@ -362,40 +362,48 @@ describe("BMW MQTT stream", () => {
   });
 
   it("preserves observed duplicate delivery for repository deduplication", async () => {
-    const client = new FakeClient();
-    const envelopes: unknown[] = [];
-    const stream = new BmwMqttStream(() => client as never);
-    const started = stream.start({
-      username: "synthetic-account",
-      idToken: "synthetic-id-token",
-      vin: "WBADUMMY000000001",
-      onEnvelope: async (envelope) => {
-        envelopes.push(envelope);
-      },
-      onError: vi.fn()
-    });
-    client.emit("connect");
-    await started;
-    const payload = Buffer.from(
-      JSON.stringify({
+    // Each arrival is stamped with the clock (receivedAt); freeze it so both identical deliveries
+    // carry the same arrival time and only the payload decides equality. Timers stay real.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-26T12:56:12.000Z"));
+    try {
+      const client = new FakeClient();
+      const envelopes: unknown[] = [];
+      const stream = new BmwMqttStream(() => client as never);
+      const started = stream.start({
+        username: "synthetic-account",
+        idToken: "synthetic-id-token",
         vin: "WBADUMMY000000001",
-        topic: "WBADUMMY000000001",
-        timestamp: "2026-11-26T12:56:11.489Z",
-        data: {
-          "vehicle.vehicle.travelledDistance": {
-            timestamp: "2026-11-26T12:56:08Z",
-            value: 65009,
-            unit: "km"
+        onEnvelope: async (envelope) => {
+          envelopes.push(envelope);
+        },
+        onError: vi.fn()
+      });
+      client.emit("connect");
+      await started;
+      const payload = Buffer.from(
+        JSON.stringify({
+          vin: "WBADUMMY000000001",
+          topic: "WBADUMMY000000001",
+          timestamp: "2026-11-26T12:56:11.489Z",
+          data: {
+            "vehicle.vehicle.travelledDistance": {
+              timestamp: "2026-11-26T12:56:08Z",
+              value: 65009,
+              unit: "km"
+            }
           }
-        }
-      })
-    );
-    client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
-    client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
-    await allowQueuedMessagesToRun();
-    await stream.stop();
-    expect(envelopes).toHaveLength(2);
-    expect(envelopes[0]).toEqual(envelopes[1]);
+        })
+      );
+      client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
+      client.emit("message", "synthetic-account/WBADUMMY000000001", payload);
+      await allowQueuedMessagesToRun();
+      await stream.stop();
+      expect(envelopes).toHaveLength(2);
+      expect(envelopes[0]).toEqual(envelopes[1]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("bounds shutdown when the transport never invokes its callback", async () => {

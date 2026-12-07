@@ -142,7 +142,14 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   await expect(page.getByRole("region", { name: "Range" })).toHaveCount(0);
   await expect(page.getByTestId("battery-section")).toHaveCount(0);
   await expect(page.getByTestId("connection-status")).toHaveCount(0);
-  await expect(main.getByRole("link", { name: /Factory specification/i })).toHaveCount(0);
+  // M10a: the hero links to the Factory Specification (deferred in M4); without factory data
+  // there is no image (and the Overview never shows a paint line since the M10a follow-up).
+  await expect(main.getByRole("link", { name: /Factory specification/i })).toHaveAttribute(
+    "href",
+    "/factory-specification"
+  );
+  await expect(page.getByTestId("vehicle-paint")).toHaveCount(0);
+  await expect(page.getByTestId("hero-image")).toHaveCount(0);
   await expect(main).not.toContainText(
     /CarData|Synthetic mock|Next custom service|Active tire set/
   );
@@ -229,7 +236,9 @@ test("mock connection shows synthetic labelling and four primary cards including
   await expect(page.getByTestId("primary-metrics")).not.toContainText(" · ");
   await expect(page.getByRole("region", { name: "Range" })).toHaveCount(0);
   await expect(main).not.toContainText(/BMW REST|BMW MQTT|Stale|BMW-reported/);
-  await expect(main).not.toContainText(/Next custom service|Active tire set|Factory specification/);
+  await expect(main).not.toContainText(/Next custom service|Active tire set/);
+  // M10a: the Factory specification link is part of the hero.
+  await expect(main.getByRole("link", { name: /Factory specification/i })).toHaveCount(1);
 
   // M6 follow-up: the battery is the fourth primary card, with only the values that exist (the
   // mock reports voltage only) and the same card pattern as the others.
