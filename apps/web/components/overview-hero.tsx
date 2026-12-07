@@ -1,6 +1,7 @@
 import { ChevronRight, RadioTower } from "lucide-react";
 import Link from "next/link";
 
+import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
 import { Card } from "@/components/ui/card";
 import { vehicleMetaLine } from "@/lib/overview-presentation";
 
@@ -13,8 +14,9 @@ const accentLinkClassName =
  * the viewport: with the 232 px sidebar the card's content box is only about 420 px wide at a
  * 768 px viewport (about 545 px at 640 px without it), too narrow for the car beside the text. From
  * 640 px (a viewport of about 1000 px with the sidebar) the text keeps its content width and the
- * car fills the free space between it and the stripes, at most 11 rem (176 px) tall, inside the
- * card's vertical padding so the text alone sets the card height. Narrower cards stack the car
+ * car sits in the free space between it and the stripes, at most 11 rem (176 px) tall, inside the
+ * card's vertical padding so the text alone sets the card height; the space left over is split 3:1
+ * either side of the car, at least 16 px on the right (`HeroImageRow`). Narrower cards stack the car
  * above the text at 88 % of the inner width (at most 28 rem), with the stripes beside the text.
  */
 export function OverviewHero({
@@ -92,17 +94,19 @@ export function OverviewHero({
         {image ? (
           // The free space between the text and the stripes (7 rem kept clear of their skewed
           // left edge); it reaches 20 px into the card padding above and below without adding to
-          // the card's height, since the image inside is positioned absolutely.
+          // the card's height, since the row inside is positioned absolutely.
           <div className="order-first @[40rem]:relative @[40rem]:order-none @[40rem]:-my-5 @[40rem]:mr-28 @[40rem]:min-w-0 @[40rem]:flex-1 @[40rem]:self-stretch">
-            {/* Mirrored so the nose points left (owner decision). Sized by the trimmed image's
-                own aspect ratio (object-contain), never by fixed dimensions. */}
-            {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
-            <img
-              src={image.src}
-              alt={image.alt}
-              className="mx-auto block h-auto w-[88%] max-w-md [transform:scaleX(-1)] @[40rem]:absolute @[40rem]:inset-0 @[40rem]:m-auto @[40rem]:h-[min(100%,11rem)] @[40rem]:w-full @[40rem]:max-w-none @[40rem]:object-contain"
-              data-testid="hero-image"
-            />
+            <HeroImageRow>
+              {/* Mirrored so the nose points left (owner decision). Sized by the trimmed image's
+                  own aspect ratio, never by fixed dimensions. */}
+              {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
+              <img
+                src={image.src}
+                alt={image.alt}
+                className={`[transform:scaleX(-1)] @[40rem]:h-[min(100%,11rem)] ${heroImageClassName}`}
+                data-testid="hero-image"
+              />
+            </HeroImageRow>
           </div>
         ) : null}
       </div>

@@ -157,28 +157,40 @@ function cardPadding(width: number): number {
   return width >= 640 ? 24 : 16;
 }
 
-type HeroGeometry = { width: number; card: Rect; text: Rect; image: Rect };
+type HeroGeometry = {
+  width: number;
+  card: Rect;
+  text: Rect;
+  image: Rect;
+  /** Beside the text: the space either side of the car within the free space. */
+  gaps: { left: number; right: number } | null;
+};
+
+type HeroIds = {
+  card: string;
+  text: string;
+  image: string;
+  /** Kept clear at the right of the card's content box (the Overview's 7 rem stripe zone). */
+  clearRight: number;
+};
 
 /**
  * Resizes the viewport to `width` (the caller restores it), then measures a hero card and checks
  * the shared layout rules.
  */
-async function heroGeometry(
-  page: Page,
-  width: number,
-  ids: { card: string; text: string; image: string }
-): Promise<HeroGeometry> {
+async function heroGeometry(page: Page, width: number, ids: HeroIds): Promise<HeroGeometry> {
   await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
   const image = page.getByTestId(ids.image);
   await expect
     .poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
   await expectNoHorizontalOverflow(page, `${width}px ${ids.card}`);
-  const geometry = {
+  const geometry: HeroGeometry = {
     width,
     card: await boxOf(page.getByTestId(ids.card)),
     text: await boxOf(page.getByTestId(ids.text)),
-    image: await renderedImage(image)
+    image: await renderedImage(image),
+    gaps: null
   };
   // The car never overlaps the text and stays inside the card.
   expect(overlaps(geometry.image, geometry.text), `${width}px car over text`).toBe(false);
@@ -201,6 +213,25 @@ async function heroGeometry(
     expect(Math.abs(geometry.image.top + geometry.image.height / 2 - middle)).toBeLessThan(2);
     // Padding plus the 1 px border on each side, with 1 px of rounding.
     expect(geometry.card.height).toBeLessThanOrEqual(geometry.text.height + 2 * padding + 3);
+    // Follow-up 2: the free space runs from the text (plus the 24 px gap) to the stripe zone
+    // (Overview) or the card's inner right edge (Factory). The car leaves at least 16 px on its
+    // right; whatever the car leaves over is split 3:1, so the left gap is three times the right.
+    // Where the space is too tight for a 16 px right gap at 3:1 (left gap under 48 px), the right
+    // gap holds at 16 px and the car shrinks only once the left gap reaches zero.
+    const freeLeft = geometry.text.right + 24;
+    const freeRight = geometry.card.right - 1 - padding - ids.clearRight;
+    const gaps = {
+      left: geometry.image.left - freeLeft,
+      right: freeRight - geometry.image.right
+    };
+    expect(gaps.right, `${width}px right gap`).toBeGreaterThanOrEqual(15.5);
+    expect(gaps.left, `${width}px left gap`).toBeGreaterThanOrEqual(-0.5);
+    if (gaps.right > 16.5) {
+      expect(Math.abs(gaps.left - 3 * gaps.right), `${width}px 3:1 split`).toBeLessThan(2);
+    } else {
+      expect(gaps.left, `${width}px left gap at the 16 px floor`).toBeLessThanOrEqual(48.5);
+    }
+    geometry.gaps = gaps;
   }
   return geometry;
 }
@@ -314,18 +345,24 @@ test("import the archive: preview, apply, facts, options and the unmirrored imag
     height: (element as HTMLImageElement).naturalHeight
   }));
   expect(natural.width / natural.height).toBeGreaterThan(2.4);
-  const factoryIds = { card: "factory-hero", text: "factory-hero-text", image: "factory-image" };
+  const factoryIds = {
+    card: "factory-hero",
+    text: "factory-hero-text",
+    image: "factory-image",
+    clearRight: 0
+  };
   const viewport = page.viewportSize();
   for (const width of heroWidths(testInfo)) {
     const geometry = await heroGeometry(page, width, factoryIds);
-    // From 1024 px the car sits beside the text (the card's content box is then ≥ 640 px).
+    // From 1024 px the car sits beside the text (the card's content box is then ≥ 640 px). From
+    // 1280 px it is right of centre in the free space, a true 3:1 split; at 1024 px the free space
+    // is narrower than the full-height car, so the right gap holds at 16 px (see `heroGeometry`).
     if (width >= 1024) expect(geometry.image.left).toBeGreaterThan(geometry.text.right);
+    if (width >= 1280) expect(geometry.gaps?.right ?? 0).toBeGreaterThan(16.5);
+    // About 160 px tall (the size is unchanged by the 3:1 position).
     if (width >= 1280) {
-      // About 160 px tall, centred in the free space to the right of the text.
       expect(geometry.image.height).toBeGreaterThan(140);
       expect(geometry.image.height).toBeLessThanOrEqual(160.5);
-      const freeCentre = (geometry.text.right + 24 + geometry.card.right - 24) / 2;
-      expect(Math.abs(geometry.image.left + geometry.image.width / 2 - freeCentre)).toBeLessThan(2);
     }
     if (width < 640) expect(geometry.image.bottom).toBeLessThanOrEqual(geometry.text.top);
     await reviewScreenshot(page, `m10a-factory-hero-${width}`, { fullPage: false });
@@ -512,7 +549,12 @@ test("the Overview hero shows the mirrored image and the link, without a paint l
   await expect(page.getByTestId("overview-hero")).not.toContainText("Long Beach Blue");
   await expect(page.getByTestId("vehicle-identity")).toHaveText("F87 · 2020 · S55");
   await expect(page.getByTestId("mode-badge")).toBeVisible();
-  const overviewIds = { card: "overview-hero", text: "hero-text", image: "hero-image" };
+  const overviewIds = {
+    card: "overview-hero",
+    text: "hero-text",
+    image: "hero-image",
+    clearRight: 112
+  };
   const stripes = page.getByTestId("hero-stripes");
   const viewport = page.viewportSize();
   for (const width of heroWidths(testInfo)) {
@@ -525,7 +567,10 @@ test("the Overview hero shows the mirrored image and the link, without a paint l
         await stripesLeftEdge(stripes, lowest)
       );
     }
+    // Beside the text from 1024 px; from 1280 px right of centre, a true 3:1 split (at 1024 px
+    // the free space is narrower than the full-height car: 16 px right gap, see `heroGeometry`).
     if (width >= 1024) expect(geometry.image.left).toBeGreaterThan(geometry.text.right);
+    if (width >= 1280) expect(geometry.gaps?.right ?? 0).toBeGreaterThan(16.5);
     if (width >= 1280) {
       expect(geometry.image.height).toBeGreaterThan(170);
       expect(geometry.image.height).toBeLessThanOrEqual(176.5);

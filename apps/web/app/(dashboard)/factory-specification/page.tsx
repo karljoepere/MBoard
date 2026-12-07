@@ -10,6 +10,7 @@ import Link from "next/link";
 import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import { EditFactoryLauncher, ImportArchiveLauncher } from "@/components/factory/factory-dialogs";
 import { OptionCodesCard } from "@/components/factory/option-codes";
+import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { attachmentPanel } from "@/lib/attachment-context";
@@ -28,9 +29,10 @@ const TITLE = "Factory Specification";
 /**
  * M10a follow-up: the text sets the card height. From a 640 px content width (container query,
  * as the Overview hero) the car sits in the free space to the right of the text, at most 10 rem
- * (160 px) tall and reaching 20 px into the vertical padding; narrower cards show it above the
- * text at 88 % of the inner width (at most 28 rem). Unmirrored; sized by the trimmed image's own
- * aspect ratio.
+ * (160 px) tall and reaching 20 px into the vertical padding, with the space left over split 3:1
+ * either side of it (at least 16 px to the card's inner right edge, `HeroImageRow`); narrower
+ * cards show it above the text at 88 % of the inner width (at most 28 rem). Unmirrored; sized by
+ * the trimmed image's own aspect ratio.
  */
 function FactoryHero({ view }: { view: FactorySpecificationView }) {
   const { hero, image, vehicle } = view;
@@ -65,13 +67,15 @@ function FactoryHero({ view }: { view: FactorySpecificationView }) {
         </div>
         {image ? (
           <div className="order-first @[40rem]:relative @[40rem]:order-none @[40rem]:-my-5 @[40rem]:min-w-0 @[40rem]:flex-1 @[40rem]:self-stretch">
-            {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
-            <img
-              src={vehicleImageUrl(vehicle.id, image.attachmentId)}
-              alt={`BMW image of your ${vehicle.model}`}
-              className="mx-auto block h-auto w-[88%] max-w-md @[40rem]:absolute @[40rem]:inset-0 @[40rem]:m-auto @[40rem]:h-[min(100%,10rem)] @[40rem]:w-full @[40rem]:max-w-none @[40rem]:object-contain"
-              data-testid="factory-image"
-            />
+            <HeroImageRow>
+              {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
+              <img
+                src={vehicleImageUrl(vehicle.id, image.attachmentId)}
+                alt={`BMW image of your ${vehicle.model}`}
+                className={`@[40rem]:h-[min(100%,10rem)] ${heroImageClassName}`}
+                data-testid="factory-image"
+              />
+            </HeroImageRow>
           </div>
         ) : null}
       </div>

@@ -142,6 +142,7 @@ See ADR-022 for the full record.
 - **Overview image mirrored, Factory page unmirrored.** CSS only; the stored file is unchanged; the backwards placeholder plate is accepted.
 - **No colour swatch.** BMW gives no colour value; the paint is text only and no hex colour is ever invented.
 - **Follow-up (owner UI test, 7 Dec 2026): hero image sizing.** The vehicle image's transparent margins are trimmed at import (alpha only, 1 px border; general uploads untouched); the Overview hero drops the paint line; both heroes size the car by its own aspect ratio in the free space beside the text (Overview ≤ 176 px, Factory ≤ 160 px) without adding card height, or above the text at 88 % width on narrow cards. Interpretation: the switch uses the card's content width (640 px container query) rather than the 640 px viewport, because with the sidebar the card is only about 420 px wide at a 768 px viewport.
+- **Follow-up 2 (owner UI test, 7 Dec 2026): hero image position.** Side by side, both heroes split the free space the car leaves over 3:1 (left gap three times the right) instead of centring the car; the right gap is at least 16 px. Car size, vertical centring, mirroring and card heights are unchanged; stacked layouts are unchanged. Interpretation: where the free space is narrower than the full-height car plus 16 px (about a 1024 px viewport, where the car previously filled the space edge to edge), the 16 px floor wins and the car is up to 16 px narrower; no 3:1 split is possible there.
 
 ### Deferred (recorded, not scheduled)
 
