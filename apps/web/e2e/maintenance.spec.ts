@@ -399,9 +399,7 @@ test("creates, filters and closes action items with a resolving event", async ({
   await checkWidths(page, testInfo, "overview-secondary", "Overview");
 });
 
-test("quick actions enable the record forms and keep later actions disabled", async ({
-  page
-}, testInfo) => {
+test("quick actions enable the record forms and every other action", async ({ page }, testInfo) => {
   await signIn(page, accountEmail("m5-actions", testInfo));
   const trigger = quickActionsTrigger(page, testInfo);
   await trigger.click();
@@ -412,13 +410,12 @@ test("quick actions enable the record forms and keep later actions disabled", as
     /Add expense/,
     /Add action item/,
     /Tire switch/,
-    /Add refuel/
+    /Add refuel/,
+    /Add photo/
   ])
     await expect(menu.getByRole("button", { name })).toBeEnabled();
-  // M7 enabled Add refuel; Add photo stays disabled until Milestone 10b (Gallery).
-  const photo = menu.getByRole("button", { name: /Add photo/ });
-  await expect(photo).toBeDisabled();
-  await expect(photo).toContainText(/Available in Milestone \d+/);
+  // M10b enabled Add photo (it opens the Gallery's upload dialog); no action waits any more.
+  await expect(menu.getByText(/Available in Milestone/)).toHaveCount(0);
 
   await menu.getByRole("button", { name: /Add action item/ }).click();
   const add = page.getByRole("dialog", { name: "Add action item" });

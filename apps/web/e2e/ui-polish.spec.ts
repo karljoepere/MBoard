@@ -535,10 +535,9 @@ test("Shell: the logo links to Overview and enabled buttons show the pointer cur
     "cursor",
     "pointer"
   );
-  // Disabled actions do not.
-  const disabled = menu.getByRole("button", { name: /Add photo/ });
-  await expect(disabled).toBeDisabled();
-  await expect(disabled).not.toHaveCSS("cursor", "pointer");
+  // Add photo (enabled since M10b) does too. The menu has no disabled action for an owner with a
+  // vehicle any more; disabled buttons keep `cursor: not-allowed` from the shared button style.
+  await expect(menu.getByRole("button", { name: /Add photo/ })).toHaveCSS("cursor", "pointer");
   await page.keyboard.press("Escape");
   await openPage(page, "/maintenance");
   await expect(page.getByRole("button", { name: "Log maintenance" })).toHaveCSS(

@@ -1,14 +1,15 @@
 /**
- * `pnpm storage:verify` — a read-only consistency report for private attachment storage.
+ * `pnpm storage:verify` — a read-only consistency report for private file storage.
  *
- * Compares the attachment rows (read per owner through the least-privilege runtime role and each
- * owner's own RLS context, in read-only transactions) with the files in the storage directory.
+ * Compares the attachment rows and (since M10b) the gallery photos' full-image and thumbnail
+ * keys (read per owner through the least-privilege runtime role and each owner's own RLS
+ * context, in read-only transactions) with the files in the storage directory.
  * It reports rows whose file is missing, files without a row (orphans, for example after a crash
  * between the file write and the database commit or a failed post-commit delete), size
  * mismatches and unexpected entries. It changes nothing and prints only counts and random
  * storage keys — never display names, owners, vehicles or file content.
  */
-import { AttachmentRepository, createDatabase, users } from "@mboard/db";
+import { AttachmentRepository, GalleryRepository, createDatabase, users } from "@mboard/db";
 import { LocalFileStorage } from "@mboard/integrations";
 
 import { readServerEnvironment } from "../lib/server/env";
@@ -26,9 +27,10 @@ async function main(): Promise<void> {
   const database = createDatabase(environment.DATABASE_URL);
   try {
     const owners = await database.db.select({ id: users.id }).from(users);
-    const rows = await new AttachmentRepository(database.db).inventory(
-      owners.map((owner) => owner.id)
-    );
+    const ownerIds = owners.map((owner) => owner.id);
+    const attachmentRows = await new AttachmentRepository(database.db).inventory(ownerIds);
+    const galleryRows = await new GalleryRepository(database.db).inventory(ownerIds);
+    const rows = [...attachmentRows, ...galleryRows];
     const storage = new LocalFileStorage(environment.storageDirectory);
     const files = new Map<string, number>();
     for await (const entry of storage.entries()) files.set(entry.key, entry.byteSize);
@@ -41,8 +43,11 @@ async function main(): Promise<void> {
       .filter((row) => files.has(row.storageKey) && files.get(row.storageKey) !== row.byteSize)
       .map((row) => row.storageKey);
 
-    process.stdout.write("MBoard attachment storage verification (read-only)\n");
-    process.stdout.write(`Attachment rows: ${rows.length}\n`);
+    process.stdout.write("MBoard private storage verification (read-only)\n");
+    process.stdout.write(`Attachment rows: ${attachmentRows.length}\n`);
+    process.stdout.write(
+      `Gallery photo files (full images and thumbnails): ${galleryRows.length}\n`
+    );
     process.stdout.write(`Stored files: ${files.size}\n`);
     list("Rows with a missing file", missing);
     list("Orphan files without a row", orphans);

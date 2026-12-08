@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–9 are approved and merged (M8 Expenses through PR #14, M9 Modifications through PR #15). Milestone 10a — Factory Specification (CarData archive import with preview, hand-edited facts and option codes with their source, build-sheet documents) and the BMW vehicle image on Overview is implemented on `feat/m10a-factory-specification` and awaits owner review; the Gallery is Milestone 10b and Track Days a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Milestones 0–10a are approved and merged (M9 Modifications through PR #15, M10a Factory Specification and the BMW vehicle image through PR #16). Milestone 10b — the Gallery (photos and albums: optimized private uploads, EXIF date ordering, albums, select mode and a 500 MB quota) is implemented on `feat/m10b-gallery` and awaits owner review; Track Days is a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Windows local startup
 
@@ -54,6 +54,12 @@ pnpm.cmd storage:verify   # read-only: rows with missing files, orphan files, si
 ```
 
 `storage:verify` changes nothing and prints only counts and random storage keys. If you use Claude Code with an existing `.claude/settings.local.json`, merge the template's `Read(.mboard-storage/**)` and `Edit(.mboard-storage/**)` deny rules into it.
+
+## Gallery photo places
+
+Gallery photos show the town they were taken in, derived at upload from EXIF GPS against an offline place list; the coordinates are never stored, logged or sent anywhere (ADR-023). The list `packages/integrations/data/places-cities1000.tsv.gz` is generated, not hand-edited: `node --import tsx scripts/generate-place-names.ts` downloads GeoNames `cities1000` and rewrites it (see the script for the format).
+
+Place names: GeoNames, geonames.org, CC BY 4.0. See `THIRD_PARTY_NOTICES.md`.
 
 ## One-off history import
 
