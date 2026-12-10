@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+      # Temporary: CI runs only for main and pull requests; remove before review.
+      - chore/ci-speed
 
 permissions:
   contents: read
@@ -72,6 +74,15 @@ jobs:
         id: e2e
         timeout-minutes: 20
         run: pnpm test:e2e
+
+      # Temporary: is a second worker stable and faster on this runner? Remove before review.
+      - name: "Measure E2E: 2 workers, run 1"
+        timeout-minutes: 12
+        run: pnpm test:e2e --workers=2
+
+      - name: "Measure E2E: 2 workers, run 2"
+        timeout-minutes: 12
+        run: pnpm test:e2e --workers=2
 
       - name: Upload Playwright report
         if: failure() && steps.e2e.outcome == 'failure'
