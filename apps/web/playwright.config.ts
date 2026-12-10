@@ -27,21 +27,32 @@ process.env.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES = String(3 * 1024 * 1024);
 // override (honoured only with APP_ENV=test) leaves ample headroom.
 process.env.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX = "1000";
 
+// Locally the suite runs against `next dev`; in CI it runs against the production build that the
+// job has already made (`pnpm build`), which needs no on-demand compilation. MBOARD_E2E_SERVER
+// selects the other one explicitly. Both servers inherit the test environment set up above.
+const e2eServer = process.env.MBOARD_E2E_SERVER ?? (process.env.CI ? "production" : "development");
+if (e2eServer !== "production" && e2eServer !== "development")
+  throw new Error("MBOARD_E2E_SERVER must be production or development.");
+
 export default defineConfig({
-  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
-  timeout: process.env.CI ? 90_000 : 30_000,
+  // The CI runner is slower than a development machine, so expectations may take twice as long
+  // there; the per-test limit is the same everywhere.
+  expect: { timeout: process.env.CI ? 10_000 : 5_000 },
+  timeout: 30_000,
   fullyParallel: false,
   globalSetup: "./e2e/global-setup.ts",
   globalTeardown: "./e2e/global-teardown.ts",
-  reporter: "list",
+  // In CI the HTML report is uploaded as an artifact when the E2E step fails.
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   testDir: "./e2e",
-  // All projects share one `next dev` server, whose rendering runs on a single JavaScript thread
-  // (measured at about one saturated core), so more workers only queue behind it: on mains power
+  // Locally all projects share one `next dev` server, whose rendering runs on a single JavaScript
+  // thread (measured at about one saturated core), so more workers only queue behind it: on mains power
   // the full suite took 4.8 min with four workers and 4.5–5.1 min with two, but with four each
   // response took twice as long (Overview median 0.99 s vs 0.49 s) and the longest flows needed
   // 22–25 s of their 30 s budget instead of 10–13 s. On a throttled CPU (battery saver) four
   // workers failed 14 of 27 Maintenance/History tests. The four-connection test pool remains the
-  // upper bound. CI runs one worker.
+  // upper bound. CI runs one worker: its runner has two cores for the browser and the server, and
+  // on two cores a second worker saved only 6 % (4.9 vs 5.2 min) while tests took twice as long.
   workers: process.env.CI ? 1 : 2,
   use: {
     baseURL: testBaseUrl,
@@ -50,7 +61,7 @@ export default defineConfig({
     trace: "retain-on-failure"
   },
   webServer: {
-    command: "pnpm dev:test",
+    command: e2eServer === "production" ? "pnpm start:test" : "pnpm dev:test",
     reuseExistingServer: false,
     timeout: 120_000,
     url: testBaseUrl
