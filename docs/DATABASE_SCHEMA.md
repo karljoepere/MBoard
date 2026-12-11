@@ -41,7 +41,7 @@ The implemented Milestone 2–3 subset is executable through committed Drizzle m
 | asset_links | asset_id and typed target FK (event, mod, tire set, track day, vehicle, album etc.), same owner checked; prefer explicit join tables over unconstrained polymorphic IDs |
 | albums / album_items | built in M10b as `gallery_albums` (name, optional cover) and `gallery_album_photos` (references to gallery photos, no order column, no file duplication); see "Milestone 10b physical additions" |
 | video_links | Deferred (ADR-023): no video links in M10b; not created. Never a video blob |
-| guest_links | vehicle_id, hashed high-entropy secret, allowed sections/fields, expires_at, revoked_at, created_by; default sensitive off |
+| guest_links | Built in M11b (`0020`, below): one vehicle, the SHA-256 of a high-entropy secret, one boolean per included section, expires_at (≤ 30 days), revoked_at, view count; album choices in `guest_link_albums` |
 | notification_preferences | owner/vehicle scope, email enabled, near km/days, due/overdue, timezone |
 | notification_outbox | owner_id, schedule/cycle, threshold kind, dedup key unique, status, attempts, next_attempt_at, provider id |
 | jobs / sync_runs | scope, job key, status, lease, timestamps, retry; sanitized error, no tokens |
@@ -204,3 +204,23 @@ Forward migration `0019_m11a_settings` (additive, ADR-024) adds three functions 
 | `latest_applied_migration() RETURNS bigint` | The newest applied migration's journal time. |
 
 A new table that belongs to a vehicle must be added to `delete_archived_vehicle` in its own migration; `settings.integration.test.ts` finds it from `pg_catalog`.
+
+## Milestone 11b physical additions
+
+Forward migration `0020_m11b_guest_links` (additive, ADR-025): two tables, one new function and `delete_archived_vehicle` replaced. No existing table, column, constraint, policy, grant or row changes.
+
+| Table | Columns and constraints |
+|---|---|
+| `guest_links` | `id`, `owner_id`, `vehicle_id` (composite FK to `vehicles (owner_id, id)`, RESTRICT), `name` (1–60, trimmed, no control characters), `token_hash` (`^[0-9a-f]{64}$`, UNIQUE; the secret itself is never stored), `include_vin`, `include_factory`, `include_history`, `include_maintenance`, `include_modifications`, `include_wheels_tires`, `include_costs`, `include_documents`, `include_photo_places` (boolean NOT NULL, no SQL default: the API sets every one), `expires_at` (after `created_at`, at most `created_at` + 720 h 5 min), `revoked_at`, `view_count` (≥ 0, default 0), `last_viewed_at`, `created_by_user_id` (FK `users`, RESTRICT), `created_at`, `updated_at`. UNIQUE (`owner_id`, `vehicle_id`, `id`); index (`owner_id`, `created_at`). |
+| `guest_link_albums` | `owner_id`, `vehicle_id`, `guest_link_id`, `album_id`; PK (`guest_link_id`, `album_id`); composite FKs (`owner_id`, `vehicle_id`, `guest_link_id`) → `guest_links` and (`owner_id`, `vehicle_id`, `album_id`) → `gallery_albums`, both ON DELETE CASCADE, so an album of another vehicle can't be linked and deleting an album or a link removes only these rows. Index (`owner_id`, `vehicle_id`, `album_id`). |
+
+Both tables: forced RLS with the owner policy; the web roles get SELECT, INSERT and DELETE, and UPDATE only of `revoked_at`, `view_count`, `last_viewed_at` and `updated_at` (a link's name, choices and expiry never change); the worker roles get nothing.
+
+| Function | Behaviour |
+|---|---|
+| `resolve_guest_link(p_token_hash text) RETURNS TABLE (link_id, owner_id, vehicle_id, expires_at, include_vin … include_photo_places)` | New. The link with this hash if it isn't revoked or expired and its vehicle isn't archived; otherwise no row, whichever the reason. Visits every owner's context (RLS is forced for the table owner too) and restores the caller's `mboard.owner_id`; changes no row. |
+| `delete_archived_vehicle(uuid)` | Replaced (`CREATE OR REPLACE`, the whole `0019` body): additionally deletes the vehicle's `guest_link_albums` and `guest_links` after the attachments and before the gallery, and reports `deleted.guestLinks`. |
+
+Both have the `0019` hardening: `SECURITY DEFINER`, owned by the migration owner, `search_path = pg_catalog, public, pg_temp`, qualified names, revoked from PUBLIC and the worker roles, EXECUTE for the web roles only. The `pg_catalog` FK-coverage test in `settings.integration.test.ts` now finds `guest_links` and `guest_link_albums`; its full-vehicle fixture has a guest link with an album.
+
+The guarded upgrade check applies `0000`–`0019`, seeds a user, a vehicle, an album and an expense, applies `0020` and verifies the rows unchanged and every existing table, column, policy and grant unchanged; forced RLS and one policy on both new tables; the exact web grants, the four updatable columns and no worker or PUBLIC grant; exactly the four expected `SECURITY DEFINER` functions, all hardened, executable by the web roles only; and the expiry CHECK (a 720-hour link is accepted, a 721-hour one and one that ends before it starts are refused). `resolve_guest_link`'s results and privileges are tested in `guest-links.integration.test.ts`.

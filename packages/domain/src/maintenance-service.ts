@@ -307,6 +307,27 @@ export type OverviewMaintenanceSummary = {
   recentHistory: HistoryEntry[];
 };
 
+/** Every schedule with its due status, the most urgent first (Maintenance and guest pages). */
+export function composeScheduleViews(input: {
+  schedules: readonly MaintenanceScheduleRecord[];
+  workItems: readonly ScheduleWorkItem[];
+  currentKm: number | null;
+  today: string;
+}): ScheduleStatusView[] {
+  return input.schedules
+    .map((schedule) => ({
+      schedule,
+      name: maintenanceTypeName(schedule.type),
+      evaluation: evaluateDueStatus({
+        schedule,
+        performed: performedWorkForSchedule(schedule.id, input.workItems),
+        currentKm: input.currentKm,
+        today: input.today
+      })
+    }))
+    .sort(compareDueUrgency);
+}
+
 const notFound = { ok: false, error: "not_found" } as const;
 const futureDate = { ok: false, error: "future_date" } as const;
 
@@ -406,17 +427,7 @@ export class MaintenanceService {
     ]);
     const today = this.today();
     const currentKm = reading?.km ?? null;
-    const views = schedules.map((schedule) => ({
-      schedule,
-      name: maintenanceTypeName(schedule.type),
-      evaluation: evaluateDueStatus({
-        schedule,
-        performed: performedWorkForSchedule(schedule.id, workItems),
-        currentKm,
-        today
-      })
-    }));
-    views.sort(compareDueUrgency);
+    const views = composeScheduleViews({ schedules, workItems, currentKm, today });
     return {
       vehicle: { id: vehicle.id, model: vehicle.model },
       odometer: reading

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   actionItemAttachments,
@@ -13,6 +13,8 @@ import {
   galleryAlbumPhotos,
   galleryAlbums,
   galleryPhotos,
+  guestLinkAlbums,
+  guestLinks,
   maintenanceSchedules,
   modificationAttachments,
   modifications,
@@ -279,6 +281,25 @@ export async function createFullVehicle(
     galleryPhotoId,
     albumId
   ]);
+  const guestLinkId = randomUUID();
+  await db.insert(guestLinks).values({
+    ...scope,
+    id: guestLinkId,
+    name: `${label} buyer`,
+    tokenHash: createHash("sha256").update(`${label} ${vehicleId}`).digest("hex"),
+    includeVin: true,
+    includeFactory: true,
+    includeHistory: true,
+    includeMaintenance: true,
+    includeModifications: true,
+    includeWheelsTires: true,
+    includeCosts: false,
+    includeDocuments: false,
+    includePhotoPlaces: false,
+    expiresAt: new Date(Date.now() + 86_400_000),
+    createdByUserId: ownerId
+  });
+  await db.insert(guestLinkAlbums).values({ ...scope, guestLinkId, albumId });
   if (input.selected)
     await db.insert(selectedVehiclePreferences).values({ ownerId, vehicleId }).onConflictDoUpdate({
       target: selectedVehiclePreferences.ownerId,

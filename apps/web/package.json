@@ -7,7 +7,7 @@
     "build": "dotenv run -f ../../.env.local -- next build",
     "dev": "dotenv run -f ../../.env.local -- next dev --hostname 127.0.0.1 --port 3000",
     "dev:test": "next dev --hostname 127.0.0.1 --port 3100",
-    "e2e:seed": "node --conditions=react-server --env-file-if-exists=../../.env.test.local --import tsx e2e/seed.ts",
+    "e2e:seed": "node --conditions=react-server --env-file-if-exists=../../.env.test.local --import ./e2e/seed-environment.mjs --import tsx e2e/seed.ts",
     "start": "dotenv run -f ../../.env.local -- next start --hostname 127.0.0.1 --port 3000",
     "start:test": "next start --hostname 127.0.0.1 --port 3100",
     "test:e2e": "playwright test",

@@ -7,7 +7,8 @@ import {
   OdometerRepository,
   TelemetryRepository,
   TireRepository,
-  createDatabase
+  createDatabase,
+  hashGuestSecret
 } from "@mboard/db";
 
 import { localCalendarDate } from "@mboard/domain";
@@ -1078,6 +1079,211 @@ async function seedSettingsFixtures() {
   }
 }
 
+const m11bAccounts = (["desktop", "mobile"] as const).map((project) => ({
+  email: `e2e-m11b-${project}@example.invalid`,
+  project
+}));
+
+/**
+ * M11b (guest-links.spec.ts): one owner per project with a car that has something in every
+ * section of the guest page (24 own service events and a previous owner's, so that "Show all" is
+ * needed), amounts that a guest must never see, a second car, and a link that expired a day ago
+ * whose secret the spec knows. Synthetic.
+ */
+async function seedGuestFixtures() {
+  const garage = new GarageRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  const tires = new TireRepository(database.db);
+  for (const account of m11bAccounts) {
+    const ownerId = await createVerifiedUser(account.email);
+    const car = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "M2 Competition",
+      vin: "WBSYNTH0000000001",
+      engine: "S55",
+      acquiredOn: "2024-07-08",
+      acquisitionKm: 60_000,
+      acquisitionPriceEurCents: 3_141_500
+    });
+    await garage.create(ownerId, { ...syntheticVehicle, model: "Synthetic second car" });
+    const scope = [ownerId, car.id] as const;
+    await new OdometerRepository(database.db).addManual({
+      ownerId,
+      vehicleId: car.id,
+      km: 84_225,
+      measuredAt: new Date("2026-12-05T10:00:00Z")
+    });
+    const schedule = await maintenance.createSchedule(...scope, {
+      type: { kind: "catalogue", key: "engine_oil_filter" },
+      intervalKm: 10_000,
+      intervalMonths: null,
+      notes: null,
+      baselineOn: null,
+      baselineKm: 80_000
+    });
+    if (!schedule.ok) throw new Error("Synthetic M11b schedule could not be created.");
+    const base = {
+      ownershipScope: "owner",
+      occurredOnLatest: null,
+      odometerKm: null,
+      odometerPrecision: null,
+      coverage: "none",
+      source: "app",
+      sourceReference: null,
+      performer: "Synthetic Garage",
+      notes: null,
+      expense: null
+    } as const;
+    const events = [
+      {
+        ...base,
+        occurredOn: "2026-11-01",
+        odometerKm: 84_000,
+        odometerPrecision: "approximate" as const,
+        coverage: "warranty" as const,
+        notes: "Synthetic note for the buyer",
+        workItems: [{ description: "Synthetic oil service", scheduleId: null, performed: true }],
+        expense: {
+          category: "maintenance" as const,
+          amountCents: 45_000,
+          amountPrecision: "approximate" as const,
+          description: null
+        }
+      },
+      ...Array.from({ length: 23 }, (_, index) => ({
+        ...base,
+        occurredOn: `2025-01-${String(28 - index).padStart(2, "0")}`,
+        workItems: [
+          { description: `Synthetic service ${index + 1}`, scheduleId: null, performed: true }
+        ]
+      })),
+      {
+        ...base,
+        ownershipScope: "previous_owner" as const,
+        occurredOn: "2021-05-14",
+        workItems: [
+          { description: "Synthetic earlier inspection", scheduleId: null, performed: true }
+        ]
+      }
+    ];
+    for (const event of events) {
+      const created = await maintenance.createEvent(...scope, {
+        ...event,
+        idempotencyKey: randomUUID()
+      });
+      if (!created.ok) throw new Error("Synthetic M11b event could not be created.");
+    }
+    for (const status of ["open", "completed"] as const) {
+      const item = await maintenance.createActionItem(...scope, {
+        kind: status === "open" ? "issue" : "task",
+        title: status === "open" ? "Synthetic brake squeal" : "Synthetic completed task",
+        status,
+        priority: "high",
+        deadlineOn: null,
+        estimatedCostCents: null,
+        notes: "Synthetic issue description",
+        resolvedByEventId: null,
+        idempotencyKey: randomUUID()
+      });
+      if (!item.ok) throw new Error("Synthetic M11b action item could not be created.");
+    }
+    const modification = await new ModificationRepository(database.db).create(...scope, {
+      name: "Synthetic exhaust",
+      category: "exhaust",
+      brand: "Synthetic",
+      partNumber: "SYN-1",
+      url: null,
+      notes: "Synthetic modification note",
+      status: "installed",
+      fittedBeforeOwnership: false,
+      installed: { on: "2025-03-01", precision: "month", km: 70_000, kmPrecision: "approximate" },
+      removed: { on: null, precision: null, km: null, kmPrecision: null },
+      originalPartKept: true,
+      customFields: [],
+      idempotencyKey: randomUUID()
+    });
+    if (!modification.ok) throw new Error("Synthetic M11b modification could not be created.");
+    const size = { widthMm: 245, aspectRatio: 35, rimDiameterIn: 19, marking: null };
+    const spec = { diameterIn: 19, widthIn: 9, offsetMm: 30 };
+    const wheels = await tires.createWheelSet(...scope, {
+      brand: "Synthetic",
+      model: "Wheels",
+      front: spec,
+      rear: spec,
+      frontSpacerMm: 0,
+      rearSpacerMm: 0,
+      notes: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!wheels.ok) throw new Error("Synthetic M11b wheels could not be created.");
+    const set = await tires.createTireSet(...scope, {
+      brand: "Synthetic",
+      model: "Summer",
+      type: "summer",
+      front: size,
+      rear: { ...size, widthMm: 265 },
+      wheelSetId: wheels.value.record.id,
+      distanceBefore: { kind: "new", km: 0 },
+      notes: null,
+      idempotencyKey: randomUUID(),
+      detachWheelsFromOtherSet: false,
+      mount: {
+        date: "2026-04-01",
+        km: 80_000,
+        kmPrecision: "exact",
+        expectedOpenPeriodId: null,
+        confirmChronology: false
+      },
+      today: localCalendarDate(new Date())
+    });
+    if (!set.ok) throw new Error("Synthetic M11b tire set could not be created.");
+    const expenses = [
+      {
+        category: "modifications",
+        amountCents: 100_000,
+        modificationId: modification.value.record.id
+      },
+      { category: "insurance", amountCents: 99_999, description: "Synthetic premium" }
+    ] as const;
+    for (const expense of expenses) {
+      const created = await maintenance.createExpense(...scope, {
+        occurredOn: "2025-03-01",
+        occurredOnLatest: null,
+        amountPrecision: "exact",
+        description: null,
+        eventId: null,
+        tireSetId: null,
+        modificationId: null,
+        source: "app",
+        sourceReference: null,
+        idempotencyKey: randomUUID(),
+        ...expense
+      });
+      if (!created.ok) throw new Error("Synthetic M11b expense could not be created.");
+    }
+    const client = await database.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('mboard.owner_id', $1, true)", [ownerId]);
+      await client.query(
+        `insert into guest_links (owner_id, vehicle_id, name, token_hash, include_vin, include_factory,
+           include_history, include_maintenance, include_modifications, include_wheels_tires,
+           include_costs, include_documents, include_photo_places, created_at, expires_at,
+           created_by_user_id)
+         values ($1, $2, 'Synthetic old buyer', $3, true, true, true, true, true, true, false, false,
+           false, now() - interval '2 days', now() - interval '1 day', $1)`,
+        [ownerId, car.id, hashGuestSecret(`e2e-expired-${account.project}`)]
+      );
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -1124,6 +1330,7 @@ async function main() {
     await seedFactoryFixtures();
     await seedGalleryFixtures();
     await seedSettingsFixtures();
+    await seedGuestFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

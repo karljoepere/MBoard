@@ -19,3 +19,4 @@ export * from "./factory-repository";
 export * from "./gallery-repository";
 export * from "./settings-repository";
 export * from "./export-repository";
+export * from "./guest-link-repository";

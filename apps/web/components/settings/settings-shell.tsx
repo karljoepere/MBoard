@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Database,
   RadioTower,
+  Share2,
   Shield,
   User,
   type LucideIcon
@@ -24,6 +25,7 @@ const ICONS: Record<SettingsSectionKey, LucideIcon> = {
   garage: Car,
   bmw: RadioTower,
   data: Database,
+  sharing: Share2,
   admin: Shield
 };
 

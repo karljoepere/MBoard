@@ -213,3 +213,19 @@ ADR-024. Responses are private/no-store.
 - `DELETE /api/v1/vehicles/{vehicleId}` — `{ "confirmModel": "<the vehicle's model>" }` (trimmed, case ignored); `{ deleted: true }`. Session and exact Origin required. `404 not_found` (missing, foreign or malformed id), `409 vehicle_not_archived`, `400 confirmation_mismatch`, `409 vehicle_bmw_linked`, `400 invalid_request` (no or malformed body).
 - `GET /api/v1/admin/overview` — administrators only: `{ users: [{ id, email, role, status, joinedAt, lastSignInAt, storedBytes }], health: { database: { reachable, latestMigration }, freeDiskBytes, storedBytes, email, backups } }`. `401` anonymous and `404` member, both before any work.
 - `GET /manifest.webmanifest` and the icons are public.
+
+## Guest links (Milestone 11b)
+
+ADR-025. Owner routes need a session; mutations need the exact same Origin. Responses are private/no-store and never contain a secret's hash.
+
+- `GET /api/v1/guest-links` — the owner's links, newest first: `{ data: [{ id, vehicleId, vehicleModel, name, status: active|paused|expired|revoked, include, albumCount, includes, expiresAt, revokedAt, viewCount, lastViewedAt, createdAt }] }`. `paused`: not revoked or expired, but the vehicle is archived, so the link doesn't open.
+- `POST /api/v1/guest-links` — strict body `{ name, vehicleId, expiresInDays: 1|7|30, include: { vin, history, maintenance, modifications, wheelsTires, factory, costs, documents, photoPlaces }, albumIds }`; every choice is required (nothing is included by leaving it out). `201 { data: { id, url, expiresAt } }`: `url` holds the secret and is returned only here. `400 invalid_name` (1–60 characters after trimming, one line), `400 invalid_album` (an album that isn't one of that vehicle's), `400 invalid_request`, `404 not_found` (a missing, foreign or archived vehicle). Audit `guest_link.created` (name and scope).
+- `POST /api/v1/guest-links/{linkId}/revoke` — `{ data: { revoked: true } }`; revoking again succeeds and changes nothing. `404 not_found`. Audit `guest_link.revoked`.
+- `DELETE /api/v1/guest-links/{linkId}` — removes an expired or revoked link (and its album choices) from the list: `{ data: { removed: true } }`. `409 guest_link_active` for a link that still works or is paused, `404 not_found`. Audit `guest_link.removed`.
+- There is no update route: a link's choices can't change (create a new link instead).
+
+Guest routes (no session; never under `/api/v1`):
+
+- `GET /share/{secret}` — valid: counts one view, sets the HttpOnly cookie `mboard_share` and answers `303` to `/share`. Anything else: the neutral page, `404` (`429` after 20 failed lookups per minute from one client). `HEAD` answers the same without counting a view.
+- `GET /share` — the server-rendered guest page for the cookie's link; no or an invalid cookie → the neutral page (`404`).
+- `GET /share/files/{image|photo|document}/{id}[?size=thumb|full]` — a file the cookie's link includes (SECURITY "Milestone 11b"); anything else the neutral `404`.

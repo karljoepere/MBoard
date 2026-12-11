@@ -12,7 +12,7 @@ Current phase: M0–M5d are approved and merged; the current `main` baseline is 
 - Unlimited tire sets including track, one set on the car at a time; mileage/usage periods only, no tread/pressure/temp. Wheels are a separate record since M6 (owner decision 1 Dec 2026, ADR-018); distance follows the tires. Modifications flexible fields, no weight estimates or Stage 0. No guessed power or current configuration duplicate.
 - Fuel: five main Estonian chains + Other with coloured initial badges (logos dropped in M7). Preferred grade separate from fuel type, default gasoline 98, 95 allowed; diesel Diesel only. Auto refuel candidates deferred (M7 decisions below).
 - Track: user supplies optional lap times and reports, no live GPS, no assumed timing data, circuit aliases, setup snapshot. Actual track distance subset of tire mileage. Factory: Overview/Option Codes/Build Sheet only.
-- Gallery single page, 500MB photos/user, 20MB input, max 2560px optimized WebP, no video blobs, URL links + supported thumbnail/fallback. Documents separate 250MB initial proposal; adjust after measuring. Guest links scoped and revocable, no sensitive default access. Invite-only admin and manual-first friends.
+- Gallery single page, 500MB photos/user, 20MB input, max 2560px optimized WebP, no video blobs, URL links + supported thumbnail/fallback. Documents separate 250MB initial proposal; adjust after measuring. Guest links scoped and revocable, no sensitive default access (as built in M11b: costs, documents and photo places off; the VIN on by owner decision, ADR-025). Invite-only admin and manual-first friends.
 - Stack: Next.js/React/TS, pnpm, Tailwind/shadcn, Lucide, Recharts, optional Motion, PostgreSQL/Drizzle, Better Auth, Zod, MQTT.js worker, Sharp, Resend, Docker Compose/Caddy, Vitest/Playwright. API boundary for future app. Local dev first; one EU VPS (4–8GB, prefer 8GB) later. No purchase yet.
 
 ## Verify before implementation or rollout
@@ -27,8 +27,8 @@ Current phase: M0–M5d are approved and merged; the current `main` baseline is 
 | Actual tire usage periods | 6 | resolved by M6: the owner enters the real sets, wheels and periods by hand (month precision and unknown km allowed); nothing is seeded |
 | Fuel price provider / logo rights | 7 | Closed 5 Dec 2026: fuel prices and logos dropped (no licence, user-reported and stale data); chains use coloured initial badges (ADR-019) |
 | Circuit maps | 9 | find rights-cleared/authorized SVG or user uploads; fallback flag icon; no generated inaccurate geometry |
-| ~~Complete factory codes and BMW vehicle image rights~~ — closed in M10a (ADR-022) | 10a | facts and codes come from the owner's own CarData archive and hand entry from the BMW AIR report, with their source; no VIN decoder. The image is the render in the owner's own CarData archive, shown only to its owner; guest-link exposure is decided with sharing in M11 |
-| Guest link expiry defaults, quota, retention, privacy | 11–12 | proposed settings (7 day default, separate docs quota, data retention) refine with owner and legal checks |
+| ~~Complete factory codes and BMW vehicle image rights~~ — closed in M10a (ADR-022) | 10a | facts and codes come from the owner's own CarData archive and hand entry from the BMW AIR report, with their source; no VIN decoder. The image is the render in the owner's own CarData archive, shown to its owner and, since M11b, on the guest page of that vehicle's links (owner decision of 11 Dec 2026, ADR-025) |
+| ~~Guest link expiry defaults~~ — closed in M11b (ADR-025); quota, retention, privacy | 11–12 | links last 1, 7 (default) or 30 days, never longer; per-link choices with costs, documents and photo places off and the VIN on. Still open: data retention and the legal check before hosting (M12) |
 | Exact hosting provider, domain, cost & backup storage | 12 | recheck actual checkout, tax and availability, load/restore test before purchase |
 | Native app, commercialization and broader model support | Future | require product/legal review, observed usage and new scope |
 
@@ -129,6 +129,33 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 11b decisions (owner-approved, 11 Dec 2026)
+
+See ADR-025 for the full record.
+
+- **Purpose:** a potential buyer's in-depth, read-only look at the car's history and maintenance; occasionally a demo for friends or family.
+- **One link = one vehicle**, named by the owner; anyone with the link can open it, so the UI recommends one link per person. Live data, no snapshot.
+- **Expiry** 1 day, 7 days (default) or 30 days; no link without one; revoke at any time, with immediate effect.
+- **Per-link choices:** summary always; VIN, factory specification, service history with notes, maintenance, modifications and wheels & tires on; costs, invoices and documents (with a personal-data warning) and photo places off; albums chosen per link (none by default).
+- **VIN on by default** for guest links, overriding the general VIN opt-in: a car for sale shows its VIN publicly in its advert.
+- **The BMW image is shown** on guest pages (closes the ADR-022 open point).
+- **Never shared:** purchase price and acquisition details, fuel log, insurance and taxes/fees amounts, BMW connection/telemetry other than the odometer, account data, audit and record history, archived or other vehicles.
+- **View count and last opened** are shown to the owner per link.
+- **No editing of a link's choices:** to change what someone sees, create a new link and revoke the old one. Reason: a link that has been sent should never start showing more than it did; the database enforces it (the web role can only update revocation and views).
+- **Interpretations (recorded with the implementation).** The acquisition date appears only as "Since …" in "Spent on the car" (costs on), the one acquisition detail the prompt itself asks for. Fuel, insurance and taxes & fees amounts are left out everywhere on the page, including a service event's or a modification's total. Expense-only and action-item attachments are never served. A link of an archived vehicle is "paused" ("Not working · the vehicle is archived"): it can be revoked, and removed once revoked or expired. Coverage is shown with the app's wording ("Covered by warranty"). Registration number, schedule notes, estimated costs, deadlines, fact sources, modification URLs and custom fields aren't shown. Free text is shown as recorded. HEAD doesn't count a view. While a client is rate-limited all its lookups are refused. The `/share` page answers a blocked client with `404`, because a page can't send `429`. There is no robots file to extend: `noindex` comes from headers and a meta tag. The agreed mockups for the dialog and the guest page weren't in the repository; the text of the prompt was followed.
+
+### Deferred (recorded, not scheduled)
+
+- Editing a link's choices — create a new link instead (see above).
+- Links to several vehicles — one buyer, one car; several links do the same.
+- A printable/PDF buyer report — the live page is the report for now; a PDF snapshot would go stale and spread without revocation.
+- Guest comments or questions — read-only by design; the buyer contacts the owner directly.
+- Per-guest identity or email-gated links — needs an email provider and guest accounts (M12 at the earliest); one link per person covers it today.
+- Showing the fuel log, insurance or taxes — owner decision: not a buyer's business.
+- Download-all for guests — files open one by one; a ZIP would make copying everything trivial.
+- Live BMW data beyond the odometer — telemetry stays private.
+- Analytics beyond the view counter — no tracking of guests.
+
 ## Milestone 11a decisions (owner-approved, 11 Dec 2026)
 
 See ADR-024 for the full record.
@@ -143,7 +170,7 @@ See ADR-024 for the full record.
 
 ### Deferred (recorded, not scheduled)
 
-- Guest links — M11b. Email reminders, two-factor sign-in, worker and backup status — M12.
+- ~~Guest links — M11b~~ (built, ADR-025). Email reminders, two-factor sign-in, worker and backup status — M12.
 - Account deletion and per-user quotas — friends beta.
 - Deleting vehicles with BMW history and their telemetry; a PDF report; changing the email address; offline use; restoring from an export.
 
@@ -165,7 +192,7 @@ See ADR-023 for the full record.
 - **Viewer background.** A blurred, saturated, darkened copy of the photo's already-loaded thumbnail fills the image area behind the photo at every width instead of black bars (decorative, no new request, no server change).
 - **Photo location, town name only.** ADR-023's "GPS is never read" becomes "GPS is read in memory only to derive the nearest town name; coordinates are never stored, logged or sent anywhere." The nearest town within 30 km from an offline GeoNames `cities1000` list (CC BY 4.0, attribution in `THIRD_PARTY_NOTICES.md` and the README) shipped as a committed, generated data asset (`scripts/generate-place-names.ts`; 1.9 MB gzipped, no npm dependency). Additive migration `0018` (`place_name`, `place_country_code`, both or neither). Shown in the viewer as "Tartu, Estonia" with a custom filled map pin under the title; not on tiles.
 - **Interpretations.** City sections (`PPLX`) and historical/abandoned/destroyed places are left out of the list so photos are named after towns; the place list is committed gzipped because it is 4.6 MB uncompressed; the place is also returned by the upload and caption responses (the same photo view); screen readers hear "Location: …" before the place.
-- **Out of scope:** map views, editing the place, editing the capture date (maybe later); M11 guest links will hide the place by default.
+- **Out of scope:** map views, editing the place, editing the capture date (maybe later); M11 guest links will hide the place by default (built in M11b: "Photo places" is off unless chosen per link).
 
 ### Deferred (recorded, not scheduled)
 
@@ -173,7 +200,7 @@ See ADR-023 for the full record.
 - Record photos in the gallery, and gallery photos on records.
 - "Use my own photo" as the vehicle image.
 - Favourites, search and filters.
-- The storage overview in Settings — built in M11a. Guest links to albums — M11b.
+- The storage overview in Settings — built in M11a. Guest links to albums — built in M11b (albums chosen per link).
 - Real iPhone testing — M12. HEIC decoding is not planned.
 
 ## Milestone 10a decisions (owner-approved, 6–7 Dec 2026)
@@ -196,7 +223,7 @@ See ADR-022 for the full record.
 - A live basicData/image fetch for connected vehicles — before a friends beta, with its own live-request authorization.
 - The gallery and "use my own photo" as the vehicle image — M10b (the gallery is built; "use my own photo" was not chosen, ADR-023).
 - A vehicle image in My Garage — built in M11a.
-- Showing the vehicle image on guest links — decided with sharing in M11b.
+- ~~Showing the vehicle image on guest links~~ — closed in M11b: the image is shown (owner decision of 11 Dec 2026, ADR-025).
 - A factory-versus-current comparison — dropped by the owner.
 
 ## Milestone 9 decisions (owner-approved, 6 Dec 2026)

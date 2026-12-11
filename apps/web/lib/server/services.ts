@@ -10,6 +10,7 @@ import {
   FuelService,
   GALLERY_QUOTA_BYTES,
   GalleryService,
+  GuestLinkService,
   MaintenanceService,
   ModificationService,
   OverviewService,
@@ -29,6 +30,8 @@ import {
   FuelRepository,
   GalleryRepository,
   GarageRepository,
+  GuestLinkRepository,
+  GuestViewRepository,
   MaintenanceRepository,
   ModificationRepository,
   OdometerRepository,
@@ -149,6 +152,12 @@ export const vehicleDeletionService = new VehicleDeletionService(
   fileStorage,
   logAttachmentEvent
 );
+
+/** Milestone 11b: an owner's guest links (Settings › Sharing). */
+export const guestLinkService = new GuestLinkService(new GuestLinkRepository(database.db));
+
+/** Milestone 11b: what a guest with a valid link may read; only `guest-access.ts` resolves links. */
+export const guestViews = new GuestViewRepository(database.db);
 
 /** Milestone 11a: operational metadata; only `administration.ts` may use it. */
 export const administrationRepository = new AdministrationRepository(database.db);

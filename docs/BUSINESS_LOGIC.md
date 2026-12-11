@@ -126,6 +126,7 @@ ADR-024, owner decisions of 11 Dec 2026:
 - `csv/expenses.csv`, `csv/refuels.csv`, `csv/service-history.csv`: UTF-8 with BOM, comma, CRLF, quotes where needed; amounts in euros with two decimals; unknown is empty. A service event's total is the sum of its linked expenses' known amounts, empty when none is known. Two columns qualify it: "Total approximate" ("yes" when any of those known amounts is approximate, "no" when all are exact, empty when the total is) and the number of unknown amounts. A text cell that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading apostrophe.
 - `files/documents/<vehicle>/`, `files/factory/<vehicle>/`, `files/gallery/<vehicle>/`: named by date (Tallinn) and display name, numbered " (2)" when a name repeats; two vehicles of one model get separate folders. Gallery photos in full size only.
 - Not exported: telemetry history, sync runs and other technical records (listed in ADR-024).
+- M11b adds `data/guest-links.json`: each link's name, vehicle, choices, album ids, expiry, revocation and views, never its secret or hash.
 - One export per owner at a time.
 
 **Permanent vehicle deletion**
@@ -134,3 +135,18 @@ ADR-024, owner decisions of 11 Dec 2026:
 - Spending totals change accordingly, because they are always derived from the remaining expense rows.
 
 **Storage display.** Documents and gallery photos count against separate owner-wide limits; whole megabytes are rounded, "Less than 1 MB" below one.
+
+## Guest links (Milestone 11b)
+ADR-025, owner decisions of 11 Dec 2026:
+
+- **A link** belongs to one active vehicle, has a name (1–60 characters, one line) and lasts 1, 7 (default) or 30 days from its creation; there is no link without an expiry. Revoked, expired or paused (vehicle archived) links don't open. Its choices never change.
+- **Defaults:** VIN, service history with notes, maintenance and open issues, modifications, wheels & tires and factory specification on; costs, invoices and documents and photo places off; no albums. The summary (image, model, factory facts, odometer, current tire set) is always shown.
+- **Live data:** the guest page always shows the current records; there is no snapshot.
+- **Views:** opening `/share/<secret>` counts one view and sets "last opened"; every later page load updates "last opened" only. A link preview service that fetches the link with GET counts as a view; HEAD doesn't.
+- **Never shown:** the purchase price and acquisition details (only the acquisition date, and only as "Since …" with costs on), the registration number, the fuel log, insurance and taxes & fees, BMW connection and telemetry except the odometer, account data, record history and audit, completed tasks, archived or other vehicles.
+- **Spent on the car** (costs on): the owner's own spending since acquisition from the canonical expense rows with the Expenses page's rules (approximate amounts make the total "≈", unknown amounts are counted, not zero), except the categories fuel, insurance and taxes & fees, which are never included anywhere on the page (not in a service event's or a modification's total either). Categories without a visible expense aren't listed; a total of nothing is not shown as €0. Previous-owner records are not part of it.
+- **Per-record costs** (costs on): a service event shows the total of its linked visible expenses ("≈", "Unknown", or nothing when there are none); a modification the same line as on the Modifications page ("Came with the car"); a tire set its linked amounts.
+- **Documents** (documents on): only attachments linked to a service event (history on), a modification, a tire set (wheels & tires on) or the factory build sheet (factory on). A file attached only to an expense or an action item is never shown.
+- **Photos:** only photos in an album the link includes; their place only with photo places on. Deleting an album removes it from every link.
+- **Free text** is shown exactly as recorded; MBoard doesn't remove names, numbers or a VIN typed into a note.
+- Due status, tire distance and approximate or unknown amounts use the same domain functions as the owner's pages.

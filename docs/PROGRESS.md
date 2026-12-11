@@ -1,6 +1,6 @@
 # Development progress
 
-Last status update: 2026-12-11. M0–M10b and the CI speed chore are approved and merged (M10b through PR #17, the chore through PR #18; current `main` `74fed47`); migrations up to `0018` precede this milestone. M11a — Settings: implemented on `feat/m11a-settings` with additive migration `0019` (reviewed and applied to `mboard_dev` by the owner) and the new dependency `yazl@3.3.1`; the owner's UI test passed and its seven changes are made on the same branch, as is the layout fix for the CI failure (two-column Settings from 1024 px); awaiting the CI run and owner review. Current continuation starts at `docs/HANDOFF.md`.
+Last status update: 2026-12-12. M0–M11a and the CI speed chore are approved and merged (M11a through PR #19; current `main` `6baede6`); migrations up to `0019` precede this milestone. M11b — Guest links: implemented on `feat/m11b-guest-links` with additive migration `0020` (not applied to `mboard_dev`: the owner applies it after reviewing the pushed SHA); no new dependency; awaiting owner review. Current continuation starts at `docs/HANDOFF.md`.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -21,10 +21,18 @@ Last status update: 2026-12-11. M0–M10b and the CI speed chore are approved an
 - [x] 9 Modifications (ADR-021) — merged through PR #15 (`ff0d653`); `0015` applied to `mboard_dev` by the owner. Track Days is a separate later milestone (owner decision 6 Dec 2026).
 - [x] 10a Factory Specification and the BMW vehicle image (ADR-022) — merged through PR #16 (`6ba13b1`).
 - [x] 10b Gallery (ADR-023) — merged through PR #17 (`962d44d`).
-- [ ] 11a Settings (ADR-024) — implemented on `feat/m11a-settings`; owner review pending.
-- [ ] 11b Guest links — planned later. Email reminders and two-factor sign-in moved to 12 (owner decision of 11 Dec 2026).
+- [x] 11a Settings (ADR-024) — merged through PR #19 (`6baede6`). Email reminders and two-factor sign-in moved to 12 (owner decision of 11 Dec 2026).
+- [ ] 11b Guest links (ADR-025) — implemented on `feat/m11b-guest-links`; owner review pending.
 - [ ] 12 Hardening, deployment and owner pilot.
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-11 / Milestone 11b — Guest links (branch `feat/m11b-guest-links`)
+
+- Baseline checkpoint: `main` at `6baede6` (merge of PR #19, M11a) with a clean tree; created `feat/m11b-guest-links`. Scope: the owner's M11b prompt of 11 Dec 2026. `mboard_dev` is not migrated; the owner applies `0020` after reviewing the pushed SHA.
+- Acceptance criteria: one read-only link per vehicle with per-link choices and a 1/7/30-day expiry; only the SHA-256 of the 32-byte secret is stored; `/share/<secret>` swaps the secret for an HttpOnly cookie and every `/share` request resolves it again; a field-by-field guest view model and an authorized file route; Settings → Sharing to create, revoke and remove; migration `0020` (two tables, `resolve_guest_link`, `delete_archived_vehicle` extended); the E2E email-verification budget and the "Issuing…" fix; tests and docs.
+- Implementation checkpoint (2026-12-12): migration `0020_m11b_guest_links` with its guarded 0019 → current upgrade check; `GuestLinkRepository` and the read-only `GuestViewRepository`; the guest view model builder in `packages/domain/src/guest-view.ts` (existing composers for history, maintenance, modifications, tires and expense totals extracted, not duplicated); `/api/v1/guest-links`; `/share/<secret>`, `/share`, `/share/files/<kind>/<id>` with `proxy.ts` (per-request nonce CSP) and the privacy headers; Settings → Sharing; the test-only email-verification limit (`MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX`, 1000 in the E2E seed); the invitation form's failed-request fix. Unit, integration (33 new) and E2E (`guest-links.spec.ts`, 5 tests × desktop/mobile) green on the production build. Two E2E fixes on the way: the purchase-price probe used "30,000", which a factory option name contains (now a distinctive 31,415 €); the viewer's end buttons were `disabled`, so focus fell to the page at the last photo and the arrow keys stopped working (now `aria-disabled` and the viewer takes focus when it opens). Docs next.
+- Documentation checkpoint (2026-12-12): SECURITY (M11b controls, VIN default with its reason), UI_SPECIFICATION (Sharing, guest page), WORKFLOWS, BUSINESS_LOGIC (guest link rules, "Spent on the car"), API, DATABASE_SCHEMA (`0020`), ROADMAP, DECISIONS (M11b decisions, interpretations and the deferred list; ADR-022 image point and the guest-link defaults row closed), TESTING, HANDOFF, README and new ADR-025. Final verification next.
+- Verification checkpoint (2026-12-12, mains power, no dev server running): `pnpm format:check`, `pnpm lint` (zero warnings), `pnpm typecheck` and `git diff --check` clean; `pnpm test:unit` 74 files / 783 tests (M11a 69 / 754); `pnpm test:integration` with `APP_BASE_URL`/`BETTER_AUTH_URL` forced to `http://127.0.0.1:3100`: every guarded upgrade check including the new 0019 → current, then 17 files / 238 tests (M11a 16 / 205); `pnpm build` succeeded with the known place-list warning only; full `pnpm test:e2e` against the production build (`PLAYWRIGHT_CHANNEL=chrome`, with review screenshots): 207 passed, 8 skipped, 2.9 min. Review screenshots in `apps/web/test-results/review-m11b-*.png`. Only the guarded `mboard_test` was reset; `mboard_dev` untouched and `0020` not applied to it.
 
 ## Session log — 2026-12-11 / Milestone 11a — Settings (branch `feat/m11a-settings`)
 

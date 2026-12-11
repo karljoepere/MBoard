@@ -4,6 +4,7 @@ import { requirePrincipal } from "@/lib/server/session";
 import {
   attachmentService,
   galleryService,
+  guestLinkService,
   overviewService,
   vehicleService
 } from "@/lib/server/services";
@@ -13,16 +14,18 @@ import {
   bmwSubtitle,
   garageSubtitle,
   roleLabel,
+  sharingSubtitle,
   storageSubtitle
 } from "@/lib/settings-presentation";
 
 export default async function SettingsPage() {
   const principal = await requirePrincipal();
-  const [vehicles, overview, documents, gallery] = await Promise.all([
+  const [vehicles, overview, documents, gallery, links] = await Promise.all([
     vehicleService.list(principal),
     overviewService.selected(principal),
     attachmentService.usage(principal),
-    galleryService.usage(principal)
+    galleryService.usage(principal),
+    guestLinkService.list(principal)
   ]);
   return (
     <SettingsIndexPage
@@ -32,6 +35,7 @@ export default async function SettingsPage() {
         garage: garageSubtitle(vehicles.length),
         bmw: bmwSubtitle(overview.kind === "empty" ? null : overview.health),
         data: storageSubtitle(documents.usedBytes + gallery.usedBytes),
+        sharing: sharingSubtitle(links.filter(({ status }) => status === "active").length),
         admin: ADMINISTRATION_SUBTITLE
       }}
     >
