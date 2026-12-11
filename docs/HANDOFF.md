@@ -28,7 +28,8 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M8 — Expenses | Approved and merged through [PR #14](https://github.com/karljoepere/MBoard/pull/14) (feature `a571824`, card fixes `1e1f16c`, `aa48477`) | `8d6e88d` |
 | M9 — Modifications | Approved and merged through [PR #15](https://github.com/karljoepere/MBoard/pull/15) (feature `321fb94`, owner UI follow-up `c651f0e`, handoff `c42ff17`); migration `0015` applied to `mboard_dev` by the owner | `ff0d653` |
 | M10a — Factory Specification and BMW vehicle image | Merged through [PR #16](https://github.com/karljoepere/MBoard/pull/16) (feature, hero sizing/position follow-ups, CI test fixes); applying migration `0016` to `mboard_dev` is the owner's step (not verified by the agent) | Current `main` `6ba13b1` |
-| M10b — Gallery (photos and albums) | `feat: M10b gallery` and the follow-up `feat: M10b viewer background and photo location` on `feat/m10b-gallery` from `6ba13b1`; the owner applied `0017` to `mboard_dev`; additive migration `0018` not applied to `mboard_dev` (the owner applies it after review); PR pending | See `docs/PROGRESS.md` |
+| M10b — Gallery (photos and albums) | Merged through [PR #17](https://github.com/karljoepere/MBoard/pull/17); the owner applied `0017` to `mboard_dev`; applying `0018` is the owner's step (not verified by the agent) | Current `main` `962d44d` |
+| Chore — faster CI E2E | On `chore/ci-speed` from `962d44d`: CI runs E2E against the production build; awaiting CI timings and owner review | See `docs/PROGRESS.md` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
@@ -48,7 +49,7 @@ MBoard is a modular monolith with one web process, one long-lived worker, Postgr
 - `packages/db`: Drizzle ORM 0.45.4 schema, migrations, scoped repositories, RLS context, claims/leases/fencing, CLI commands, and real-PostgreSQL integration tests.
 - `packages/integrations`: BMW provider interface, deterministic mock, strict personal REST/MQTT adapters, descriptor registry, normalization, and AES-256-GCM credential envelopes.
 - `infra`: local PostgreSQL/Compose foundation; deployment/Caddy/backup work remains later scope.
-- `.github/workflows/ci.yml`: frozen install, generated isolated configuration, PostgreSQL, migrations, format, lint, typecheck, unit/integration/E2E, production build, and diff checks.
+- `.github/workflows/ci.yml`: frozen install, generated isolated configuration, PostgreSQL, migrations, format, lint, typecheck, unit/integration, production build, E2E against that build, and diff checks.
 
 Direct versions are pinned in tracked manifests and the lockfile. The established core includes Node 24.x (`>=24 <25`), pnpm 12.23.0, React 19.3.1, TypeScript 6.0.3, Tailwind 4.3.5, Zod 4.6.7, PostgreSQL 18.7, node-postgres 8.23.1, MQTT.js 5.16.1, Vitest 5.1.2, and Playwright 1.65.1. Do not silently upgrade or substitute them.
 

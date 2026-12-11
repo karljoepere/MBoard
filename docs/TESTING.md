@@ -189,7 +189,7 @@ Synthetic positions only (public town centres such as Tartu town hall ≈ 58.380
 
 ## Test infrastructure (chore, 4 Dec 2026)
 
-Playwright runs every project against one `next dev` server on `127.0.0.1:3100`. Three mechanisms keep the suite stable on that server; none of them is a retry, a fixed sleep or a raised global timeout.
+Locally, Playwright runs every project against one `next dev` server on `127.0.0.1:3100` (in CI against the production build, see "CI end-to-end server" below). Three mechanisms keep the suite stable on that server; none of them is a retry, a fixed sleep or a raised global timeout.
 
 - **Readiness helper.** The root layout's `HydrationMarker` sets `data-hydrated="true"` on `<html>` once React has hydrated the page. `goto` and `reload` resolve on the `load` event, but Next loads and hydrates the page's client components after it, so a click in between lands on server-rendered HTML and is lost (the recorded mobile "Add expense" failure). `e2e/helpers.ts` provides `waitForInteractive`, `openPage(page, url)` and `reloadPage(page)`; every spec uses them for full navigations, except `shell.spec.ts`, whose navigations are followed only by heading, status or layout checks, and whose JavaScript-disabled test checks the pre-hydration state on purpose. Client-side navigations keep the marker. It is reliable because the app has no Suspense boundaries (no `loading.tsx`), so the whole page hydrates in one commit; if a later milestone adds `loading.tsx`, revisit it. `signIn` keeps the M5b login-form readiness signal.
 - **Warm-up.** `next dev` compiles each route on its first request; a first save to an API route spent 2.2–3.5 s compiling, which pushed a dialog's close past the 5 s expect timeout. The global setup (`e2e/warm-up.ts`, after the web server is up) discovers every `page.tsx` and `route.ts` under `apps/web/app` and requests each once with an anonymous GET (four at a time; dynamic segments get a placeholder UUID; the BMW device-authorization routes are skipped). Pages redirect to sign-in and API routes answer 401, 404 or 405, so nothing is read or written. It prints `E2E warm-up: requested N routes in X s` (55 routes, 11–13 s with Turbopack's cache on mains power, 27 s on a fully cold start after `pnpm clean`).
@@ -213,3 +213,37 @@ Stability evidence (4 Dec 2026, installed Chrome). Literal `--repeat-each` canno
 The three skips are the existing mobile-only shell test on desktop and the desktop-only M6 API test on tablet and mobile. The warm-up took 11–13 s with Turbopack's cache and 26.9 s on the fully cold start after `pnpm clean`.
 
 No existing assertion was changed or weakened; only navigation calls (`page.goto`/`page.reload` → `openPage`/`reloadPage`) and the screenshot calls changed.
+
+## CI end-to-end server (chore, 11 Dec 2026)
+
+| | Local | CI |
+|---|---|---|
+| Server on `127.0.0.1:3100` | `pnpm dev:test` (`next dev`) | `pnpm start:test` (`next start` on the output of the job's `pnpm build` step) |
+| Workers | 2 | 1 |
+| Per-test / expect time limit | 30 s / 5 s | 30 s / 10 s (90 s / 15 s before this chore) |
+| Reporter | list | list and HTML |
+
+`MBOARD_E2E_SERVER=production` or `development` selects the server explicitly; run `pnpm build` before using `production` locally, because `start:test` serves whatever `apps/web/.next` holds. Both servers inherit the test environment from `playwright.config.ts` (`APP_ENV=test`, `mboard_test`, the temporary storage directory, the test-only sign-in limit and quota), and neither script loads an environment file itself.
+
+One build serves both the build check and E2E. `pnpm build` uses the development environment file, but nothing from it reaches the output: there are no `NEXT_PUBLIC_` variables, and only `/forgot-password` and `/_not-found` are prerendered, neither of which reads the environment. If a later page is prerendered with environment values, this has to be revisited.
+
+Local measurements (11 Dec 2026, installed Chrome, mains power). "Two CPUs" pins the test process, server and browser (not PostgreSQL) to two logical CPUs with `CI=1`, as an approximation of the CI runner:
+
+| Run | Result | Slowest test |
+|---|---|---|
+| Production server, 2 workers | 171 passed, 6 skipped, 2.5 min; warm-up 0.5 s | 4.4 s |
+| Production server, two CPUs, 1 worker | 171 passed, 6 skipped, 5.2 min | 4.8 s |
+| Production server, two CPUs, 2 workers | 171 passed, 6 skipped, 4.9 min | 8.6 s |
+| Dev server, 2 workers (the local default, unchanged) | 171 passed, 6 skipped, 6.2 min; warm-up 16.4 s | 11.8 s |
+
+With two CPUs a second worker saved about 6 % and nearly doubled test durations, so CI keeps one worker.
+
+The E2E step has its own time limit, and when it fails the Playwright HTML report, traces and failure screenshots are kept as a workflow artifact for 7 days. All of that is synthetic test data.
+
+CI durations are not recorded yet: the measuring run is the push of `3822c0e`, and its results have to be read on GitHub (the implementing session had no access to them). The E2E step limit of 20 min is therefore provisional; set it to about twice the measured time. The last run before the change took about 26 min for E2E and 30 min in total (owner-reported).
+
+Production-mode findings, for M12 (none is a defect that only appears in production):
+
+- Sign-in, cookies, uploads, storage, the place list, hydration and the private no-store headers behave as in development, including on the prerendered `/forgot-password`.
+- The place list is publicly served from `/_next/static/media/` (confirmed: 200, 1.9 MB, open GeoNames data). This is the limitation already recorded in ADR-023.
+- Better Auth logs that it cannot determine a client IP and puts every client in one shared rate-limit bucket per path. It is intended locally, but production needs the trusted-proxy configuration before launch.
