@@ -40,10 +40,17 @@ test("guessed cross-tenant IDs are denied by the versioned API", async ({ page }
   });
   expect(update.status()).toBe(404);
 
-  const archive = await page.request.delete(`/api/v1/vehicles/${foreignVehicleId}`, {
+  const archive = await page.request.post(`/api/v1/vehicles/${foreignVehicleId}/archive`, {
     headers: { origin }
   });
   expect(archive.status()).toBe(404);
+
+  // M11a: permanent deletion, even with the foreign vehicle's real model typed.
+  const deletion = await page.request.delete(`/api/v1/vehicles/${foreignVehicleId}`, {
+    data: { confirmModel: "Demo BMW M2" },
+    headers: { origin }
+  });
+  expect(deletion.status()).toBe(404);
 
   const select = await page.request.post(`/api/v1/vehicles/${foreignVehicleId}/select`, {
     headers: { origin }

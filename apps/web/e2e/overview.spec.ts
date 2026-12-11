@@ -36,7 +36,7 @@ async function expectHeaderActions(page: Page, testInfo: TestInfo) {
   const header = page.getByTestId("page-header-actions");
   const manage = header.getByRole("link", { name: "Manage vehicle", exact: true });
   await expect(manage).toBeVisible();
-  await expect(manage).toHaveAttribute("href", "/settings");
+  await expect(manage).toHaveAttribute("href", "/settings/garage");
   await expect(main.getByRole("heading", { name: "Vehicle actions" })).toHaveCount(0);
   await expect(main.getByRole("link", { name: "Manage vehicle and odometer" })).toHaveCount(0);
   const desktopTrigger = header.getByRole("button", { name: "Quick actions", exact: true });

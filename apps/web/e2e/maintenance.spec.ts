@@ -453,7 +453,7 @@ test("confirms an unverified VIN correction and shows a BMW-verified VIN read-on
   page
 }, testInfo) => {
   await signIn(page, accountEmail("m5-vin", testInfo));
-  await openPage(page, "/settings");
+  await openPage(page, "/settings/garage");
   const unverified = page
     .getByRole("heading", { name: "Synthetic M5 car", exact: true })
     .locator("xpath=ancestor::section[1]");
@@ -539,7 +539,7 @@ test("confirms an unverified VIN correction and shows a BMW-verified VIN read-on
   });
   expect(lockedPatch.status()).toBe(409);
   expect(((await lockedPatch.json()) as { error: { code: string } }).error.code).toBe("vin_locked");
-  await checkWidths(page, testInfo, "settings-vin", "Settings");
+  await checkWidths(page, testInfo, "settings-vin", "My Garage");
 });
 
 test("denies forged cross-tenant maintenance and history identifiers", async ({

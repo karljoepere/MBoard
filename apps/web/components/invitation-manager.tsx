@@ -33,7 +33,7 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
       </CardHeader>
       <CardContent className="space-y-4">
         <form
-          className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          className="flex flex-col gap-3 @md:flex-row @md:items-end"
           onSubmit={async (event) => {
             event.preventDefault();
             setPending(true);

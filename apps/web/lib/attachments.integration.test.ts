@@ -683,7 +683,8 @@ describe("consistency", () => {
     const inventory = await repository.inventory([ownerA, ownerB, quotaOwner]);
     const rows = (
       await administrative.pool.query<{ storageKey: string }>(
-        'select storage_key as "storageKey" from attachments'
+        'select storage_key as "storageKey" from attachments where owner_id = any($1)',
+        [[ownerA, ownerB, quotaOwner]]
       )
     ).rows;
     expect(inventory.map((row) => row.storageKey).sort()).toEqual(

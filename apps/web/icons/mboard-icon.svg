@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The single source of every MBoard icon: the three brand stripes on the app background.
+       `pnpm icons` writes the committed files from it. Stripes: equal widths (64), the logo's gap
+       ratio (0.4 of a width), 256 high (half the icon), skewed 18 degrees. -->
+  <rect width="512" height="512" fill="#0d0f13"/>
+  <g id="stripes" transform="translate(256 256) skewX(-18)">
+    <rect x="-121.6" y="-128" width="64" height="256" rx="25.6" fill="#67b9ec"/>
+    <rect x="-32" y="-128" width="64" height="256" rx="25.6" fill="#2855a9"/>
+    <rect x="57.6" y="-128" width="64" height="256" rx="25.6" fill="#de303b"/>
+  </g>
+</svg>

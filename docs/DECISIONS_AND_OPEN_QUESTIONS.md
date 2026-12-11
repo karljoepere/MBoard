@@ -50,7 +50,7 @@ Scope tradeoffs: no OBD, GPS, DTC/fault memory, Check Control, coolant temperatu
 Recorded during the M4 review; not implemented and not scheduled. Each needs its own owner-approved task.
 
 - ~~Garage layout review~~ — closed by M5d: existing vehicles are listed first (selected first, archived last), and "Add vehicle" is a button that opens the add form inline. Moving vehicle editing and manual odometer entry into dialogs was not adopted; both stay inline disclosures/forms. Archived vehicles now follow the add button, which makes them less prominent. See UI_SPECIFICATION §11.
-- Compact active-session list: one line per session such as "Chrome on Windows · current session · expires …", with the full user agent available as a tooltip.
+- ~~Compact active-session list~~ — closed by M11a (one row per session, the full user agent as a tooltip). Original note: one line per session such as "Chrome on Windows · current session · expires …", with the full user agent available as a tooltip.
 
 ## Milestone 5a decisions (owner-approved M5a scope)
 
@@ -129,6 +129,24 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 11a decisions (owner-approved, 11 Dec 2026)
+
+See ADR-024 for the full record.
+
+- **Item 11 split.** M11a = Settings, export, deletion, administration and PWA basics; M11b = guest links. Email reminders and two-factor sign-in move to M12, because there is no email provider and no hosted worker yet. Account deletion and raising one user's quota wait for the friends beta. No Appearance section: dark, English, metric, EUR and Tallinn time stay fixed.
+- **One page per Settings section**, Account first on desktop, a list on phones. Reason: the single page had become too long.
+- **Change password** in Settings through Better Auth; other sessions are always signed out.
+- **Export is one ZIP of everything**, no PDF report. Dependency `yazl@3.3.1`, pinned exactly: streaming, MIT, one dependency without dependencies of its own; `archiver` brings a much larger tree for the same result.
+- **Permanent deletion for archived vehicles only**, after typing the model. Vehicles with BMW CarData history are refused for now. Database: a SECURITY DEFINER function instead of wider table grants.
+- **App icon:** the three brand stripes on the app background; name "MBoard"; no service worker.
+- **Interpretations (recorded with the implementation).** `DELETE /vehicles/{id}` now deletes permanently and archiving is `POST …/archive`; a third small function returns the latest migration, because the web role can't read the migrator's table; an archived vehicle with BMW history shows why it can't be deleted instead of a button that would fail; the garage image has a fixed 72 px height, because stored files have no recorded dimensions.
+
+### Deferred (recorded, not scheduled)
+
+- Guest links — M11b. Email reminders, two-factor sign-in, worker and backup status — M12.
+- Account deletion and per-user quotas — friends beta.
+- Deleting vehicles with BMW history and their telemetry; a PDF report; changing the email address; offline use; restoring from an export.
+
 ## Milestone 10b decisions (owner-approved, 7 Dec 2026)
 
 See ADR-023 for the full record.
@@ -155,7 +173,7 @@ See ADR-023 for the full record.
 - Record photos in the gallery, and gallery photos on records.
 - "Use my own photo" as the vehicle image.
 - Favourites, search and filters.
-- The storage overview in Settings and guest links to albums — M11.
+- The storage overview in Settings — built in M11a. Guest links to albums — M11b.
 - Real iPhone testing — M12. HEIC decoding is not planned.
 
 ## Milestone 10a decisions (owner-approved, 6–7 Dec 2026)
@@ -177,8 +195,8 @@ See ADR-022 for the full record.
 
 - A live basicData/image fetch for connected vehicles — before a friends beta, with its own live-request authorization.
 - The gallery and "use my own photo" as the vehicle image — M10b (the gallery is built; "use my own photo" was not chosen, ADR-023).
-- A vehicle image in My Garage — not needed for the first version.
-- Showing the vehicle image on guest links — decided with sharing in M11.
+- A vehicle image in My Garage — built in M11a.
+- Showing the vehicle image on guest links — decided with sharing in M11b.
 - A factory-versus-current comparison — dropped by the owner.
 
 ## Milestone 9 decisions (owner-approved, 6 Dec 2026)

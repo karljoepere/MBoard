@@ -134,6 +134,13 @@
       "when": 1796681326487,
       "tag": "0018_m10b_photo_location",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796950980515,
+      "tag": "0019_m11a_settings",
+      "breakpoints": true
     }
   ]
 }

@@ -65,7 +65,11 @@ async function ownerContext(tx: Transaction, ownerId: string): Promise<void> {
  * Serializes every factory specification write of one vehicle (import, fact edits, options and
  * the image). Lock order: the vehicle row (share), this lock, then the owner's attachment lock.
  */
-async function lockFactory(tx: Transaction, ownerId: string, vehicleId: string): Promise<void> {
+export async function lockFactory(
+  tx: Transaction,
+  ownerId: string,
+  vehicleId: string
+): Promise<void> {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`${ownerId}:factory:${vehicleId}`}, 0))`
   );

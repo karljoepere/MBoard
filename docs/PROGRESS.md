@@ -1,6 +1,6 @@
 # Development progress
 
-Last status update: 2026-12-07. M0–M9 are approved and merged (M5a through PR #7, M5b through PR #8, M5c through PR #9, M5d through PR #10, M6 through PR #11, the test-infrastructure chore through PR #12, M7 through PR #13, M8 through PR #14, M9 through PR #15, M10a through PR #16; current `main` `6ba13b1`). M10b — Gallery (photos and albums): implemented on `feat/m10b-gallery` with additive migration `0017` (applied to `mboard_dev` by the owner) and the new dependency `exif-reader@2.0.3`; the owner UI test follow-up of 8 Dec 2026 (viewer background, photo location) adds additive migration `0018` (not applied to `mboard_dev`; the owner applies it after reviewing the pushed SHA); awaiting owner review. M10b has since merged through PR #17 (`main` `962d44d`); the CI speed chore is on `chore/ci-speed`. Current continuation starts at `docs/HANDOFF.md`.
+Last status update: 2026-12-11. M0–M10b and the CI speed chore are approved and merged (M10b through PR #17, the chore through PR #18; current `main` `74fed47`); migrations up to `0018` precede this milestone. M11a — Settings: implemented on `feat/m11a-settings` with additive migration `0019` (not applied to `mboard_dev`; the owner applies it after reviewing the pushed SHA) and the new dependency `yazl@3.3.1`; awaiting owner review. Current continuation starts at `docs/HANDOFF.md`.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -20,10 +20,21 @@ Last status update: 2026-12-07. M0–M9 are approved and merged (M5a through PR 
 - [x] 8 Expenses (scope reduced 5 Dec 2026, ADR-020) — merged through PR #14 (`8d6e88d`). Mileage statistics deferred until the hosted worker.
 - [x] 9 Modifications (ADR-021) — merged through PR #15 (`ff0d653`); `0015` applied to `mboard_dev` by the owner. Track Days is a separate later milestone (owner decision 6 Dec 2026).
 - [x] 10a Factory Specification and the BMW vehicle image (ADR-022) — merged through PR #16 (`6ba13b1`).
-- [ ] 10b Gallery (ADR-023) — implemented on `feat/m10b-gallery`; `0017` applied to `mboard_dev` by the owner; follow-ups of 8 Dec 2026 (migration `0018`; phone viewer layout) pending the owner's review; owner review pending.
-- [ ] 11 Settings, sharing, reminders, exports, PWA.
+- [x] 10b Gallery (ADR-023) — merged through PR #17 (`962d44d`).
+- [ ] 11a Settings (ADR-024) — implemented on `feat/m11a-settings`; owner review pending.
+- [ ] 11b Guest links — planned later. Email reminders and two-factor sign-in moved to 12 (owner decision of 11 Dec 2026).
 - [ ] 12 Hardening, deployment and owner pilot.
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-11 / Milestone 11a — Settings (branch `feat/m11a-settings`)
+
+- Baseline checkpoint: `main` at `74fed47` (merge of PR #18) with a clean tree; created `feat/m11a-settings`. Scope: the owner's M11a prompt of 11 Dec 2026 (Settings pages, change password, export, permanent deletion of archived vehicles, Administration, PWA basics). `mboard_dev` is not migrated; the owner applies `0019` after review.
+- Implementation: `yazl@3.3.1` (exact pin); migration `0019_m11a_settings` (three SECURITY DEFINER functions, no table change) with its guarded 0018 → current upgrade check; the Settings pages, change password, export, permanent deletion, Administration, icons and manifest; docs and ADR-024. Every E2E and integration test that used the single Settings page was moved to the section pages, without weaker assertions.
+- Corrections found while testing: a dialog without its own trigger lost the keyboard focus when it closed (both new dialogs now return it); naming only the Apple icon in the metadata removed the link to `icon.svg` (both are named now); `attachments.integration.test.ts` compared its own owners' files with the whole table and failed once another suite left files behind (it now compares the same owners' rows); Better Auth's limit of three password changes per ten seconds refused the fourth test request (the tests now start a new window each, and one test asserts the limit).
+- Findings left unchanged (outside this milestone): the invitation form resets itself through an event that is no longer valid after the request (`invitation-manager.tsx`); the root layout already had `viewport-fit=cover` before this milestone.
+- Verification checkpoint (2026-12-11, no dev server running): `pnpm format:check`, `pnpm lint` (zero warnings), `pnpm typecheck` and `git diff --check` clean; `pnpm test:unit` 68 files / 729 tests; `pnpm test:integration` with `APP_BASE_URL`/`BETTER_AUTH_URL` forced to `http://127.0.0.1:3100`: every guarded upgrade check including the new 0018 → current, then 16 files / 205 tests; `pnpm build` succeeded with the known place-list warning; full `pnpm test:e2e` against the production build (as in CI; `PLAYWRIGHT_CHANNEL=chrome`): 189 passed, 6 skipped, 2.6 min; the Settings and vehicle-workflow specs also against the dev server: 20 passed. Review screenshots in `apps/web/test-results/review-m11a-*.png`.
+- Migration/data impact: `0019` is additive and changes no row; only the guarded `mboard_test` was migrated and reset. `mboard_dev` is untouched: until the owner applies `0019`, the export, permanent deletion and Administration fail there.
+- Unverified: installing the app on a phone (M12, needs HTTPS); `0019` under a hosted migration owner that is not a superuser (locally it is one).
 
 ## Session log — 2026-12-11 / Chore — faster CI E2E (branch `chore/ci-speed`)
 

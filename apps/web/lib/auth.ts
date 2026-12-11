@@ -1,15 +1,17 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
-import { DatabaseRateLimiter, IdentityRepository } from "@mboard/db";
+import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { AccountAuditRepository, DatabaseRateLimiter, IdentityRepository } from "@mboard/db";
 import * as databaseSchema from "@mboard/db";
 
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-rules";
 import { database } from "./server/database";
 import { deliverActionEmail } from "./server/email";
 import { getServerEnvironment, signInRateLimitMax } from "./server/env";
 
 const environment = getServerEnvironment();
 const identities = new IdentityRepository(database.db);
+const accountAudit = new AccountAuditRepository(database.db);
 const loginLimiter = new DatabaseRateLimiter(database.db);
 const trustedProxyCidrs = environment.TRUSTED_PROXY_CIDRS?.split(",")
   .map((value) => value.trim())
@@ -32,8 +34,8 @@ export const auth = betterAuth({
   }),
   emailAndPassword: {
     enabled: true,
-    maxPasswordLength: 128,
-    minPasswordLength: 12,
+    maxPasswordLength: PASSWORD_MAX_LENGTH,
+    minPasswordLength: PASSWORD_MIN_LENGTH,
     requireEmailVerification: true,
     revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => {
@@ -83,6 +85,26 @@ export const auth = betterAuth({
         if (!(await identities.isEmailAdmitted(email))) {
           throw new APIError("UNAUTHORIZED", { message: "Invalid email or password." });
         }
+      }
+      // Changing the password always signs every other session out, whatever the caller asked.
+      if (context.path === "/change-password")
+        return { context: { body: { revokeOtherSessions: true } } };
+    }),
+    after: createAuthMiddleware(async (context) => {
+      if (context.path !== "/change-password") return;
+      const returned: unknown = context.context.returned;
+      if (!returned || isAPIError(returned)) return;
+      const userId = (returned as { user?: { id?: unknown } }).user?.id;
+      if (typeof userId !== "string") return;
+      try {
+        await accountAudit.record(
+          userId,
+          "account.password_changed",
+          "Owner changed the account password; other sessions were signed out."
+        );
+      } catch {
+        // The password is already changed; a missing audit row must not report a failure.
+        console.warn("[mboard] audit.password_change_failed");
       }
     })
   },

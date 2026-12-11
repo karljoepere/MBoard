@@ -5,11 +5,12 @@ import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { formatAge } from "@/lib/time-format";
 
 type SessionItem = {
   token: string;
   userAgent?: string | null | undefined;
-  expiresAt: Date | string;
+  updatedAt: Date | string;
 };
 
 type SessionViewState = "loading" | "ready" | "error" | "reauthentication-required";
@@ -27,6 +28,7 @@ export function SessionManager() {
   const [actionError, setActionError] = useState<string>();
   const [revokingToken, setRevokingToken] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [now, setNow] = useState(() => new Date());
 
   const requestSessions = useCallback(
     () => Promise.all([authClient.listSessions(), authClient.getSession()]),
@@ -45,6 +47,7 @@ export function SessionManager() {
       return;
     }
     setSessions(result.data ?? []);
+    setNow(new Date());
     setCurrentToken(current.data?.session.token ?? null);
     setViewState("ready");
   }, []);
@@ -166,34 +169,39 @@ export function SessionManager() {
       {sessions.length === 0 ? (
         <p className="text-sm text-muted">No active sessions were returned.</p>
       ) : (
-        <ul className="space-y-2">
-          {sessions.map((session) => (
-            <li
-              key={session.token}
-              className="flex flex-col gap-2 rounded-xl border border-border p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div>
-                <p>{session.userAgent ?? "Unknown client"}</p>
-                {session.token === currentToken ? (
-                  <p className="text-xs text-accent">Current session</p>
-                ) : null}
-                <p className="text-xs text-muted">
-                  Expires{" "}
-                  {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(
-                    new Date(session.expiresAt)
-                  )}
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                type="button"
-                disabled={revokingToken !== null}
-                onClick={() => void revokeSession(session.token)}
+        <ul className="divide-y divide-border rounded-xl border border-border">
+          {sessions.map((session) => {
+            const label = session.userAgent ?? "Unknown client";
+            const current = session.token === currentToken;
+            return (
+              <li
+                key={session.token}
+                data-testid="session-row"
+                className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
               >
-                {revokingToken === session.token ? "Revoking…" : "Revoke"}
-              </Button>
-            </li>
-          ))}
+                <div className="min-w-0">
+                  <p className="truncate" title={label}>
+                    {label}
+                  </p>
+                  {current ? (
+                    <p className="text-xs text-success">This device</p>
+                  ) : (
+                    <p className="text-xs text-muted">{formatAge(session.updatedAt, now)}</p>
+                  )}
+                </div>
+                <Button
+                  variant="outline"
+                  type="button"
+                  className="shrink-0"
+                  disabled={revokingToken !== null}
+                  aria-label={`Sign out ${current ? "this device" : label}`}
+                  onClick={() => void revokeSession(session.token)}
+                >
+                  {revokingToken === session.token ? "Signing out…" : "Sign out"}
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

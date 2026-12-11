@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDatabase,
   DevelopmentEmailRepository,
@@ -307,5 +307,118 @@ describe("invite-only Better Auth flow", () => {
     }>("select id, application_access_enabled from users where email = $1", [email]);
     expect(replacement.rows[0]?.id).not.toBe(pending.user.id);
     expect(replacement.rows[0]?.application_access_enabled).toBe(true);
+  });
+});
+
+describe("change password (Better Auth's own endpoint)", () => {
+  const original = "Synthetic-original-123";
+  const replacement = "Synthetic-replacement-456";
+
+  // Better Auth allows three password changes per ten seconds; each test starts in its own window.
+  let clock = Date.now();
+  beforeEach(() => {
+    clock += 11_000;
+    vi.useFakeTimers({ now: clock, toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A verified, admitted account with a password, made the way registration makes it. */
+  async function account(): Promise<{ id: string; email: string }> {
+    const email = `change-password-${randomUUID()}@example.invalid`;
+    const created = await auth.api.signUpEmail({
+      body: { email, name: "Synthetic Password Owner", password: original },
+      headers: new Headers({ "x-mboard-internal-auth": environment.MBOARD_INTERNAL_AUTH_SECRET })
+    });
+    await administrative.pool.query(
+      "update users set email_verified = true, application_access_enabled = true where id = $1",
+      [created.user.id]
+    );
+    return { id: created.user.id, email };
+  }
+  const signIn = (email: string, password: string) =>
+    auth.handler(authRequest("/sign-in/email", { email, password, rememberMe: true }));
+  async function cookieFor(email: string): Promise<string> {
+    const response = await signIn(email, original);
+    expect(response.status).toBe(200);
+    return response.headers.get("set-cookie") ?? "";
+  }
+  const change = (cookie: string | undefined, body: Record<string, unknown>) =>
+    auth.handler(authRequest("/change-password", body, cookie));
+  const sessionOf = async (cookie: string) =>
+    (await auth.handler(authRequest("/get-session", undefined, cookie))).json();
+  const audits = async (userId: string) =>
+    (
+      await administrative.pool.query<{ safe_summary: string }>(
+        "select safe_summary from audit_records where owner_id = $1 and action = 'account.password_changed'",
+        [userId]
+      )
+    ).rows;
+
+  it("changes the password, always signs out other sessions and audits without secrets", async () => {
+    const { id, email } = await account();
+    const other = await cookieFor(email);
+    const current = await cookieFor(email);
+    // The caller can't ask to keep other sessions.
+    const response = await change(current, {
+      currentPassword: original,
+      newPassword: replacement,
+      revokeOtherSessions: false
+    });
+    expect(response.status).toBe(200);
+    const renewed = response.headers.get("set-cookie") ?? "";
+    expect(renewed).toContain("better-auth.session_token");
+
+    expect(await sessionOf(other)).toBeNull();
+    expect((await sessionOf(renewed))?.user?.email).toBe(email);
+    const remaining = await administrative.pool.query("select 1 from sessions where user_id = $1", [
+      id
+    ]);
+    expect(remaining.rowCount).toBe(1);
+    expect((await signIn(email, original)).status).toBe(401);
+    expect((await signIn(email, replacement)).status).toBe(200);
+
+    const recorded = await audits(id);
+    expect(recorded).toHaveLength(1);
+    expect(JSON.stringify(recorded)).not.toContain("Synthetic-");
+  });
+
+  it("refuses a wrong current password, a rule violation and an anonymous request", async () => {
+    const { id, email } = await account();
+    const other = await cookieFor(email);
+    const current = await cookieFor(email);
+
+    const wrong = await change(current, {
+      currentPassword: "Synthetic-wrong-000",
+      newPassword: replacement
+    });
+    expect([wrong.status, (await wrong.json()).code]).toEqual([400, "INVALID_PASSWORD"]);
+    const short = await change(current, { currentPassword: original, newPassword: "short" });
+    expect([short.status, (await short.json()).code]).toEqual([400, "PASSWORD_TOO_SHORT"]);
+    const anonymous = await change(undefined, {
+      currentPassword: original,
+      newPassword: replacement
+    });
+    expect(anonymous.status).toBe(401);
+    // Guessing is limited: the fourth request in a row is refused before it is even looked at.
+    const limited = await change(current, { currentPassword: original, newPassword: replacement });
+    expect(limited.status).toBe(429);
+
+    // Nothing changed: both sessions and the old password still work, and nothing is audited.
+    expect((await sessionOf(other))?.user?.email).toBe(email);
+    expect((await signIn(email, original)).status).toBe(200);
+    expect(await audits(id)).toEqual([]);
+  });
+
+  it("works with a session that is no longer fresh", async () => {
+    const { id, email } = await account();
+    const cookie = await cookieFor(email);
+    await administrative.pool.query("update sessions set created_at = $1 where user_id = $2", [
+      new Date(Date.now() - 25 * 60 * 60_000),
+      id
+    ]);
+    const response = await change(cookie, { currentPassword: original, newPassword: replacement });
+    expect(response.status).toBe(200);
   });
 });

@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–10a are approved and merged (M9 Modifications through PR #15, M10a Factory Specification and the BMW vehicle image through PR #16). Milestone 10b — the Gallery (photos and albums: optimized private uploads, EXIF date ordering, albums, select mode and a 500 MB quota) is implemented on `feat/m10b-gallery` and awaits owner review; Track Days is a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Milestones 0–10b are approved and merged (M10b Gallery through PR #17, faster CI through PR #18). Milestone 11a — Settings (a page per section, change password, download of all data, permanent deletion of archived vehicles, administration and an app icon) is implemented on `feat/m11a-settings` and awaits owner review; Track Days is a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Windows local startup
 
@@ -98,7 +98,7 @@ Open the local mailbox URL printed by the command and follow the verification li
 
 After signing in as an administrator:
 
-1. Open **Settings → Invitations**.
+1. Open **Settings → Administration**.
 2. Enter the intended recipient email and issue the seven-day invitation.
 3. Copy the secret link immediately; MBoard stores only its SHA-256 hash.
 4. Open the link, register the exact invited email, then use `/dev/mailbox?recipient=invitee@example.com` locally to open the verification message.
@@ -166,7 +166,7 @@ Every domain operation derives `ownerId` from the trusted server session. Reposi
 
 ## BMW modes
 
-`BMW_PROVIDER=mock` and `BMW_PERSONAL_ENABLED=false` are the safe defaults. A mock connection can be created from Settings and the worker produces deterministic synthetic measurements. Mock values are visibly labelled and never presented as observed BMW data.
+`BMW_PROVIDER=mock` and `BMW_PERSONAL_ENABLED=false` are the safe defaults. A mock connection can be created from Settings → BMW CarData and the worker produces deterministic synthetic measurements. Mock values are visibly labelled and never presented as observed BMW data.
 
 Personal mode is a local-development-only, exact-owner-email gate. It requires all server-only values documented in `.env.example`, a 32-byte versioned AES key, the reviewed owner action, and a separately running worker. Generate secrets locally, never print or commit them, run the count-only model preflight before migration, and provision the worker login only after migration. Existing installations must add the new worker variables manually because `db:setup` deliberately refuses to overwrite environment files.
 

@@ -155,7 +155,7 @@ export default async function FuelPage({
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
-            <Link className="text-accent underline" href="/settings">
+            <Link className="text-accent underline" href="/settings/garage">
               Settings
             </Link>{" "}
             to record its refuels.
@@ -193,7 +193,7 @@ export default async function FuelPage({
         <Card className="mb-4" data-testid="refuels-unsupported">
           <CardContent className="p-5 text-sm text-muted">
             {view.options.reason}{" "}
-            <Link className="text-accent underline" href="/settings">
+            <Link className="text-accent underline" href="/settings/garage">
               Settings
             </Link>
           </CardContent>

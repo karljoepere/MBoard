@@ -549,7 +549,7 @@ test("Shell: the logo links to Overview and enabled buttons show the pointer cur
 test("My Garage: vehicles first and a collapsed Add vehicle form with a keyboard focus flow", async ({
   page
 }, testInfo) => {
-  await openPage(page, "/settings");
+  await openPage(page, "/settings/garage");
   const garage = page.locator('section[aria-labelledby="garage-heading"]');
   // The selected vehicle first (it was created after "Synthetic other car"), then the other
   // active one; archived vehicles last.
