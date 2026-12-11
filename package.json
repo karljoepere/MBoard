@@ -25,6 +25,7 @@
     "dev": "pnpm --filter @mboard/web dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "icons": "pnpm --filter @mboard/integrations icons",
     "import:history": "node --conditions=react-server --env-file=.env.local --import tsx apps/web/scripts/import-history.ts",
     "lint": "eslint . --max-warnings=0",
     "local:provision-worker-env": "node --import tsx scripts/provision-local-worker-env.ts",

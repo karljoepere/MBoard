@@ -8,7 +8,7 @@ test("login, empty garage onboarding, vehicle creation, and manual odometer work
   await signIn(page, accountEmail("workflow", testInfo));
   await expect(page.getByRole("heading", { name: "Your garage is empty" })).toBeVisible();
   await page.getByRole("link", { name: "Add your first vehicle" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "My Garage" })).toBeVisible();
   // M5d: an honest empty garage with the Add vehicle form collapsed behind its button.
   await expect(page.getByTestId("garage-empty")).toContainText("No vehicles yet");
   const add = page.getByRole("button", { name: "Add vehicle", exact: true });
@@ -27,11 +27,11 @@ test("login, empty garage onboarding, vehicle creation, and manual odometer work
   await openPage(page, "/");
   await expect(page.getByRole("heading", { name: "M2" })).toBeVisible();
   await expect(page.getByText("12,345 km")).toBeVisible();
-  await openPage(page, "/settings");
+  await openPage(page, "/settings/bmw");
   await page.getByRole("button", { name: "Connect deterministic mock" }).click();
   await expect(page.getByText("Deterministic mock", { exact: true })).toBeVisible();
   await expect(page.getByText(/ready · stream stopped/i)).toBeVisible();
-  await reviewScreenshot(page, `settings-${testInfo.project.name}`);
+  await reviewScreenshot(page, `settings-bmw-mock-${testInfo.project.name}`);
   await openPage(page, "/");
   await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
   await expect(page.getByTestId("connection-status")).toContainText(

@@ -28,6 +28,10 @@ export function accountEmail(
     | "m10a"
     | "m10b"
     | "m10b-other"
+    | "m11a"
+    | "m11a-admin"
+    | "m11a-idle"
+    | "m11a-password"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"
@@ -104,7 +108,11 @@ export async function reviewScreenshot(
  * after hydration (its readiness signal), and the helper then waits for the expected navigation
  * to the Overview and its page heading instead of sleeping for a fixed time.
  */
-export async function signIn(page: Page, email: string): Promise<void> {
+export async function signIn(
+  page: Page,
+  email: string,
+  password: string = e2ePassword
+): Promise<void> {
   await page.goto("/login");
   const form = page.locator("form[data-ready]");
   // Credentials must never be submittable into a URL, even by a native form submit.
@@ -113,7 +121,7 @@ export async function signIn(page: Page, email: string): Promise<void> {
   const submit = page.getByRole("button", { name: "Sign in" });
   await expect(submit).toBeEnabled({ timeout: COLD_START_TIMEOUT });
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(e2ePassword);
+  await page.getByLabel("Password").fill(password);
   await submit.click();
   await expect(page).toHaveURL(/\/$/, { timeout: COLD_START_TIMEOUT });
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({

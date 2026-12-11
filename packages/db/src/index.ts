@@ -17,3 +17,5 @@ export * from "./expense-statistics-repository";
 export * from "./modification-repository";
 export * from "./factory-repository";
 export * from "./gallery-repository";
+export * from "./settings-repository";
+export * from "./export-repository";

@@ -10,7 +10,7 @@ export function PageHeader({
 }: {
   /** Optional page-level actions: below the description, beside the title from the `lg` breakpoint. */
   actions?: ReactNode;
-  description: string;
+  description?: string;
   eyebrow?: string;
   icon?: LucideIcon;
   title: string;
@@ -24,7 +24,9 @@ export function PageHeader({
       )}
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{title}</h1>
-        <p className="mt-1 max-w-3xl text-sm leading-6 text-muted sm:text-base">{description}</p>
+        {description ? (
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-muted sm:text-base">{description}</p>
+        ) : null}
       </div>
     </div>
   );

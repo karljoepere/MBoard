@@ -39,7 +39,7 @@ export default async function GalleryPage({
       <Notice>
         <p>
           Add or select a vehicle in{" "}
-          <Link className="text-accent underline" href="/settings">
+          <Link className="text-accent underline" href="/settings/garage">
             Settings
           </Link>{" "}
           to keep its photos.

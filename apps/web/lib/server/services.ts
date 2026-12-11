@@ -4,6 +4,7 @@ import {
   ATTACHMENT_QUOTA_BYTES,
   AttachmentService,
   BmwService,
+  DataExportService,
   ExpenseStatisticsService,
   FactorySpecificationService,
   FuelService,
@@ -13,13 +14,16 @@ import {
   ModificationService,
   OverviewService,
   TireService,
+  VehicleDeletionService,
   VehicleService,
   storedFileRemover,
   type AttachmentLogger
 } from "@mboard/domain";
 import {
+  AdministrationRepository,
   AttachmentRepository,
   BmwConnectionRepository,
+  DataExportRepository,
   ExpenseStatisticsRepository,
   FactoryRepository,
   FuelRepository,
@@ -30,13 +34,15 @@ import {
   OdometerRepository,
   OverviewReadRepository,
   TelemetryRepository,
-  TireRepository
+  TireRepository,
+  VehicleDeletionRepository
 } from "@mboard/db";
 import { LocalFileStorage } from "@mboard/integrations";
 import { CarDataArchiveParser } from "@mboard/integrations/cardata-archive";
 import { SharpGalleryProcessor } from "@mboard/integrations/gallery";
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
 
+import webPackage from "../../package.json";
 import { database } from "./database";
 import { getServerEnvironment } from "./env";
 
@@ -131,3 +137,18 @@ export const galleryService = new GalleryService(
 export const bmwConnectionRepository = new BmwConnectionRepository(database.db);
 export const bmwService = new BmwService(bmwConnectionRepository);
 export const telemetryRepository = new TelemetryRepository(database.db);
+
+/** Milestone 11a: everything an owner can download, read in one consistent transaction. */
+export const dataExportService = new DataExportService(new DataExportRepository(database.db), {
+  appVersion: webPackage.version
+});
+
+/** Milestone 11a: permanent deletion of archived vehicles (files go after the commit). */
+export const vehicleDeletionService = new VehicleDeletionService(
+  new VehicleDeletionRepository(database.db),
+  fileStorage,
+  logAttachmentEvent
+);
+
+/** Milestone 11a: operational metadata; only `administration.ts` may use it. */
+export const administrationRepository = new AdministrationRepository(database.db);

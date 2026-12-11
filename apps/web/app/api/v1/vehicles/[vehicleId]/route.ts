@@ -1,9 +1,12 @@
-import { VinPolicyError } from "@mboard/domain";
+import { VinPolicyError, type VehicleDeletionErrorCode } from "@mboard/domain";
 import { z } from "zod";
 import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
+import { parseBody, privateJson } from "@/lib/server/maintenance-routes";
 import { currentPrincipal } from "@/lib/server/session";
-import { vehicleService } from "@/lib/server/services";
+import { vehicleDeletionService, vehicleService } from "@/lib/server/services";
 import { parseVehicleUpdate } from "@/lib/server/validation";
+
+const deletionSchema = z.object({ confirmModel: z.string().max(200) }).strict();
 
 async function vehicleId(context: { params: Promise<{ vehicleId: string }> }) {
   return z.uuid().safeParse((await context.params).vehicleId);
@@ -35,6 +38,26 @@ export async function PATCH(
   }
 }
 
+const DELETION_ERRORS: Record<VehicleDeletionErrorCode, { status: number; message: string }> = {
+  not_found: { status: 404, message: "Vehicle not found." },
+  vehicle_not_archived: {
+    status: 409,
+    message: "Only archived vehicles can be deleted. Archive it first."
+  },
+  vehicle_bmw_linked: {
+    status: 409,
+    message: "This vehicle has BMW CarData history and can't be deleted yet."
+  },
+  confirmation_mismatch: {
+    status: 400,
+    message: "The typed model doesn't match this vehicle."
+  }
+};
+
+/**
+ * Permanently deletes an ARCHIVED vehicle with everything recorded for it (M11a, ADR-024). The
+ * body must repeat the vehicle's model; archiving is `POST …/archive`.
+ */
 export async function DELETE(
   request: Request,
   context: { params: Promise<{ vehicleId: string }> }
@@ -44,8 +67,17 @@ export async function DELETE(
   const originRejection = rejectUntrustedMutationOrigin(request);
   if (originRejection) return originRejection;
   const id = await vehicleId(context);
-  if (!id.success) return apiError(400, "invalid_request", "Invalid vehicle identifier.");
-  if (!(await vehicleService.archive(principal, id.data)))
-    return apiError(404, "not_found", "Vehicle not found.");
-  return Response.json({ data: { archived: true } });
+  if (!id.success) return apiError(404, "not_found", DELETION_ERRORS.not_found.message);
+  const body = await parseBody(request, deletionSchema);
+  if (!body.ok) return body.response;
+  const result = await vehicleDeletionService.deleteArchived(
+    principal,
+    id.data,
+    body.data.confirmModel
+  );
+  if (!result.ok) {
+    const { status, message } = DELETION_ERRORS[result.error];
+    return apiError(status, result.error, message);
+  }
+  return privateJson({ data: { deleted: true } });
 }

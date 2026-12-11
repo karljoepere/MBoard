@@ -192,3 +192,15 @@ Forward migration `0018_m10b_photo_location` (additive; `0017` is unchanged and 
 | `place_country_code` | null or `^[A-Z]{2}$` (`gallery_photos_place_country_code_valid`) |
 
 `gallery_photos_place_complete` requires both null or both set. The town is derived from EXIF GPS at upload; the coordinates themselves are never stored (there is no coordinate column). Existing rows keep both null (no backfill: originals are not kept); no default, no table rewrite. Table-level grants and forced RLS cover the columns unchanged. The guarded upgrade check applies `0000`–`0017`, seeds a vehicle, a gallery photo with a capture time and caption, an album with that photo as its cover and the link, applies `0018` and verifies every existing value unchanged, the existing photo without a place, both columns nullable `text`, no coordinate-like column, the three CHECKs refusing a half-set place, a lower-case or three-letter code, an untrimmed, empty, 101-character or tab-containing name and accepting "Pärnu"/"EE", and forced RLS and the missing worker grant unchanged.
+
+## Milestone 11a physical additions
+
+Forward migration `0019_m11a_settings` (additive, ADR-024) adds three functions in `public` and nothing else: no table, column, constraint, policy, table grant or row changes. All are `SECURITY DEFINER`, owned by the migration owner, with `search_path = pg_catalog, public, pg_temp`, revoked from PUBLIC and the worker roles; EXECUTE for the web roles only.
+
+| Function | Behaviour |
+|---|---|
+| `delete_archived_vehicle(p_vehicle_id uuid) RETURNS jsonb` | Deletes one archived vehicle of the owner in `mboard.owner_id` and every row that belongs to it, in dependency order; returns `{ storageKeys, deleted: { <kind>: count } }`. Refuses with SQLSTATE `MB401` (no owner context), `MB404` (not this owner's vehicle), `MB409` (not archived), `MB423` (BMW history). A table that references `vehicles` and is not covered makes its RESTRICT key fail the call. `audit_records` is kept. |
+| `storage_usage_by_owner() RETURNS TABLE (owner_id, document_bytes, gallery_bytes)` | Stored bytes per user, sums only. RLS is forced for the table owner too, so it reads each owner inside that owner's context and then restores the caller's. |
+| `latest_applied_migration() RETURNS bigint` | The newest applied migration's journal time. |
+
+A new table that belongs to a vehicle must be added to `delete_archived_vehicle` in its own migration; `settings.integration.test.ts` finds it from `pg_catalog`.

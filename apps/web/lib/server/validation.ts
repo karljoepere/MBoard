@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { INVITATION_HOURS } from "../invitation-rules";
+
 const nullableShortText = (maximum: number) => z.string().trim().min(1).max(maximum).nullable();
 
 export const vehicleWriteSchema = z
@@ -43,7 +45,7 @@ export const invitationIssueSchema = z
       .int()
       .min(1)
       .max(24 * 30)
-      .default(168)
+      .default(INVITATION_HOURS)
   })
   .strict();
 

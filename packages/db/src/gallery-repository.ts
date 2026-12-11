@@ -53,7 +53,7 @@ async function ownerContext(tx: Transaction, ownerId: string): Promise<void> {
  * changes and deletes. Taken after the vehicle's share lock (the M5b order), so gallery writes
  * never deadlock with each other or with an archive of the vehicle.
  */
-async function lockOwnerGallery(tx: Transaction, ownerId: string): Promise<void> {
+export async function lockOwnerGallery(tx: Transaction, ownerId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${ownerId}:gallery`}, 0))`);
 }
 

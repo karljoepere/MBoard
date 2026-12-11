@@ -47,4 +47,14 @@ M10b (ADR-023): Gallery → "Upload photos" (or the "Add photo" quick action) �
 Factory original data separate from current mods, searchable SA codes, source/precision, attach original build sheet privately. Unknown fields not guessed. Gallery upload selected photos, validate/resize, reserve and reconcile per-user quota, show progress, select album optional, set cover. Albums are references. Delete album not files by default; global photo deletion explicitly checks links. Video add URL, allowed providers metadata/fallback, no blobs. User can choose existing photo as thumbnail, no third-party network in guest page without reviewed policy.
 
 ## Settings and onboarding
+M11a (ADR-024):
+
+- **Change the password:** Settings → Account → "Change password" → current password, new password twice. Every other session is signed out; this one stays.
+- **Sign out another device:** Settings → Account → Active sessions → "Sign out" on its row.
+- **Take your data out:** Settings → Data & storage → "Download ZIP". One ZIP with everything, archived vehicles included. Restoring from it is not built.
+- **Delete a sold vehicle for good:** My Garage → "Archive", then Settings → Data & storage → "Delete permanently" → optionally download everything first → type the model → "Delete permanently". It can't be undone. A vehicle with BMW CarData history can't be deleted yet.
+- **Administrator:** Settings → Administration for accounts, invitations and health.
+- **Install the app:** in the browser's menu (desktop Chrome or Edge locally; phones once MBoard is hosted with HTTPS, M12).
+
+Original text:
 Invite-only account; invitee verifies own email, selects manual vehicle. Owner personal BMW setup uses device flow and own browser authorization, scoped mapping and encrypted tokens. Admin-assisted friend flow only after provider approval: short-lived user-bound request, friend authorizes directly; admin sees status, not secrets. Settings sync/reconnect/disconnect with rate limiting and explicit errors. Reminders sent by scheduler/outbox, no browser dependence. Sharing choose vehicle + fields + expiry, confirm sensitive data, high entropy hashed link, revoke; guest read-only and no hidden direct file access. Export user-authorized subset; account/vehicle deletion confirmation and defined backup retention. Admin invites/quotas/health only. No subscription UI in MVP.

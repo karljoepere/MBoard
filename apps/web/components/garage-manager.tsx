@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
+import { VehicleImageStrip } from "@/components/settings/vehicle-image-strip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -30,9 +31,11 @@ type Vehicle = {
   archivedAt: string | null;
   /** BMW-verified VIN (any personal link row); shown read-only. The server lock stays authoritative. */
   vinLocked: boolean;
+  /** The factory vehicle image, or null. */
+  imageSrc: string | null;
 };
 
-type VehicleFieldValues = Omit<Vehicle, "id" | "archivedAt" | "vinLocked">;
+type VehicleFieldValues = Omit<Vehicle, "id" | "archivedAt" | "vinLocked" | "imageSrc">;
 
 type Reading = {
   id: string;
@@ -96,7 +99,7 @@ function VehicleFields({
 }) {
   const vinNoteId = `${idPrefix}-vin-locked-note`;
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className="grid gap-4 @md:grid-cols-2">
       <label className="block text-sm font-medium">
         Model *
         <input
@@ -419,7 +422,12 @@ export function GarageManager({
     return (
       <Card key={vehicle.id} className={archived ? "opacity-75" : undefined}>
         <CardHeader>
-          <div>
+          <div className="min-w-0">
+            {vehicle.imageSrc ? (
+              <div className="mb-3">
+                <VehicleImageStrip src={vehicle.imageSrc} />
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-lg font-semibold">{vehicle.model}</h3>
               {selectedId === vehicle.id ? (
@@ -458,7 +466,7 @@ export function GarageManager({
                 disabled={pending}
                 onClick={() => {
                   if (window.confirm("Archive this vehicle? History will be preserved."))
-                    void mutate(`/api/v1/vehicles/${vehicle.id}`, "DELETE");
+                    void mutate(`/api/v1/vehicles/${vehicle.id}/archive`, "POST");
                 }}
               >
                 Archive
@@ -496,7 +504,7 @@ export function GarageManager({
             <section>
               <h4 className="font-semibold">Manual odometer</h4>
               <form
-                className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
+                className="mt-3 grid gap-3 @xl:grid-cols-[1fr_1fr_auto]"
                 onSubmit={async (event) => {
                   event.preventDefault();
                   const formElement = event.currentTarget;

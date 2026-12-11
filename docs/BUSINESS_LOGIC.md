@@ -116,3 +116,21 @@ ADR-022, owner decisions of 6–7 Dec 2026:
 - Hero summary (Factory page and Overview): title brand + model or the vehicle's model; meta series · type code · engine · power; paint with code (Factory page only; Overview has no paint line since the M10a follow-up); "Built <date> in <plant>" with only the known parts. The paint is text only — no colour value exists, none is invented.
 - Image: the archive PNG goes through the M5b pipeline (transparency kept) and then, for this image only, its fully transparent edges are trimmed by alpha (alpha 0; faint shadows stay) with a 1 px transparent border, deterministically (same archive, same bytes and SHA-256; an image imported before the follow-up shows "replaced" once on re-import). It counts towards the 250 MB quota, and a replaced or removed image file is deleted after commit when no other record links it (removal needs confirmation then).
 - Audit: import, fact, option and image changes write safe summaries (counts and kinds only; never values, codes, names or the VIN).
+
+## Settings (Milestone 11a)
+ADR-024, owner decisions of 11 Dec 2026:
+
+**Export**
+- Scope: everything the signed-in owner has recorded, for all vehicles including archived ones, in one consistent snapshot. `manifest.json` gives the time (UTC), app version, latest migration, owner, vehicles, the number of records per kind and the files that could not be included.
+- `data/<kind>.json`: one array per kind with the records' IDs. Kinds: vehicles, odometer readings, custom maintenance types, schedules, service events (with work items), expenses, action items, attachments (with links), wheel sets, tire sets, usage periods, fuel stations, refuels, modifications, factory facts, options and attachments, gallery photos and albums, BMW connections and vehicle links (status only), and the latest telemetry values. Unknown is `null`, never 0.
+- `csv/expenses.csv`, `csv/refuels.csv`, `csv/service-history.csv`: UTF-8 with BOM, comma, CRLF, quotes where needed; amounts in euros with two decimals; unknown is empty. A service event's total is the sum of its linked expenses' known amounts, empty when none is known. Two columns qualify it: "Total approximate" ("yes" when any of those known amounts is approximate, "no" when all are exact, empty when the total is) and the number of unknown amounts. A text cell that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading apostrophe.
+- `files/documents/<vehicle>/`, `files/factory/<vehicle>/`, `files/gallery/<vehicle>/`: named by date (Tallinn) and display name, numbered " (2)" when a name repeats; two vehicles of one model get separate folders. Gallery photos in full size only.
+- Not exported: telemetry history, sync runs and other technical records (listed in ADR-024).
+- One export per owner at a time.
+
+**Permanent vehicle deletion**
+- Only an archived vehicle without any BMW CarData history (link, authorization, telemetry, availability or sync rows), and only after its model is typed (trimmed, case ignored).
+- It removes the vehicle, every record, expense, document and photo that belongs to it, all in one transaction; stored files afterwards. Fuel stations and custom maintenance types belong to the owner and stay. Audit records stay.
+- Spending totals change accordingly, because they are always derived from the remaining expense rows.
+
+**Storage display.** Documents and gallery photos count against separate owner-wide limits; whole megabytes are rounded, "Less than 1 MB" below one.

@@ -93,7 +93,7 @@ export default async function MaintenancePage() {
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
-            <Link className="text-accent underline" href="/settings">
+            <Link className="text-accent underline" href="/settings/garage">
               Settings
             </Link>{" "}
             to track its maintenance.

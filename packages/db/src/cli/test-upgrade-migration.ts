@@ -127,6 +127,7 @@ try {
   await verifyMilestone10aUpgrade();
   await verifyMilestone10bUpgrade();
   await verifyMilestone10bLocationUpgrade();
+  await verifyMilestone11aUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -1394,6 +1395,139 @@ async function verifyMilestone10bLocationUpgrade(): Promise<void> {
       throw new Error("The worker must have no grant on the gallery tables.");
     process.stdout.write(
       "Verified guarded 0017 → current upgrade: vehicle, gallery photo, album and link preserved; existing photo without a place; place columns nullable with complete/name/country-code CHECKs; no coordinate column; forced RLS and no worker grant unchanged.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 11a: 0018 → current. The migration adds three SECURITY DEFINER functions and nothing
+ * else: no existing row, table privilege or column changes, and no runtime role owns or can
+ * replace the functions. The web role may execute them; PUBLIC and the worker may not.
+ */
+async function verifyMilestone11aUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0018-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    const newest = Math.max(...journal.entries.map(({ when }) => when));
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 18);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0018 Owner', 'upgrade-0018-owner@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+    await pool.query(
+      "insert into vehicles (id, owner_id, model, archived_at) values ($1, $2, 'Synthetic 0018 Model', now())",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into odometer_readings (owner_id, vehicle_id, km, measured_at, provenance, created_by_user_id) values ($1, $2, 61000, '2026-01-01T10:00:00Z', 'manual', $1)",
+      [ownerId, vehicleId]
+    );
+    await pool.query(
+      "insert into expenses (owner_id, vehicle_id, occurred_on, category, amount_cents, idempotency_key) values ($1, $2, '2026-02-03', 'detailing', 1234, $3)",
+      [ownerId, vehicleId, randomUUID()]
+    );
+    const rowsQuery = `select concat_ws('|',
+         (select row(u.*)::text from users u where u.id = $2),
+         (select row(v.*)::text from vehicles v where v.id = $1),
+         (select row(o.*)::text from odometer_readings o where o.vehicle_id = $1),
+         (select row(e.*)::text from expenses e where e.vehicle_id = $1)
+       ) as snapshot`;
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public')
+       ) as snapshot`;
+    const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId, ownerId]);
+    const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const rowsAfter = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId, ownerId]);
+    if (
+      !rowsBefore.rows[0]?.snapshot ||
+      rowsBefore.rows[0].snapshot !== rowsAfter.rows[0]?.snapshot
+    )
+      throw new Error("The settings upgrade did not preserve the existing rows.");
+    const structureAfter = await pool.query<{ snapshot: string }>(structureQuery);
+    if (
+      !structureBefore.rows[0]?.snapshot ||
+      structureBefore.rows[0].snapshot !== structureAfter.rows[0]?.snapshot
+    )
+      throw new Error("The settings upgrade must not change a table, column, RLS flag or grant.");
+
+    const functions = await pool.query<{
+      proname: string;
+      prosecdef: boolean;
+      proconfig: string[] | null;
+      owned_by_migrator: boolean;
+      public_execute: boolean;
+    }>(
+      `select p.proname, p.prosecdef, p.proconfig,
+         p.proowner = (select oid from pg_roles where rolname = current_user) as owned_by_migrator,
+         exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0) as public_execute
+       from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef order by p.proname`
+    );
+    const expected = [
+      "delete_archived_vehicle",
+      "latest_applied_migration",
+      "storage_usage_by_owner"
+    ];
+    if (functions.rows.map(({ proname }) => proname).join() !== expected.join())
+      throw new Error("The SECURITY DEFINER functions are not exactly the three expected ones.");
+    for (const row of functions.rows)
+      if (
+        !row.owned_by_migrator ||
+        row.public_execute ||
+        !row.proconfig?.includes("search_path=pg_catalog, public, pg_temp")
+      )
+        throw new Error(`${row.proname} is not hardened (owner, PUBLIC execute or search_path).`);
+    const signatures = [
+      "public.delete_archived_vehicle(uuid)",
+      "public.storage_usage_by_owner()",
+      "public.latest_applied_migration()"
+    ];
+    const privileges = await pool.query<{ rolname: string; allowed: boolean }>(
+      "select r.rolname, has_function_privilege(r.rolname, s.signature, 'EXECUTE') as allowed from pg_roles r cross join unnest($1::text[]) as s(signature) where r.rolname in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker')",
+      [signatures]
+    );
+    for (const { rolname, allowed } of privileges.rows)
+      if (allowed !== rolname.endsWith("_app"))
+        throw new Error(`${rolname} has the wrong EXECUTE privilege on a settings function.`);
+    const applied = await pool.query<{ latest: string }>(
+      "select public.latest_applied_migration()::text as latest"
+    );
+    if (applied.rows[0]?.latest !== String(newest))
+      throw new Error("latest_applied_migration() does not report the newest migration.");
+    process.stdout.write(
+      "Verified guarded 0018 → current upgrade: existing rows, tables, columns, RLS and grants unchanged; three hardened SECURITY DEFINER functions (web roles only, no PUBLIC or worker execute).\n"
     );
   } finally {
     await pool.end();

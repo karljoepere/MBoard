@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 9
+# Internal HTTP API — through Milestone 11a
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -27,7 +27,8 @@ Administrator permission is checked against the current database role. Administr
 - `GET /api/v1/vehicles?includeArchived=true|false`
 - `POST /api/v1/vehicles`
 - `PATCH /api/v1/vehicles/{vehicleId}`
-- `DELETE /api/v1/vehicles/{vehicleId}` — archives; never deletes history.
+- `POST /api/v1/vehicles/{vehicleId}/archive` — archives; keeps the whole history (before M11a this was `DELETE`).
+- `DELETE /api/v1/vehicles/{vehicleId}` — permanently deletes an archived vehicle (M11a, see Settings below).
 - `POST /api/v1/vehicles/{vehicleId}/select`
 
 Vehicle write body:
@@ -202,3 +203,13 @@ Owner-scoped like the other vehicle routes (ADR-023): session required (`401`, c
 - `DELETE …/gallery/albums/{albumId}` — deletes the album and its links only; the photos stay.
 - `POST …/gallery/albums/{albumId}/photos` — `{ photoIds }` (1–100) → `{ added }`; photos already in the album are not an error.
 - `DELETE …/gallery/albums/{albumId}/photos` — `{ photoIds }` → `{ removed }`; photos not in the album are ignored; removing the cover clears it.
+
+## Settings (Milestone 11a)
+
+ADR-024. Responses are private/no-store.
+
+- `POST /api/auth/change-password` (Better Auth) — `{ currentPassword, newPassword }`. The server always signs every other session out (`revokeOtherSessions` is forced) and audits `account.password_changed`. `400 INVALID_PASSWORD`, `400 PASSWORD_TOO_SHORT`/`PASSWORD_TOO_LONG` (12–128 characters), `401` without a session, `429` after three requests in ten seconds.
+- `GET /api/v1/export` — streams the signed-in owner's data as `MBoard export YYYY-MM-DD.zip` (Tallinn date). `401`; `429 export_in_progress` while the same owner's export is being prepared or downloaded; `500 export_failed`. An optional `started` token (8–40 characters a–z, 0–9) is echoed in the one-minute cookie `mboard_export` as `<token>.<ok|export_in_progress|failed>`, which tells the page that the download began. `HEAD` → `405`. Contents: BUSINESS_LOGIC "Export".
+- `DELETE /api/v1/vehicles/{vehicleId}` — `{ "confirmModel": "<the vehicle's model>" }` (trimmed, case ignored); `{ deleted: true }`. Session and exact Origin required. `404 not_found` (missing, foreign or malformed id), `409 vehicle_not_archived`, `400 confirmation_mismatch`, `409 vehicle_bmw_linked`, `400 invalid_request` (no or malformed body).
+- `GET /api/v1/admin/overview` — administrators only: `{ users: [{ id, email, role, status, joinedAt, lastSignInAt, storedBytes }], health: { database: { reachable, latestMigration }, freeDiskBytes, storedBytes, email, backups } }`. `401` anonymous and `404` member, both before any work.
+- `GET /manifest.webmanifest` and the icons are public.

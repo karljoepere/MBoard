@@ -120,7 +120,7 @@ export default async function OverviewPage() {
           <CardContent>
             <Link
               className="inline-flex min-h-11 items-center rounded-xl bg-primary px-4 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href="/settings"
+              href="/settings/garage"
             >
               Add your first vehicle
             </Link>
@@ -150,7 +150,7 @@ export default async function OverviewPage() {
           <>
             <Link
               className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href="/settings"
+              href="/settings/garage"
             >
               <Settings2 className="size-4" aria-hidden="true" />
               Manage vehicle

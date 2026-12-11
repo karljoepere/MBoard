@@ -123,7 +123,7 @@ export default async function FactorySpecificationPage() {
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
-            <Link className="text-accent underline" href="/settings">
+            <Link className="text-accent underline" href="/settings/garage">
               Settings
             </Link>{" "}
             to record its factory specification.
