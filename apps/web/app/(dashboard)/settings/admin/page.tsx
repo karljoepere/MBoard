@@ -67,14 +67,17 @@ export default async function AdministrationPage() {
                       <dt>Joined</dt>
                       <dd>{formatCalendarDay(user.joinedAt)}</dd>
                     </div>
-                    <div className="flex gap-1">
-                      <dt>Last sign-in</dt>
-                      <dd>
-                        {user.lastSignInAt
-                          ? formatAbsoluteTime(user.lastSignInAt)
-                          : "No active session"}
-                      </dd>
-                    </div>
+                    {user.lastSignInAt ? (
+                      <div className="flex gap-1">
+                        <dt>Last sign-in</dt>
+                        <dd>{formatAbsoluteTime(user.lastSignInAt)}</dd>
+                      </div>
+                    ) : (
+                      <div>
+                        <dt className="sr-only">Sessions</dt>
+                        <dd>No active session</dd>
+                      </div>
+                    )}
                     <div className="flex gap-1">
                       <dt>Storage</dt>
                       <dd>{roundedMegabytes(user.storedBytes)}</dd>

@@ -13,16 +13,20 @@ const background = /<rect width="512" height="512" fill="(#[0-9a-f]{6})"\/>/.exe
 const stripes = /<g id="stripes"[\s\S]*?<\/g>/.exec(source)?.[0];
 if (!background || !stripes) throw new Error("The icon source has an unexpected structure.");
 
-/** The icon with its stripes enlarged or reduced about the centre, on a full-bleed background. */
-function icon(scale: number, cornerRadius = 0): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="${cornerRadius}" fill="${background}"/><g transform="translate(256 256) scale(${scale}) translate(-256 -256)">${stripes?.replace(/\s+/g, " ")}</g></svg>\n`;
+/**
+ * The stripes enlarged or reduced about the centre: on a full-bleed background (the installed app
+ * and the phone's home screen) or alone on a transparent one (the browser tab).
+ */
+function icon(scale: number, tile: boolean): string {
+  const rect = tile ? `<rect width="512" height="512" fill="${background}"/>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${rect}<g transform="translate(256 256) scale(${scale}) translate(-256 -256)">${stripes?.replace(/\s+/g, " ")}</g></svg>\n`;
 }
 
 /** Half the height on ordinary icons; 40% (inside the mask's safe zone) on the maskable one. */
 const REGULAR = 1;
 const MASKABLE = 0.8;
-/** Browser tabs are tiny: the same stripes, larger, so that each is about 3 px wide at 16 px. */
-const TAB = 1.5;
+/** Browser tabs are tiny: the same stripes as wide as fits, each about 3 px wide at 16 px. */
+const TAB = 1.6;
 
 async function png(svg: string, size: number, opaque: boolean): Promise<Buffer> {
   // Rendered at four times the size and reduced, for clean slanted edges.
@@ -57,14 +61,17 @@ function ico(images: ReadonlyArray<{ size: number; data: Buffer }>): Buffer {
 
 const publicDirectory = join(web, "public");
 await mkdir(publicDirectory, { recursive: true });
-await writeFile(join(publicDirectory, "icon-192.png"), await png(icon(REGULAR), 192, true));
-await writeFile(join(publicDirectory, "icon-512.png"), await png(icon(REGULAR), 512, true));
+await writeFile(join(publicDirectory, "icon-192.png"), await png(icon(REGULAR, true), 192, true));
+await writeFile(join(publicDirectory, "icon-512.png"), await png(icon(REGULAR, true), 512, true));
 await writeFile(
   join(publicDirectory, "icon-maskable-512.png"),
-  await png(icon(MASKABLE), 512, true)
+  await png(icon(MASKABLE, true), 512, true)
 );
-await writeFile(join(publicDirectory, "apple-touch-icon.png"), await png(icon(REGULAR), 180, true));
-const tabIcon = icon(TAB, 96);
+await writeFile(
+  join(publicDirectory, "apple-touch-icon.png"),
+  await png(icon(REGULAR, true), 180, true)
+);
+const tabIcon = icon(TAB, false);
 await writeFile(join(web, "app", "icon.svg"), tabIcon);
 await writeFile(
   join(web, "app", "favicon.ico"),

@@ -32,7 +32,8 @@ type Role = "member" | "administrator";
 /**
  * From the `md` breakpoint (where the app's sidebar appears) the section list stands beside the
  * section; on phones each section is its own page with a link back to the list. The content
- * column is a container, because beside both lists it is narrower than the viewport suggests.
+ * column is a container, because beside both lists it is narrower than the viewport suggests, and
+ * at most 960 px wide, because the cards look empty when they stretch across a large screen.
  */
 function SettingsColumns({
   current,
@@ -69,7 +70,7 @@ function SettingsColumns({
           })}
         </ul>
       </nav>
-      <div className="@container min-w-0" data-testid="settings-section">
+      <div className="@container min-w-0 max-w-[960px]" data-testid="settings-section">
         {children}
       </div>
     </div>

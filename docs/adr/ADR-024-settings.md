@@ -14,7 +14,7 @@ ROADMAP item 11 bundled the Settings pages, notifications and email, guest links
 3. **Change password in Settings**, through Better Auth's own endpoint.
 4. **Export: one ZIP of everything.** No PDF report.
 5. **Permanent deletion of archived vehicles only**, with the model typed as confirmation.
-6. **App icon:** the three slanted brand stripes on the app background; the name under it is "MBoard".
+6. **App icon:** the three slanted brand stripes on the app background; the name under it is "MBoard". Amended after the owner's UI test of the same day: the **browser tab's** icon is the stripes alone, transparent (see "PWA basics").
 
 ## Implementation decisions
 
@@ -44,9 +44,18 @@ ROADMAP item 11 bundled the Settings pages, notifications and email, guest links
 
 Administrators see accounts (email, role, status, dates), storage sums and real health values. They never see another owner's vehicles, records or file names. Storage sums come from a second function, `storage_usage_by_owner()`, which returns sums only. A third, `latest_applied_migration()`, returns one number, because the web role has no access to the migrator's schema. Members get the ordinary not-found page and `404`. What is not known is said: backups "Not configured", email "Development capture"; the worker's state is not shown at all.
 
+### Session names
+
+The session list shows "Chrome on Windows" instead of the raw user-agent string (owner's UI test). `clientLabel` in `packages/domain` is a short list of patterns, not a parser package: a wrong guess costs nothing, because the name is never used for a decision.
+
 ### PWA basics
 
 A manifest, icons generated from one SVG by `pnpm icons` (the already installed Sharp) and Apple metadata. **No service worker and no offline caching:** every page is private and changes often, and a cache would keep private data on the device after sign-out.
+
+Two variants of the icon, both written by `pnpm icons` from the one SVG:
+
+- **Tab icons transparent** (`favicon.ico`, `icon.svg`): the dark tile was a visible square on the browser's tab strip and left the stripes less room. Without it they fill nearly the whole width.
+- **App icons on the dark tile** (`icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`): iOS fills transparency with black, and a maskable icon needs a full background because the system cuts its own shape out of it.
 
 ## Deferred (recorded, with reasons)
 

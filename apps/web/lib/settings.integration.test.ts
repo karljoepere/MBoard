@@ -282,6 +282,8 @@ describe("GET /api/v1/export", () => {
     expect(csv).toContain(`120.50,no,ALPHA service,service_event,${active.eventId}`);
     expect(text(entries, "csv/refuels.csv")).toContain(",40.50,70.05,");
     const history = text(entries, "csv/service-history.csv");
+    expect(history).toContain(",Total EUR,Total approximate,Expenses with unknown amount,");
+    expect(history).toContain(`,120.50,no,0,${active.eventId}`);
     expect(history).toContain('"ALPHA notes, with a comma\nand a second line"');
     expect(history).toContain("ALPHA oil change; ALPHA filter (not performed)");
     expect(text(entries, "README.txt")).toContain("It never means zero.");

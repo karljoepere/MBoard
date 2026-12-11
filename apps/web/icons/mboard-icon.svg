@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- The single source of every MBoard icon: the three brand stripes on the app background.
-       `pnpm icons` writes the committed files from it. Stripes: equal widths (64), the logo's gap
+  <!-- The single source of every MBoard icon: the three brand stripes and the app background.
+       `pnpm icons` writes the committed files from it: the installed app's icons with the
+       background, the browser tab's icons with the stripes alone (transparent). Stripes: equal widths (64), the logo's gap
        ratio (0.4 of a width), 256 high (half the icon), skewed 18 degrees. -->
   <rect width="512" height="512" fill="#0d0f13"/>
   <g id="stripes" transform="translate(256 256) skewX(-18)">

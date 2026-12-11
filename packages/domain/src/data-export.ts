@@ -288,13 +288,16 @@ function serviceHistoryCsv(snapshot: ExportSnapshot, labels: Labels): string {
       "Previous owner",
       "Covered by",
       "Total EUR",
+      "Total approximate",
       "Expenses with unknown amount",
       "Service event ID"
     ],
     snapshot.serviceEvents.map((event) => {
       const linked = byEvent.get(event.id) ?? [];
-      const known = linked.flatMap(({ amountCents }) =>
-        amountCents === null ? [] : [amountCents]
+      const known = linked.flatMap(({ amountCents, amountPrecision }) =>
+        amountCents === null
+          ? []
+          : [{ amountCents, approximate: amountPrecision === "approximate" }]
       );
       return [
         event.occurredOn,
@@ -311,7 +314,10 @@ function serviceHistoryCsv(snapshot: ExportSnapshot, labels: Labels): string {
         csvText(event.notes),
         yesNo(event.ownershipScope === "previous_owner"),
         event.coverage === "none" ? "" : event.coverage,
-        csvEuros(known.length === 0 ? null : known.reduce((sum, cents) => sum + cents, 0)),
+        csvEuros(
+          known.length === 0 ? null : known.reduce((sum, { amountCents }) => sum + amountCents, 0)
+        ),
+        known.length === 0 ? "" : yesNo(known.some(({ approximate }) => approximate)),
         String(linked.length - known.length),
         event.id
       ];

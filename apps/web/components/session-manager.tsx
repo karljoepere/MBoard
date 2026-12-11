@@ -1,11 +1,13 @@
 "use client";
 
+import { clientLabel } from "@mboard/domain";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 import { formatAge } from "@/lib/time-format";
+import { cn } from "@/lib/utils";
 
 type SessionItem = {
   token: string;
@@ -28,6 +30,7 @@ export function SessionManager() {
   const [actionError, setActionError] = useState<string>();
   const [revokingToken, setRevokingToken] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
   const requestSessions = useCallback(
@@ -69,10 +72,12 @@ export function SessionManager() {
   async function signOutForReauthentication() {
     if (signingOut) return;
     setSigningOut(true);
+    setSignOutFailed(false);
     setError(undefined);
     const result = await authClient.signOut();
     if (result.error || !result.data?.success) {
       setSigningOut(false);
+      setSignOutFailed(true);
       setError("Sign-out failed. Retry before signing in again.");
       return;
     }
@@ -121,7 +126,8 @@ export function SessionManager() {
   if (viewState === "reauthentication-required")
     return (
       <div className="space-y-3">
-        <p role="alert" className="text-sm text-danger">
+        {/* A session too old for the list is a normal state; only a failed sign-out is an error. */}
+        <p role="alert" className={cn("text-sm", signOutFailed ? "text-danger" : "text-muted")}>
           {error}
         </p>
         <p className="text-sm text-muted">
@@ -171,18 +177,17 @@ export function SessionManager() {
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border">
           {sessions.map((session) => {
-            const label = session.userAgent ?? "Unknown client";
+            const label = clientLabel(session.userAgent);
             const current = session.token === currentToken;
             return (
               <li
                 key={session.token}
                 data-testid="session-row"
+                title={session.userAgent ?? undefined}
                 className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
               >
                 <div className="min-w-0">
-                  <p className="truncate" title={label}>
-                    {label}
-                  </p>
+                  <p className="truncate">{label}</p>
                   {current ? (
                     <p className="text-xs text-success">This device</p>
                   ) : (

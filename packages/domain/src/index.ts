@@ -21,3 +21,4 @@ export * from "./gallery-place";
 export * from "./gallery-service";
 export * from "./vehicle-deletion";
 export * from "./data-export";
+export * from "./client-label";

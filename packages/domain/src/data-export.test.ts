@@ -217,7 +217,7 @@ describe("buildExportPlan", () => {
       {
         ...emptySnapshot,
         vehicles: [vehicle("v1", "M2")],
-        serviceEvents: ["known", "partly", "none"].map((id) => ({
+        serviceEvents: ["known", "partly", "none", "empty", "exact"].map((id) => ({
           id,
           vehicleId: "v1",
           occurredOn: "2026-05-01",
@@ -235,7 +235,10 @@ describe("buildExportPlan", () => {
           expense("e2", { eventId: "known", amountCents: 250, amountPrecision: "approximate" }),
           expense("e3", { eventId: "partly", amountCents: 500 }),
           expense("e4", { eventId: "partly", amountCents: null }),
-          expense("e5", { eventId: "none", amountCents: null })
+          expense("e5", { eventId: "none", amountCents: null, amountPrecision: "approximate" }),
+          expense("e6", { eventId: "exact", amountCents: 700 }),
+          // An approximate flag without an amount says nothing about the total.
+          expense("e7", { eventId: "exact", amountCents: null, amountPrecision: "approximate" })
         ]
       },
       context
@@ -245,10 +248,15 @@ describe("buildExportPlan", () => {
     expect(expenses[2]).toBe("2026-05-01,M2,Other,2.50,yes,,service_event,known");
     expect(expenses[4]).toBe("2026-05-01,M2,Other,,,,service_event,partly");
     const history = contentOf(plan, "csv/service-history.csv").split("\r\n");
-    // Total EUR, expenses with an unknown amount, event id.
-    expect(history[1]).toMatch(/,12\.50,0,known$/);
-    expect(history[2]).toMatch(/,5\.00,1,partly$/);
-    expect(history[3]).toMatch(/,,1,none$/);
+    expect(history[0]).toMatch(
+      /,Total EUR,Total approximate,Expenses with unknown amount,Service event ID$/
+    );
+    // One approximate amount makes the whole total approximate; no total, no flag.
+    expect(history[1]).toMatch(/,12\.50,yes,0,known$/);
+    expect(history[2]).toMatch(/,5\.00,no,1,partly$/);
+    expect(history[3]).toMatch(/,,,1,none$/);
+    expect(history[4]).toMatch(/,,,0,empty$/);
+    expect(history[5]).toMatch(/,7\.00,no,1,exact$/);
   });
 
   it("counts bytes as UTF-8", () => {

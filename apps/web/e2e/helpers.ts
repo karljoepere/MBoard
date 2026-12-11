@@ -30,6 +30,7 @@ export function accountEmail(
     | "m10b-other"
     | "m11a"
     | "m11a-admin"
+    | "m11a-idle"
     | "m11a-password"
     | "m5-history"
     | "m5-maintenance"

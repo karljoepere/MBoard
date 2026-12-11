@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { MEGABYTE } from "@mboard/domain";
+import { imageAlphaSamples } from "@mboard/integrations/testing";
 import { describe, expect, it } from "vitest";
 
 import manifest from "../app/manifest";
@@ -160,5 +161,30 @@ describe("the web app manifest", () => {
     }
     const apple = png("apple-touch-icon.png");
     expect(apple).toEqual({ width: 180, height: 180, type: 2 });
+  });
+
+  it("draws the tab icons without a background and the app's icons with one", async () => {
+    const app = resolve(import.meta.dirname, "../app");
+    const ico = readFileSync(resolve(app, "favicon.ico"));
+    const count = ico.readUInt16LE(4);
+    const sizes = [];
+    for (let index = 0; index < count; index += 1) {
+      // Each 16-byte entry: width, …, length at 8, offset at 12.
+      const entry = 6 + index * 16;
+      const start = ico.readUInt32LE(entry + 12);
+      const image = ico.subarray(start, start + ico.readUInt32LE(entry + 8));
+      const { format, corner, centre } = await imageAlphaSamples(image);
+      expect([format, corner]).toEqual(["png", 0]);
+      // The middle stripe, solid up to the rounding of the reduction.
+      expect(centre).toBeGreaterThanOrEqual(250);
+      sizes.push(ico[entry]);
+    }
+    expect(sizes).toEqual([16, 32, 48]);
+    const svg = readFileSync(resolve(app, "icon.svg"), "utf8");
+    expect(svg.match(/<rect /g)).toHaveLength(3);
+    for (const { src } of manifest().icons ?? []) {
+      const image = readFileSync(resolve(publicDirectory, src.replace(/^\//, "")));
+      expect((await imageAlphaSamples(image)).corner, src).toBe(255);
+    }
   });
 });

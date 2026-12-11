@@ -2,8 +2,19 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { syntheticCarDataArchive, syntheticPaddedVehiclePng } from "@mboard/integrations/testing";
-import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
+import {
+  imageAlphaSamples,
+  syntheticCarDataArchive,
+  syntheticPaddedVehiclePng
+} from "@mboard/integrations/testing";
+import {
+  expect,
+  test,
+  type Browser,
+  type Locator,
+  type Page,
+  type TestInfo
+} from "@playwright/test";
 
 import { readZip } from "../test/zip-reader";
 import { accountEmail, e2ePassword, openPage, reviewScreenshot, signIn } from "./helpers";
@@ -168,6 +179,73 @@ test("every section page fits, and unknown or administrator pages don't exist fo
   expect((await page.request.get("/api/v1/admin/overview")).status()).toBe(404);
 });
 
+/** The section column: at most 960 px, directly beside the section list (32 px gap). */
+async function expectSectionCapped(page: Page, label: string) {
+  const list = await page.getByRole("navigation", { name: "Settings sections" }).boundingBox();
+  const column = await page.getByTestId("settings-section").filter({ visible: true }).boundingBox();
+  expect(column?.width, label).toBe(960);
+  expect((column?.x ?? 0) - ((list?.x ?? 0) + (list?.width ?? 0)), label).toBe(32);
+}
+
+test("on a wide screen a section is at most 960 px wide, beside the list", async ({
+  page
+}, testInfo) => {
+  test.skip(isMobile(testInfo), "Phones have no section list beside the section.");
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  for (const path of ["/settings", ...SECTIONS.map(([section]) => section)]) {
+    await openPage(page, path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expectSectionCapped(page, path);
+    await expectNoHorizontalOverflow(page, `1920px ${path}`);
+    if (path === "/settings" || path === "/settings/account")
+      await expect(page.getByText("This device").first()).toBeVisible();
+    await reviewScreenshot(page, `m11a-settings-${path.split("/")[2] ?? "index"}-1920`);
+  }
+});
+
+/** Kilometres, Measured at and Add reading: inside their card, and nothing cut off. */
+async function odometerControls(card: Locator, label: string) {
+  const frame = await card.boundingBox();
+  const boxes = [];
+  for (const control of [
+    card.getByLabel("Kilometres"),
+    card.getByLabel("Measured at"),
+    card.getByRole("button", { name: "Add reading" })
+  ]) {
+    const box = await control.boundingBox();
+    if (!box || !frame) throw new Error(`${label}: the odometer controls have no size.`);
+    expect(box.x, label).toBeGreaterThanOrEqual(frame.x);
+    expect(box.x + box.width, label).toBeLessThanOrEqual(frame.x + frame.width);
+    expect(await control.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    boxes.push(box);
+  }
+  return boxes;
+}
+
+test("the odometer controls fit one row on a wide screen and wrap below it", async ({
+  page
+}, testInfo) => {
+  await openPage(page, "/settings/garage");
+  const card = page
+    .getByRole("heading", { name: "M2 Competition", exact: true })
+    .locator("xpath=ancestor::section[1]");
+  const original = page.viewportSize();
+  if (!isMobile(testInfo)) {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const bottoms = (await odometerControls(card, "1920px")).map(({ y, height }) => y + height);
+    expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1);
+  }
+  for (const width of [1024, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const tops = (await odometerControls(card, `${width}px`)).map(({ y }) => y);
+    // One control per line, in order.
+    expect(tops, `${width}px`).toEqual([...tops].sort((a, b) => a - b));
+    expect(new Set(tops).size, `${width}px`).toBe(3);
+    await expectNoHorizontalOverflow(page, `${width}px garage`);
+  }
+  if (original) await page.setViewportSize(original);
+});
+
 test("the garage shows a vehicle's factory image, small and mirrored", async ({ page }) => {
   await openPage(page, "/settings/garage");
   const image = page.getByTestId("vehicle-image");
@@ -268,7 +346,13 @@ test("another session can be signed out from the list", async ({ page, browser }
   await signIn(otherPage, accountEmail("m11a", testInfo));
   await openPage(page, "/settings/account");
   const rows = page.getByTestId("session-row");
-  await expect(rows.filter({ hasText: "This device" })).toHaveCount(1);
+  const device = rows.filter({ hasText: "This device" });
+  await expect(device).toHaveCount(1);
+  // The phone project is Chromium that says it is an iPhone.
+  const label = isMobile(testInfo) ? "Safari on iPhone" : /^Chrome on (Windows|macOS|Linux)$/;
+  await expect(rows.getByText(label)).toHaveCount(2);
+  await expect(device).toHaveAttribute("title", await page.evaluate(() => navigator.userAgent));
+  await expect(page.getByText(/Mozilla/)).toHaveCount(0);
   const others = rows.filter({ hasNotText: "This device" });
   await expect(others).toHaveCount(1);
   // One compact line per session: never taller than its 44 px button plus padding.
@@ -369,6 +453,18 @@ test.describe("with an own account", () => {
       .getByTestId("admin-user")
       .filter({ hasText: accountEmail("m11a", testInfo) });
     await expect(member).toContainText("Member · Admitted");
+    await expect(own).toContainText("Last sign-in");
+    // Who has never signed in is said without the "Last sign-in" label.
+    const idle = page
+      .getByTestId("admin-user")
+      .filter({ hasText: accountEmail("m11a-idle", testInfo) });
+    await expect(idle.getByText("No active session", { exact: true })).toBeVisible();
+    await expect(idle).not.toContainText("Last sign-in");
+    await expect(
+      page.getByText(
+        "Invite someone by email. The link is shown only once and expires after 7 days."
+      )
+    ).toBeVisible();
     const main = page.getByRole("main");
     await expect(main).toContainText("0019_m11a_settings");
     await expect(main).toContainText("Reachable");
@@ -378,6 +474,13 @@ test.describe("with an own account", () => {
     await expect(main).not.toContainText(/M2 Competition|Synthetic sold car|WBSYNTH/);
     // The run's many synthetic accounts make the full page too long for one picture.
     await checkWidths(page, testInfo, "settings-admin", { fullPage: false });
+    if (!isMobile(testInfo)) {
+      const original = page.viewportSize();
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await expectSectionCapped(page, "/settings/admin");
+      await reviewScreenshot(page, "m11a-settings-admin-1920", { fullPage: false });
+      if (original) await page.setViewportSize(original);
+    }
     await page.getByRole("heading", { level: 2, name: "Health" }).scrollIntoViewIfNeeded();
     await page.mouse.wheel(0, 2_000);
     await reviewScreenshot(page, `m11a-settings-admin-health-${testInfo.project.name}`, {
@@ -385,7 +488,38 @@ test.describe("with an own account", () => {
     });
   });
 
-  test("the manifest and icons need no session; protected pages still do", async ({ page }) => {
+  test("invitations are issued one after another without a reload", async ({ page }, testInfo) => {
+    const problems: string[] = [];
+    page.on("pageerror", (error) => problems.push(error.message));
+    await signIn(page, accountEmail("m11a-admin", testInfo));
+    await openPage(page, "/settings/admin");
+    const email = page.getByLabel("Recipient email");
+    const issue = page.getByRole("button", { name: "Issue 7-day invitation" });
+    const card = page
+      .getByRole("heading", { level: 2, name: "Invitations" })
+      .locator("xpath=ancestor::section[1]");
+    for (const index of [1, 2]) {
+      // A retry of this test must not meet the rows of the attempt before it.
+      const recipient = `e2e-invited-${testInfo.project.name}-${testInfo.retry}-${index}@example.invalid`;
+      await email.fill(recipient);
+      await issue.click();
+      const status = card.getByRole("status");
+      await expect(status).toContainText("Copy this link now");
+      await expect(status).toContainText(
+        `/accept-invitation?email=${encodeURIComponent(recipient)}&token=`
+      );
+      await expect(email).toHaveValue("");
+      await expect(card.getByRole("listitem").filter({ hasText: recipient })).toContainText(
+        "Active"
+      );
+      await expect(issue).toBeEnabled();
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test("the manifest and icons need no session; protected pages still do", async ({
+    page
+  }, testInfo) => {
     await page.goto("/login");
     const link = page.locator('head link[rel="manifest"]');
     await expect(link).toHaveCount(1);
@@ -400,7 +534,26 @@ test.describe("with an own account", () => {
     const manifest = await page.request.get((await link.getAttribute("href")) ?? "");
     expect(manifest.status()).toBe(200);
     expect(manifest.headers()["content-type"]).toContain("application/manifest+json");
-    const { icons } = (await manifest.json()) as { icons: Array<{ src: string }> };
+    const { icons } = (await manifest.json()) as {
+      icons: Array<{ src: string; sizes: string; purpose: string }>;
+    };
+    expect(icons.map(({ src, sizes, purpose }) => [src, sizes, purpose])).toEqual([
+      ["/icon-192.png", "192x192", "any"],
+      ["/icon-512.png", "512x512", "any"],
+      ["/icon-maskable-512.png", "512x512", "maskable"]
+    ]);
+    // The installed app's icons are the committed files, on the dark tile; the tab's are not.
+    for (const { src } of icons) {
+      const served = await (await page.request.get(src)).body();
+      const committed = await readFile(join(testInfo.project.testDir, "../public", src));
+      expect(served.equals(committed), src).toBe(true);
+      expect((await imageAlphaSamples(served)).corner, src).toBe(255);
+    }
+    const favicon = await page.request.get("/favicon.ico");
+    expect(favicon.status()).toBe(200);
+    expect(favicon.headers()["content-type"]).toBe("image/x-icon");
+    expect((await favicon.body()).length).toBeGreaterThan(0);
+    expect(await (await page.request.get("/icon.svg")).text()).not.toContain("#0d0f13");
     const linked = await page
       .locator('head link[rel~="icon"], head link[rel="apple-touch-icon"]')
       .evaluateAll((elements) => elements.map((element) => element.getAttribute("href") ?? ""));

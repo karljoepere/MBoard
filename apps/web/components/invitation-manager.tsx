@@ -6,6 +6,7 @@ import { useState } from "react";
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { INVITATION_DAYS, INVITATION_HOURS } from "@/lib/invitation-rules";
 
 type Invitation = {
   id: string;
@@ -27,7 +28,8 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
         <div>
           <h2 className="text-lg font-semibold">Invitations</h2>
           <p className="mt-1 text-sm text-muted">
-            Administrator-only. The secret link is shown once; only its hash is stored.
+            Invite someone by email. The link is shown only once and expires after {INVITATION_DAYS}{" "}
+            days.
           </p>
         </div>
       </CardHeader>
@@ -36,14 +38,19 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
           className="flex flex-col gap-3 @md:flex-row @md:items-end"
           onSubmit={async (event) => {
             event.preventDefault();
+            // React clears the event's currentTarget before the request below has finished.
+            const formElement = event.currentTarget;
             setPending(true);
             setError(undefined);
             setUrl(undefined);
-            const form = new FormData(event.currentTarget);
+            const form = new FormData(formElement);
             const response = await fetch("/api/v1/invitations", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ email: String(form.get("email") ?? ""), expiresInHours: 168 })
+              body: JSON.stringify({
+                email: String(form.get("email") ?? ""),
+                expiresInHours: INVITATION_HOURS
+              })
             });
             const body = (await response.json()) as { data?: { invitationUrl: string } };
             setPending(false);
@@ -52,7 +59,7 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
               return;
             }
             setUrl(body.data.invitationUrl);
-            event.currentTarget.reset();
+            formElement.reset();
             router.refresh();
           }}
         >
@@ -61,7 +68,7 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
             <input className={fieldClassName} name="email" type="email" required />
           </label>
           <Button type="submit" disabled={pending}>
-            {pending ? "Issuing…" : "Issue 7-day invitation"}
+            {pending ? "Issuing…" : `Issue ${INVITATION_DAYS}-day invitation`}
           </Button>
         </form>
         {url ? (

@@ -71,7 +71,8 @@ const syntheticVehicle = {
   acquisitionPriceEurCents: null
 } as const;
 
-async function createVerifiedUser(email: string): Promise<string> {
+/** An account that has registered and nothing more: it can't sign in. */
+async function createUnverifiedUser(email: string): Promise<string> {
   const result = await auth.api.signUpEmail({
     body: { email, name: "Synthetic E2E User", password },
     headers: new Headers({
@@ -79,8 +80,13 @@ async function createVerifiedUser(email: string): Promise<string> {
       "x-real-ip": "192.0.2.20"
     })
   });
+  return result.user.id;
+}
+
+async function createVerifiedUser(email: string): Promise<string> {
+  const userId = await createUnverifiedUser(email);
   await database.pool.query("update users set application_access_enabled = true where id = $1", [
-    result.user.id
+    userId
   ]);
   const verificationRows = await database.pool.query<{ action_url: string }>(
     "select action_url from development_emails where recipient = $1 and purpose = 'email-verification' order by created_at desc limit 1",
@@ -96,7 +102,7 @@ async function createVerifiedUser(email: string): Promise<string> {
   );
   if (![302, 303, 307].includes(verification.status))
     throw new Error(`Verification failed for ${email}.`);
-  return result.user.id;
+  return userId;
 }
 
 /** The isolated test worker role; never the development database or the web runtime role. */
@@ -1014,13 +1020,15 @@ async function seedGalleryFixtures() {
 const m11aAccounts = (["desktop", "mobile"] as const).map((project) => ({
   email: `e2e-m11a-${project}@example.invalid`,
   adminEmail: `e2e-m11a-admin-${project}@example.invalid`,
-  passwordEmail: `e2e-m11a-password-${project}@example.invalid`
+  passwordEmail: `e2e-m11a-password-${project}@example.invalid`,
+  idleEmail: `e2e-m11a-idle-${project}@example.invalid`
 }));
 
 /**
  * M11a (settings.spec.ts): per project a member with two vehicles (the spec imports a synthetic
  * factory image for the first, then archives and deletes the second, which has a service event
- * with an expense), an administrator, and a member whose password the spec changes. Synthetic.
+ * with an expense), an administrator, a member whose password the spec changes and an account
+ * that has never signed in. Synthetic.
  */
 async function seedSettingsFixtures() {
   const garage = new GarageRepository(database.db);
@@ -1066,6 +1074,7 @@ async function seedSettingsFixtures() {
       administratorId
     ]);
     await createVerifiedUser(account.passwordEmail);
+    await createUnverifiedUser(account.idleEmail);
   }
 }
 
