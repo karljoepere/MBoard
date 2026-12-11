@@ -10,7 +10,7 @@ ROADMAP item 11 bundled the Settings pages, notifications and email, guest links
 ## Decisions (owner, 11 Dec 2026)
 
 1. **Item 11 is split.** M11a (this) and M11b (guest links). Email reminders move to M12: they need a real email provider and the hosted worker, and only development email capture exists (production is fail-closed). Two-factor sign-in moves to M12. Account deletion and raising one user's quota wait for the friends beta. There is no Appearance section: dark, English, metric, EUR and Europe/Tallinn are fixed for now.
-2. **One page per Settings section.** From 768 px (where the app's sidebar appears) `/settings` shows the section list beside Account; on phones it is a list with a grey subtitle per section, and each section is its own page with a "‹ Settings" link. Reason: the single page had become too long, above all on phones.
+2. **One page per Settings section.** From 1024 px `/settings` shows the section list beside Account (at first from 768 px, but there the app's sidebar and the list together left a section only about 288 px); below that, on phones and tablets, it is a list with a grey subtitle per section, and each section is its own page with a "‹ Settings" link. Reason: the single page had become too long, above all on phones.
 3. **Change password in Settings**, through Better Auth's own endpoint.
 4. **Export: one ZIP of everything.** No PDF report.
 5. **Permanent deletion of archived vehicles only**, with the model typed as confirmation.

@@ -1,6 +1,6 @@
 # Development progress
 
-Last status update: 2026-12-11. M0–M10b and the CI speed chore are approved and merged (M10b through PR #17, the chore through PR #18; current `main` `74fed47`); migrations up to `0018` precede this milestone. M11a — Settings: implemented on `feat/m11a-settings` with additive migration `0019` (reviewed and applied to `mboard_dev` by the owner) and the new dependency `yazl@3.3.1`; the owner's UI test passed and its seven changes are made on the same branch; awaiting owner review. Current continuation starts at `docs/HANDOFF.md`.
+Last status update: 2026-12-11. M0–M10b and the CI speed chore are approved and merged (M10b through PR #17, the chore through PR #18; current `main` `74fed47`); migrations up to `0018` precede this milestone. M11a — Settings: implemented on `feat/m11a-settings` with additive migration `0019` (reviewed and applied to `mboard_dev` by the owner) and the new dependency `yazl@3.3.1`; the owner's UI test passed and its seven changes are made on the same branch, as is the layout fix for the CI failure (two-column Settings from 1024 px); awaiting the CI run and owner review. Current continuation starts at `docs/HANDOFF.md`.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -44,6 +44,14 @@ Last status update: 2026-12-11. M0–M10b and the CI speed chore are approved an
 - Findings: the E2E seed uses about 99 of the 100 email verifications a minute that the rate limit allows, so the next milestone that seeds accounts will meet it (`docs/TESTING.md`). Left unchanged: if the invitation request fails at the network level, the form stays on "Issuing…" until a reload.
 - Verification (2026-12-11, mains power, no dev server running): `pnpm format:check`, `pnpm lint` (zero warnings), `pnpm typecheck` and `git diff --check` clean; `pnpm test:unit` 69 files / 754 tests (M11a 68 / 729); `pnpm test:integration` with `APP_BASE_URL`/`BETTER_AUTH_URL` forced to `http://127.0.0.1:3100`: every guarded upgrade check, then 16 files / 205 tests; `pnpm build` succeeded; full `pnpm test:e2e` against the production build (`PLAYWRIGHT_CHANNEL=chrome`, with review screenshots): 194 passed, 7 skipped, 3.1 min; the Settings and session specs also against the dev server: 33 passed, 1 skipped. Review screenshots refreshed in `apps/web/test-results/review-m11a-*.png`, with new `review-m11a-settings-{index,account,garage,bmw,data,admin}-1920.png`. Only the guarded `mboard_test` was reset; `mboard_dev` untouched.
 - Unverified: the tab icon in the owner's own browser (browsers cache favicons for a long time; a hard reload may be needed).
+
+### CI fix: two-column Settings from 1024 px (2026-12-11; "fix: M11a settings two-column layout from 1024 px")
+
+- Baseline: `feat/m11a-settings` at `ff4d58b` with a clean tree. CI failed on the pull request in `ui-polish.spec.ts` (tablet, "My Garage"): the "Add vehicle" button, 149.73 px wide with the Linux fonts, was wider than half of the section (144 px). No migration, no dependency; the assertion is unchanged.
+- Root cause: the section list stood beside the section from 768 px, where the app's sidebar appears too, so a section was only about 288 px wide there.
+- Implementation: `settings-shell.tsx` shows the two columns and the 960 px cap only from `lg` (1024 px); below it tablets use the phone pattern, with the section at full width (472 px at 768 px, measured locally). Each panel is still rendered once. New test in `settings.spec.ts` (desktop project) at 768, 1023 and 1024 px, including the not-found Administration page for a member. UI_SPECIFICATION and ADR-024 updated.
+- Verification (2026-12-11, mains power, no dev server running): `pnpm format:check`, `pnpm lint` (zero warnings), `pnpm typecheck` and `git diff --check` clean; `pnpm test:unit` 69 files / 754 tests; `pnpm build` succeeded with the known warning; `ui-polish.spec.ts` on tablet 5 passed; the Settings and session specs 34 passed, 2 skipped; full `pnpm test:e2e` against the production build (`PLAYWRIGHT_CHANNEL=chrome`, with review screenshots): 195 passed, 8 skipped, 3.4 min. Integration tests not run (no server code changed). Only the guarded `mboard_test` was reset; `mboard_dev` untouched.
+- Unverified: the CI run with the Linux fonts.
 
 ## Session log — 2026-12-11 / Chore — faster CI E2E (branch `chore/ci-speed`)
 

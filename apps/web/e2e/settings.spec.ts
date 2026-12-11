@@ -203,6 +203,77 @@ test("on a wide screen a section is at most 960 px wide, beside the list", async
   }
 });
 
+test("the section list stands beside a section only from 1024 px", async ({ page }, testInfo) => {
+  test.skip(isMobile(testInfo), "The widths between the phone and the desktop layout.");
+  const list = page.getByRole("navigation", { name: "Settings", exact: true });
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  const back = page.getByRole("main").getByRole("link", { name: "Settings", exact: true });
+  const column = page.getByTestId("settings-section");
+  const box = async (locator: Locator) => {
+    const measured = await locator.boundingBox();
+    if (!measured) throw new Error("The element has no size.");
+    return measured;
+  };
+
+  for (const width of [768, 1023, 1024]) {
+    const twoColumns = width >= 1024;
+    await page.setViewportSize({ width, height: 900 });
+
+    await openPage(page, "/settings");
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    await expect(list).toBeVisible({ visible: !twoColumns });
+    await expect(sections).toBeVisible({ visible: twoColumns });
+    await expect(column).toBeVisible({ visible: twoColumns });
+    // Each panel is in the document once, shown or not.
+    await expect(column).toHaveCount(1);
+    if (twoColumns)
+      await expect(sections.getByRole("link", { name: "Account" })).toHaveAttribute(
+        "aria-current",
+        "page"
+      );
+    else
+      await expect(list.getByRole("link")).toHaveText([
+        /^Account\s*Password, sessions$/,
+        /^My Garage\s*2 vehicles$/,
+        /^BMW CarData\s*Not set up$/,
+        /^Data & storage\s*Less than 1 MB used$/
+      ]);
+    await expectNoHorizontalOverflow(page, `${width}px /settings`);
+
+    for (const [path, title] of SECTIONS) {
+      const label = `${width}px ${path}`;
+      await openPage(page, path);
+      await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+      await expect(back).toBeVisible({ visible: !twoColumns });
+      await expect(sections).toBeVisible({ visible: twoColumns });
+      await expect(column).toHaveCount(1);
+      const section = await box(column);
+      // The page header spans all the width that a page has.
+      const header = await box(page.getByRole("main").locator("header").first());
+      if (twoColumns) {
+        const nav = await box(sections);
+        expect(section.x, label).toBeGreaterThan(nav.x + nav.width);
+        expect(section.y, label).toBe(nav.y);
+      } else {
+        expect(section.x, label).toBe(header.x);
+        expect(section.width, label).toBe(header.width);
+      }
+      if (width === 768) expect(section.width, label).toBeGreaterThanOrEqual(400);
+      await expectNoHorizontalOverflow(page, label);
+    }
+
+    const admin = await page.goto("/settings/admin");
+    expect(admin?.status(), `${width}px /settings/admin`).toBe(404);
+  }
+
+  // The link back leads to the list.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await openPage(page, "/settings/garage");
+  await back.click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(list).toBeVisible();
+});
+
 /** Kilometres, Measured at and Add reading: inside their card, and nothing cut off. */
 async function odometerControls(card: Locator, label: string) {
   const frame = await card.boundingBox();

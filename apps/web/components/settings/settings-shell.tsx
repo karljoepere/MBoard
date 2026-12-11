@@ -30,10 +30,12 @@ const ICONS: Record<SettingsSectionKey, LucideIcon> = {
 type Role = "member" | "administrator";
 
 /**
- * From the `md` breakpoint (where the app's sidebar appears) the section list stands beside the
- * section; on phones each section is its own page with a link back to the list. The content
- * column is a container, because beside both lists it is narrower than the viewport suggests, and
- * at most 960 px wide, because the cards look empty when they stretch across a large screen.
+ * From the `lg` breakpoint (1024 px) the section list stands beside the section; below it each
+ * section is its own page with a link back to the list. The list doesn't appear together with the
+ * app's sidebar at `md`, because the two would leave the section only about 288 px at 768 px. The
+ * content column is a container, because beside the lists it is narrower than the viewport
+ * suggests, and at most 960 px wide, because the cards look empty when they stretch across a large
+ * screen.
  */
 function SettingsColumns({
   current,
@@ -45,8 +47,8 @@ function SettingsColumns({
   children: ReactNode;
 }) {
   return (
-    <div className="md:grid md:grid-cols-[10.5rem_minmax(0,1fr)] md:items-start md:gap-4 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
-      <nav aria-label="Settings sections" className="hidden md:block">
+    <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start lg:gap-8">
+      <nav aria-label="Settings sections" className="hidden lg:block">
         <ul className="space-y-1">
           {settingsSections(role).map(({ key, href, label }) => {
             const Icon = ICONS[key];
@@ -70,7 +72,7 @@ function SettingsColumns({
           })}
         </ul>
       </nav>
-      <div className="@container min-w-0 max-w-[960px]" data-testid="settings-section">
+      <div className="@container min-w-0 lg:max-w-[960px]" data-testid="settings-section">
         {children}
       </div>
     </div>
@@ -92,7 +94,7 @@ export function SettingsSectionPage({
     <>
       <Link
         href="/settings"
-        className="mb-2 inline-flex min-h-11 items-center gap-1 rounded-lg pr-2 text-sm font-semibold text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+        className="mb-2 inline-flex min-h-11 items-center gap-1 rounded-lg pr-2 text-sm font-semibold text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
       >
         <ChevronLeft className="size-4" aria-hidden="true" />
         Settings
@@ -106,8 +108,8 @@ export function SettingsSectionPage({
 }
 
 /**
- * `/settings`: the section list on phones; the list with the Account section beside it from `md`.
- * The Account section is rendered once and hidden below the breakpoint.
+ * `/settings`: the section list on phones and tablets; the list with the Account section beside it
+ * from `lg`. The Account section is rendered once and hidden below the breakpoint.
  */
 export function SettingsIndexPage({
   role,
@@ -121,7 +123,7 @@ export function SettingsIndexPage({
   return (
     <>
       <PageHeader title="Settings" />
-      <nav aria-label="Settings" className="md:hidden">
+      <nav aria-label="Settings" className="lg:hidden">
         <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/80 shadow-card">
           {settingsSections(role).map(({ key, href, label }) => {
             const Icon = ICONS[key];
@@ -143,7 +145,7 @@ export function SettingsIndexPage({
           })}
         </ul>
       </nav>
-      <div className="hidden md:block">
+      <div className="hidden lg:block">
         <SettingsColumns current="account" role={role}>
           {children}
         </SettingsColumns>

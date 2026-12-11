@@ -231,6 +231,8 @@ M11a is implemented on `feat/m11a-settings` (from `74fed47`) as `feat: M11a sett
 
 Follow-up after the owner's UI test of 11 Dec 2026 (`fix: M11a follow-up after owner test`; no migration, no dependency): section cards at most 960 px wide; transparent tab icons (the app icons keep the dark tile); the stale-session message in the muted colour; session names such as "Chrome on Windows" (`clientLabel` in `packages/domain/src/client-label.ts`, display only); Administration wording; the invitation form, which read `event.currentTarget` after its request, when React has already cleared it; and "Total approximate" in `csv/service-history.csv`. The invitation lifetime is now one constant (`apps/web/lib/invitation-rules.ts`).
 
+CI fix of 11 Dec 2026 (`fix: M11a settings two-column layout from 1024 px`): the section list stands beside a section only from 1024 px; tablets below that use the phone pattern.
+
 ## K. Remaining roadmap
 
 - M4: real/mock Overview and freshness presentation (merged).
