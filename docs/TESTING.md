@@ -236,11 +236,22 @@ Local measurements (11 Dec 2026, installed Chrome, mains power). "Two CPUs" pins
 | Production server, two CPUs, 2 workers | 171 passed, 6 skipped, 4.9 min | 8.6 s |
 | Dev server, 2 workers (the local default, unchanged) | 171 passed, 6 skipped, 6.2 min; warm-up 16.4 s | 11.8 s |
 
-With two CPUs a second worker saved about 6 % and nearly doubled test durations, so CI keeps one worker.
+With two CPUs a second worker saved about 6 % and nearly doubled test durations.
 
 The E2E step has its own time limit, and when it fails the Playwright HTML report, traces and failure screenshots are kept as a workflow artifact for 7 days. All of that is synthetic test data.
 
-CI durations are not recorded yet: the measuring run is the push of `3822c0e`, and its results have to be read on GitHub (the implementing session had no access to them). The E2E step limit of 20 min is therefore provisional; set it to about twice the measured time. The last run before the change took about 26 min for E2E and 30 min in total (owner-reported).
+CI measurements (owner-supplied; the implementing session could not read the private repository's runs). Baseline: the last `main` run before the change, 48036326267. New: run 48677272564 on `3822c0e`, all green, which ran the suite once with one worker and twice more with two:
+
+| CI run | E2E step | Playwright |
+|---|---|---|
+| Baseline, `next dev`, 1 worker | 21.3 min | not recorded |
+| Production build, 1 worker (the setting kept) | 5.5 min | 171 passed, 6 skipped, 5.2 min |
+| Production build, 2 workers, first | 5.0 min | 171 passed, 6 skipped, 4.9 min |
+| Production build, 2 workers, second | 4.9 min | 171 passed, 6 skipped, 4.7 min |
+
+Other steps of run 48677272564, in minutes: install dependencies 0.1, PostgreSQL 0.4, format 0.1, lint 0.2, typecheck 0.4, unit tests 0.2 (696 passed), integration tests 0.4 (178 passed), build 0.6, Playwright install 0.3. The run took 18.7 min including the two extra E2E runs, so about 9 min without them, against about 25 min for the baseline (21.3 min plus about 4 min of other steps).
+
+Owner decisions: CI keeps one worker (two were stable but save only about 0.5 min, not worth the flake risk); no sharding (the step is well under 12 min); the E2E step limit is 12 min and the job limit stays at 45 min.
 
 Production-mode findings, for M12 (none is a defect that only appears in production):
 

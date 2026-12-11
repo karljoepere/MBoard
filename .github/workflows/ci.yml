@@ -70,7 +70,7 @@ jobs:
       # In CI, Playwright starts the build made above (`pnpm start:test`); see docs/TESTING.md.
       - name: Run browser E2E tests
         id: e2e
-        timeout-minutes: 20
+        timeout-minutes: 12
         run: pnpm test:e2e
 
       - name: Upload Playwright report

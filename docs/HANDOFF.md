@@ -29,7 +29,7 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M9 — Modifications | Approved and merged through [PR #15](https://github.com/karljoepere/MBoard/pull/15) (feature `321fb94`, owner UI follow-up `c651f0e`, handoff `c42ff17`); migration `0015` applied to `mboard_dev` by the owner | `ff0d653` |
 | M10a — Factory Specification and BMW vehicle image | Merged through [PR #16](https://github.com/karljoepere/MBoard/pull/16) (feature, hero sizing/position follow-ups, CI test fixes); applying migration `0016` to `mboard_dev` is the owner's step (not verified by the agent) | Current `main` `6ba13b1` |
 | M10b — Gallery (photos and albums) | Merged through [PR #17](https://github.com/karljoepere/MBoard/pull/17); the owner applied `0017` to `mboard_dev`; applying `0018` is the owner's step (not verified by the agent) | Current `main` `962d44d` |
-| Chore — faster CI E2E | On `chore/ci-speed` from `962d44d`: CI runs E2E against the production build; awaiting CI timings and owner review | See `docs/PROGRESS.md` |
+| Chore — faster CI E2E | On `chore/ci-speed` from `962d44d`: CI runs E2E against the production build (E2E step 21.3 → 5.5 min, all green); PR pending | See `docs/PROGRESS.md` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 

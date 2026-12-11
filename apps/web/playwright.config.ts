@@ -51,8 +51,8 @@ export default defineConfig({
   // response took twice as long (Overview median 0.99 s vs 0.49 s) and the longest flows needed
   // 22–25 s of their 30 s budget instead of 10–13 s. On a throttled CPU (battery saver) four
   // workers failed 14 of 27 Maintenance/History tests. The four-connection test pool remains the
-  // upper bound. CI runs one worker: its runner has two cores for the browser and the server, and
-  // on two cores a second worker saved only 6 % (4.9 vs 5.2 min) while tests took twice as long.
+  // upper bound. CI runs one worker: measured there, a second saved only about 0.5 min of 5.5 min,
+  // not worth the risk of flaky tests.
   workers: process.env.CI ? 1 : 2,
   use: {
     baseURL: testBaseUrl,
