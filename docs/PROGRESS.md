@@ -1,6 +1,6 @@
 # Development progress
 
-Last status update: 2026-12-07. M0–M9 are approved and merged (M5a through PR #7, M5b through PR #8, M5c through PR #9, M5d through PR #10, M6 through PR #11, the test-infrastructure chore through PR #12, M7 through PR #13, M8 through PR #14, M9 through PR #15, M10a through PR #16; current `main` `6ba13b1`). M10b — Gallery (photos and albums): implemented on `feat/m10b-gallery` with additive migration `0017` (applied to `mboard_dev` by the owner) and the new dependency `exif-reader@2.0.3`; the owner UI test follow-up of 8 Dec 2026 (viewer background, photo location) adds additive migration `0018` (not applied to `mboard_dev`; the owner applies it after reviewing the pushed SHA); awaiting owner review. Current continuation starts at `docs/HANDOFF.md`.
+Last status update: 2026-12-07. M0–M9 are approved and merged (M5a through PR #7, M5b through PR #8, M5c through PR #9, M5d through PR #10, M6 through PR #11, the test-infrastructure chore through PR #12, M7 through PR #13, M8 through PR #14, M9 through PR #15, M10a through PR #16; current `main` `6ba13b1`). M10b — Gallery (photos and albums): implemented on `feat/m10b-gallery` with additive migration `0017` (applied to `mboard_dev` by the owner) and the new dependency `exif-reader@2.0.3`; the owner UI test follow-up of 8 Dec 2026 (viewer background, photo location) adds additive migration `0018` (not applied to `mboard_dev`; the owner applies it after reviewing the pushed SHA); awaiting owner review. M10b has since merged through PR #17 (`main` `962d44d`); the CI speed chore is on `chore/ci-speed`. Current continuation starts at `docs/HANDOFF.md`.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -24,6 +24,15 @@ Last status update: 2026-12-07. M0–M9 are approved and merged (M5a through PR 
 - [ ] 11 Settings, sharing, reminders, exports, PWA.
 - [ ] 12 Hardening, deployment and owner pilot.
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-11 / Chore — faster CI E2E (branch `chore/ci-speed`)
+
+- Baseline: `main` at `962d44d` (merge of PR #17, M10b) with a clean tree and no existing `chore/ci-speed`; created the branch. Acceptance criteria (owner prompt of 8 Dec 2026): CI E2E against the existing production build, local runs unchanged, tightened CI time limits, an E2E step limit, a failure-only report artifact, sharding only if the step still takes more than 12 min. No app, schema or dependency change.
+- Implementation (`93755d6`): `pnpm start:test` in `apps/web`; `playwright.config.ts` uses it when `CI` is set or `MBOARD_E2E_SERVER=production`; CI limits 90 s → 30 s per test and 15 s → 10 s per expectation; HTML reporter in CI; `ci.yml` E2E step limit and 7-day report artifact. The build is made once; `docs/TESTING.md` says why that is safe.
+- Temporary (`3822c0e`): the workflow normally runs only for `main` and pull requests, so a push trigger for `chore/ci-speed` and two extra two-worker E2E steps were added to measure on the real runner. Removed again in the next commit, after that run had started.
+- Verification: `pnpm format:check`, `pnpm lint` (zero warnings) and `pnpm typecheck` clean; `pnpm build` succeeded with the known place-list warning; E2E results in `docs/TESTING.md`. The unchanged local dev-server path: 171 passed, 6 skipped, 6.2 min.
+- CI result (owner-supplied, run 48677272564 on `3822c0e`, all green): E2E step 5.5 min with one worker, 5.0 and 4.9 min with two, 171 passed and 6 skipped each time; the last `main` run took 21.3 min. The 30 s / 10 s limits held. Owner decisions: one worker, no sharding, E2E step limit 12 min (was a provisional 20), job limit stays at 45 min. Details in `docs/TESTING.md`. Awaiting owner review; no PR opened.
+- Migration/data impact: none; only the guarded `mboard_test` reset ran.
 
 ## Session log — 2026-12-07 / Milestone 10b — Gallery (branch `feat/m10b-gallery`)
 
