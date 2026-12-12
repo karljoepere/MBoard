@@ -378,6 +378,34 @@ describe("buildGuestView", () => {
       ])
     );
     expect(built.maintenance?.items).toHaveLength(2);
+    // Issues come before tasks; each group keeps the priority order.
+    const items = (kind: "issue" | "task", priority: "high" | "medium" | "low", title: string) => ({
+      ...snapshot.actionItems[0]!,
+      id: title,
+      kind,
+      priority,
+      status: "open" as const,
+      title
+    });
+    const mixed = buildGuestView(
+      {
+        ...snapshot,
+        actionItems: [
+          items("task", "high", "Task high"),
+          items("issue", "low", "Issue low"),
+          items("task", "low", "Task low"),
+          items("issue", "high", "Issue high")
+        ]
+      },
+      every(true),
+      expiresAt
+    );
+    expect(mixed.maintenance?.items.map(({ title }) => title)).toEqual([
+      "Issue high",
+      "Issue low",
+      "Task high",
+      "Task low"
+    ]);
     expect(built.modifications?.removed.map(({ name }) => name)).toEqual(["Old intake"]);
     expect(built.wheelsTires?.sets.map(({ name, status }) => [name, status])).toEqual([
       ["Synthetic Summer", "on_car"],

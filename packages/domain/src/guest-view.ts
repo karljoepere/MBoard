@@ -385,15 +385,16 @@ export function buildGuestView(
       services: schedules
         .filter(({ schedule }) => schedule.active)
         .map(({ name, evaluation }) => ({ name, evaluation: guestEvaluation(evaluation) })),
-      items: sortActionItems(
-        snapshot.actionItems.filter(({ status }) => status !== "completed")
-      ).map((item) => ({
-        kind: item.kind,
-        title: item.title,
-        priority: item.priority,
-        inProgress: item.status === "in_progress",
-        description: item.notes
-      }))
+      // Issues first, then tasks, each in the owner's priority order (M11b follow-up).
+      items: sortActionItems(snapshot.actionItems.filter(({ status }) => status !== "completed"))
+        .sort((a, b) => Number(a.kind === "task") - Number(b.kind === "task"))
+        .map((item) => ({
+          kind: item.kind,
+          title: item.title,
+          priority: item.priority,
+          inProgress: item.status === "in_progress",
+          description: item.notes
+        }))
     };
   }
 

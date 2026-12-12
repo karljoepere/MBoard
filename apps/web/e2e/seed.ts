@@ -1087,7 +1087,8 @@ const m11bAccounts = (["desktop", "mobile"] as const).map((project) => ({
 /**
  * M11b (guest-links.spec.ts): one owner per project with a car that has something in every
  * section of the guest page (24 own service events and a previous owner's, so that "Show all" is
- * needed), amounts that a guest must never see, a second car, and a link that expired a day ago
+ * needed; two schedules, four open issues and tasks and three installed modifications, so that
+ * the card grids have two columns), amounts that a guest must never see, a second car, and a link that expired a day ago
  * whose secret the spec knows. Synthetic.
  */
 async function seedGuestFixtures() {
@@ -1122,6 +1123,16 @@ async function seedGuestFixtures() {
       baselineKm: 80_000
     });
     if (!schedule.ok) throw new Error("Synthetic M11b schedule could not be created.");
+    // M11b follow-up: a dual interval whose time dimension is overdue decides the card's line.
+    const dual = await maintenance.createSchedule(...scope, {
+      type: { kind: "catalogue", key: "brake_fluid" },
+      intervalKm: 20_000,
+      intervalMonths: 12,
+      notes: null,
+      baselineOn: "2025-09-23",
+      baselineKm: 68_500
+    });
+    if (!dual.ok) throw new Error("Synthetic M11b schedule could not be created.");
     const base = {
       ownershipScope: "owner",
       occurredOnLatest: null,
@@ -1187,6 +1198,34 @@ async function seedGuestFixtures() {
       });
       if (!item.ok) throw new Error("Synthetic M11b action item could not be created.");
     }
+    // M11b follow-up: issues before tasks (even a high-priority task), and a long description.
+    for (const [kind, priority, title, notes] of [
+      ["task", "high", "Synthetic detailing", "Synthetic short task note"],
+      ["task", "low", "Synthetic wheel alignment", null],
+      [
+        "issue",
+        "medium",
+        "Synthetic oil leak",
+        Array.from(
+          { length: 8 },
+          (_, index) =>
+            `Synthetic leak sentence ${index + 1} describes where the oil collects after a drive.`
+        ).join(" ") + " Synthetic final words."
+      ]
+    ] as const) {
+      const item = await maintenance.createActionItem(...scope, {
+        kind,
+        title,
+        status: "open",
+        priority,
+        deadlineOn: null,
+        estimatedCostCents: null,
+        notes,
+        resolvedByEventId: null,
+        idempotencyKey: randomUUID()
+      });
+      if (!item.ok) throw new Error("Synthetic M11b action item could not be created.");
+    }
     const modification = await new ModificationRepository(database.db).create(...scope, {
       name: "Synthetic exhaust",
       category: "exhaust",
@@ -1203,6 +1242,39 @@ async function seedGuestFixtures() {
       idempotencyKey: randomUUID()
     });
     if (!modification.ok) throw new Error("Synthetic M11b modification could not be created.");
+    // M11b follow-up: "Original part kept" only for Yes; one card in the grid has long notes.
+    for (const [name, category, originalPartKept, fittedBeforeOwnership, notes] of [
+      [
+        "Synthetic coilovers",
+        "suspension",
+        false,
+        false,
+        Array.from(
+          { length: 6 },
+          (_, index) => `Synthetic setup line ${index + 1} with ride height and damping notes.`
+        ).join("\n")
+      ],
+      ["Synthetic intake", "intake_engine", null, true, null]
+    ] as const) {
+      const created = await new ModificationRepository(database.db).create(...scope, {
+        name,
+        category,
+        brand: "Synthetic",
+        partNumber: null,
+        url: null,
+        notes,
+        status: "installed",
+        fittedBeforeOwnership,
+        installed: fittedBeforeOwnership
+          ? { on: null, precision: null, km: null, kmPrecision: null }
+          : { on: "2025-06-10", precision: "exact", km: 72_000, kmPrecision: "exact" },
+        removed: { on: null, precision: null, km: null, kmPrecision: null },
+        originalPartKept,
+        customFields: [],
+        idempotencyKey: randomUUID()
+      });
+      if (!created.ok) throw new Error("Synthetic M11b modification could not be created.");
+    }
     const size = { widthMm: 245, aspectRatio: 35, rimDiameterIn: 19, marking: null };
     const spec = { diameterIn: 19, widthIn: 9, offsetMm: 30 };
     const wheels = await tires.createWheelSet(...scope, {

@@ -167,7 +167,6 @@ function NewLinkForm({
           className={fieldClassName}
           name="name"
           maxLength={GUEST_LINK_NAME_MAX}
-          placeholder="Buyer – Martin"
           autoComplete="off"
           required
         />

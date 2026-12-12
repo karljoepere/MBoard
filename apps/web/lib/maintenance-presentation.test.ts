@@ -12,8 +12,10 @@ import {
   formatKmWithPrecision,
   historyFiltersLabel,
   intervalText,
+  lastPerformedShortText,
   lastPerformedText,
   previousOwnersHeading,
+  primaryDueLine,
   progressText,
   recordedCostsLine
 } from "./maintenance-presentation";
@@ -112,6 +114,60 @@ describe("maintenance presentation", () => {
         kmApproximate: false
       })
     ).toBe("31 Jan 2026 at 20,000 km · service event");
+  });
+
+  it("picks the one line that decides the status (guest page, M11b follow-up)", () => {
+    // Both remaining: time is further through its interval (4 of 12 months vs 1,000 of 6,000 km).
+    expect(primaryDueLine(evaluate(21_000, "2026-06-01"))).toBe(
+      "Next by 31 Jan 2027 · 244 days remaining"
+    );
+    // Distance approaching beats time ok.
+    expect(primaryDueLine(evaluate(25_500, "2026-06-01"))).toBe(
+      "Next at 26,000 km · 500 km remaining"
+    );
+    // Time overdue beats distance remaining.
+    expect(primaryDueLine(evaluate(22_000, "2027-02-10"))).toBe(
+      "Next by 31 Jan 2027 · 10 days overdue"
+    );
+    // Both overdue: the larger elapsed fraction (km 200 % vs time ≈ 103 %).
+    expect(primaryDueLine(evaluate(32_000, "2027-02-10"))).toBe(
+      "Next at 26,000 km · 6,000 km overdue"
+    );
+    // One known dimension decides; with none known the first line stays.
+    expect(primaryDueLine(evaluate(19_500, "2026-06-01"))).toBe(
+      "Next by 31 Jan 2027 · 244 days remaining"
+    );
+    const unknown = evaluateDueStatus({
+      schedule: { intervalKm: 6_000, intervalMonths: null, baselineOn: null, baselineKm: null },
+      performed: [],
+      currentKm: 10_000,
+      today: "2026-06-01"
+    });
+    expect(primaryDueLine(unknown)).toBe(dueDetailLines(unknown)[0]);
+  });
+
+  it("shortens the last-performed line for the guest page", () => {
+    expect(lastPerformedShortText(null)).toBe("Last: never recorded");
+    expect(
+      lastPerformedShortText({
+        source: "event",
+        eventId: "e",
+        date: "2025-09-23",
+        dateLatest: null,
+        km: 68_500,
+        kmApproximate: true
+      })
+    ).toBe("Last: 23 Sept 2025 · ≈68,500 km");
+    expect(
+      lastPerformedShortText({
+        source: "baseline",
+        eventId: null,
+        date: null,
+        dateLatest: null,
+        km: 9_000,
+        kmApproximate: false
+      })
+    ).toBe("Last: 9,000 km · user-entered baseline");
   });
 
   it("reports recorded costs with unknown counts and never claims ownership totals", () => {

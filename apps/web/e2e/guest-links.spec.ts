@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +20,8 @@ import {
 import {
   LONG_FLOW_TIMEOUT,
   accountEmail,
+  columnCount,
+  expectFlowingColumns,
   openPage,
   reloadPage,
   reviewScreenshot,
@@ -214,6 +217,91 @@ test("an expired link shows the neutral page and can be removed from the list", 
   await checkWidths(page, testInfo, "sharing-empty");
 });
 
+/**
+ * M11b follow-up: the maintenance, issue and modification cards in two columns at desktop width
+ * and one at phone widths; the deciding due line; issues before tasks; "More" only for text that
+ * overflows its two lines; "Original part kept" only for Yes; flowing factory fact groups.
+ */
+async function expectGuestCards(guest: Page, testInfo: TestInfo) {
+  const services = section(guest, "maintenance").getByTestId("guest-service");
+  const items = section(guest, "maintenance").getByTestId("guest-action-item");
+  const modifications = section(guest, "modifications").getByTestId("guest-modification");
+  const factGroups = section(guest, "factory").getByTestId("guest-fact-group");
+  await expect(services).toHaveCount(2);
+  await expect(items).toHaveCount(4);
+  await expect(modifications).toHaveCount(3);
+
+  // Overdue first; one main line, the overdue time dimension of the dual interval.
+  const brakeFluid = services.first();
+  await expect(brakeFluid).toContainText("Brake fluid");
+  await expect(brakeFluid.getByTestId("due-status")).toContainText("Overdue");
+  await expect(brakeFluid.getByRole("progressbar")).toBeVisible();
+  await expect(brakeFluid.getByTestId("guest-service-main")).toHaveText(
+    /^Next by 23 Sept? 2026 · [\d,]+ days? overdue$/
+  );
+  await expect(brakeFluid).not.toContainText("Next at 88,500 km");
+  await expect(brakeFluid).toContainText(/Last: 23 Sept? 2025 · 68,500 km · user-entered baseline/);
+
+  // Issues first, then tasks, each by priority.
+  const titles = await items.evaluateAll((cards) =>
+    cards.map((card) => card.querySelector("p")?.textContent ?? "")
+  );
+  expect(titles).toEqual([
+    "Synthetic brake squeal",
+    "Synthetic oil leak",
+    "Synthetic detailing",
+    "Synthetic wheel alignment"
+  ]);
+
+  // Only "Synthetic exhaust" kept its original part.
+  await expect(modifications.filter({ hasText: "Original part kept" })).toHaveCount(1);
+  await expect(
+    modifications.filter({ hasText: "Synthetic exhaust" }).getByText("Original part kept")
+  ).toBeVisible();
+  await expect(
+    modifications.filter({ hasText: "Synthetic intake" }).getByText("Fitted before ownership")
+  ).toBeVisible();
+
+  const desktop = !isMobile(testInfo);
+  for (const cards of [services, items, modifications])
+    expect(await columnCount(cards)).toBe(desktop ? 2 : 1);
+  await expectFlowingColumns(factGroups, desktop ? 2 : 1);
+  await expectClamped(guest);
+
+  const original = guest.viewportSize();
+  if (!original) return;
+  await guest.setViewportSize({ width: 320, height: original.height });
+  for (const cards of [services, items, modifications]) expect(await columnCount(cards)).toBe(1);
+  await expectFlowingColumns(factGroups, 1);
+  await expectNoHorizontalOverflow(guest, "320px guest cards");
+  await expectClamped(guest);
+  await guest.setViewportSize(original);
+}
+
+/** "More" expands a long description in place and "Less" clamps it again; short text has none. */
+async function expectClamped(guest: Page) {
+  const items = section(guest, "maintenance").getByTestId("guest-action-item");
+  const short = items.filter({ hasText: "Synthetic brake squeal" });
+  await expect(short.getByTestId("clamped-text")).toHaveText("Synthetic issue description");
+  await expect(short.getByRole("button")).toHaveCount(0);
+  const long = items.filter({ hasText: "Synthetic oil leak" });
+  const text = long.getByTestId("clamped-text");
+  const more = long.getByRole("button", { name: "More" });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  const fits = () => text.evaluate((element) => element.scrollHeight <= element.clientHeight);
+  expect(await fits()).toBe(false);
+  await more.focus();
+  await guest.keyboard.press("Enter");
+  const less = long.getByRole("button", { name: "Less" });
+  await expect(less).toHaveAttribute("aria-expanded", "true");
+  await expect(less).toBeFocused();
+  expect(await fits()).toBe(true);
+  await expect(text).toContainText("Synthetic final words.");
+  await guest.keyboard.press("Space");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(await fits()).toBe(false);
+}
+
 test("the owner creates a link with the defaults and sees it once", async ({ page }, testInfo) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await openSharing(page);
@@ -247,6 +335,8 @@ test("the owner creates a link with the defaults and sees it once", async ({ pag
   await expect(dialog.getByRole("radio", { name: "7 days" })).toBeChecked();
   await expect(dialog.getByText("(never the purchase price)")).toBeVisible();
   await expect(dialog.getByText("May show your name, address or personal ID code.")).toBeVisible();
+  // M11b follow-up: no example placeholder; the label is enough.
+  await expect(dialog.getByLabel("Name")).not.toHaveAttribute("placeholder");
   // The name is required.
   await dialog.getByRole("button", { name: "Create link" }).click();
   await expect(dialog).toBeVisible();
@@ -318,18 +408,18 @@ test("a buyer sees the car without costs, documents or photos", async ({
     "Factory specification"
   ]);
 
-  // Twenty events, then all of them.
+  // Ten events (M11b follow-up; was twenty), then all of them.
   const history = section(guest, "history");
   const events = history.locator("ol").first().getByTestId("guest-event");
   await expect(events).toHaveCount(24);
-  await expect(events.filter({ visible: true })).toHaveCount(20);
+  await expect(events.filter({ visible: true })).toHaveCount(10);
   await expect(events.first()).toContainText("Synthetic oil service");
   await expect(events.first()).toContainText("≈84,000 km");
   await expect(events.first()).toContainText("Synthetic note for the buyer");
   await checkWidths(guest, testInfo, "guest-defaults");
   await guest.getByRole("button", { name: "Show all 24" }).press("Enter");
   await expect(events.filter({ visible: true })).toHaveCount(24);
-  expect(await guest.evaluate(() => document.activeElement?.getAttribute("data-entry"))).toBe("20");
+  expect(await guest.evaluate(() => document.activeElement?.getAttribute("data-entry"))).toBe("10");
   const previous = history.getByText("Previous owners · 1 known job");
   await expect(history.getByText("Synthetic earlier inspection")).toBeHidden();
   await previous.click();
@@ -341,6 +431,7 @@ test("a buyer sees the car without costs, documents or photos", async ({
   await expect(section(guest, "modifications")).toContainText("Synthetic exhaust");
   await expect(section(guest, "tires")).toContainText("On car");
   await expect(section(guest, "factory")).toContainText(VIN);
+  await expectGuestCards(guest, testInfo);
 
   // Nothing the link leaves out is anywhere in the page, its data included.
   await expect(section(guest, "spending")).toHaveCount(0);
@@ -502,4 +593,76 @@ test("revoking a link closes the guest's open page at once", async ({
   await page.getByRole("button", { name: "Remove from list" }).click();
   await expect(link).toHaveCount(0);
   await expect(row(page, "Buyer – Martin")).toContainText("Active");
+});
+
+test("wheels & tires use one column per set, up to three", async ({ page, browser }, testInfo) => {
+  test.setTimeout(LONG_FLOW_TIMEOUT);
+  // M11b follow-up: never more columns than sets; two from 640 px, three from 1024 px.
+  const context = await freshContext(browser);
+  const guest = await context.newPage();
+  await openPage(guest, links.defaults ?? "");
+  const cards = section(guest, "tires").getByTestId("guest-tire-set");
+  const grid = section(guest, "tires").getByTestId("guest-tire-grid");
+  const original = guest.viewportSize();
+  if (!original) throw new Error("The project has no viewport size.");
+  const columnsAt = async (width: number) => {
+    await guest.setViewportSize({ width, height: original.height });
+    await expectNoHorizontalOverflow(guest, `${width}px tires`);
+    return columnCount(cards);
+  };
+
+  // One set fills the row.
+  await expect(cards).toHaveCount(1);
+  const [cardWidth, gridWidth] = await Promise.all([
+    cards.first().evaluate((element) => element.getBoundingClientRect().width),
+    grid.evaluate((element) => element.getBoundingClientRect().width)
+  ]);
+  expect(Math.abs(cardWidth - gridWidth)).toBeLessThanOrEqual(1);
+
+  const vehicles = (await (await page.request.get("/api/v1/vehicles")).json()) as {
+    data: Array<{ id: string; model: string }>;
+  };
+  const car = vehicles.data.find(({ model }) => model === CAR);
+  const size = { widthMm: 225, aspectRatio: 40, rimDiameterIn: 18, marking: null };
+  const addSet = async (model: string) => {
+    const response = await page.request.post(`/api/v1/vehicles/${car?.id}/tire-sets`, {
+      headers: { origin: new URL(guest.url()).origin },
+      data: {
+        brand: "Synthetic",
+        model,
+        type: "winter_friction",
+        front: size,
+        rear: size,
+        wheelSetId: null,
+        distanceBefore: { kind: "new", km: null },
+        notes: null,
+        idempotencyKey: randomUUID()
+      }
+    });
+    expect(response.ok(), model).toBe(true);
+    await reloadPage(guest);
+  };
+
+  const expected = isMobile(testInfo)
+    ? // Phones: one column at every width below 640 px.
+      [
+        { width: 390, columns: [1, 1, 1] },
+        { width: 320, columns: [1, 1, 1] }
+      ]
+    : [
+        { width: 1280, columns: [1, 2, 3] },
+        { width: 1024, columns: [1, 2, 3] },
+        { width: 768, columns: [1, 2, 2] }
+      ];
+  for (const [step, model] of [null, "Winter A", "Winter B"].entries()) {
+    if (model) await addSet(model);
+    await expect(cards).toHaveCount(step + 1);
+    for (const { width, columns } of expected)
+      expect(await columnsAt(width), `${step + 1} sets at ${width}px`).toBe(columns[step]);
+  }
+  // The set on the car stays first.
+  await expect(cards.first()).toContainText("On car");
+  await reviewScreenshot(guest, `m11b-guest-tires-${testInfo.project.name}`);
+  await guest.setViewportSize(original);
+  await context.close();
 });

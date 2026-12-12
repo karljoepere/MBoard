@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import type { Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
 export const e2ePassword = "E2E-synthetic-password-123";
@@ -237,4 +237,71 @@ export async function expectPageActionRow(page: Page, testInfo: TestInfo, names:
   await page.setViewportSize({ width: 320, height: 720 });
   await expectEqualColumns("320px");
   if (original) await page.setViewportSize(original);
+}
+
+/** The number of card columns: distinct left edges of the visible cards (M11b follow-up). */
+export async function columnCount(cards: Locator): Promise<number> {
+  const lefts = await cards.evaluateAll((elements) =>
+    elements
+      .map((element) => element.getBoundingClientRect())
+      .filter((box) => box.width > 0 && box.height > 0)
+      .map((box) => Math.round(box.left))
+  );
+  return new Set(lefts).size;
+}
+
+/**
+ * Cards in flowing columns (the factory fact groups, M11b follow-up): `columns` distinct left
+ * edges; every card ends at its own content (a card stretched to a taller neighbour's row would
+ * hold empty space inside it); and in each column every card starts at most one gap below the
+ * card above it. The gap is measured between the columns, so no font-dependent constant is
+ * assumed.
+ */
+export async function expectFlowingColumns(cards: Locator, columns: number): Promise<void> {
+  const boxes = await cards.evaluateAll((elements) =>
+    elements.map((element) => {
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const contentBottom = Math.max(
+        ...[...element.children].map((child) => child.getBoundingClientRect().bottom)
+      );
+      return {
+        left: Math.round(box.left),
+        right: box.right,
+        top: box.top,
+        bottom: box.bottom,
+        // Space between the last child and the card's padding edge.
+        slack:
+          box.bottom -
+          parseFloat(style.borderBottomWidth) -
+          parseFloat(style.paddingBottom) -
+          contentBottom
+      };
+    })
+  );
+  for (const { slack } of boxes) expect(slack, "empty space inside a card").toBeLessThanOrEqual(1);
+  const byColumn = new Map<number, typeof boxes>();
+  for (const box of boxes) byColumn.set(box.left, [...(byColumn.get(box.left) ?? []), box]);
+  expect(byColumn.size, "columns").toBe(columns);
+  const lefts = [...byColumn.keys()].sort((a, b) => a - b);
+  const first = byColumn.get(lefts[0] ?? 0) ?? [];
+  // Between the columns, or (one column) the smallest space between two stacked cards.
+  const gap =
+    lefts.length > 1
+      ? (lefts[1] ?? 0) - Math.max(...first.map(({ right }) => right))
+      : Math.min(
+          ...first
+            .sort((a, b) => a.top - b.top)
+            .slice(1)
+            .map((box, index) => box.top - (first[index]?.bottom ?? 0))
+        );
+  expect(gap, "gap").toBeGreaterThan(0);
+  for (const column of byColumn.values()) {
+    const stacked = [...column].sort((a, b) => a.top - b.top);
+    for (let index = 1; index < stacked.length; index += 1) {
+      const space = (stacked[index]?.top ?? 0) - (stacked[index - 1]?.bottom ?? 0);
+      expect(space, "space above a card").toBeGreaterThanOrEqual(-1);
+      expect(space, "space above a card").toBeLessThanOrEqual(gap + 1);
+    }
+  }
 }

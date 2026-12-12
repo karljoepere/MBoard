@@ -19,24 +19,25 @@ import { FileText, Image as ImageIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Brand } from "@/components/brand";
+import { FactGroupColumns } from "@/components/factory/fact-group-columns";
 import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
 import { PriorityBadge } from "@/components/maintenance/priority-badge";
-import { DueStatusBadge } from "@/components/maintenance/schedule-status";
+import { DueProgress, DueStatusBadge } from "@/components/maintenance/schedule-status";
+import { ClampedText } from "@/components/share/clamped-text";
 import { GuestAlbumPhotos } from "@/components/share/guest-album";
 import { ShowAll } from "@/components/share/show-all";
 import { Card } from "@/components/ui/card";
 import { ACTION_ITEM_KIND_LABEL } from "@/lib/action-item-presentation";
 import { photoAccessibleName, photoCountLabel, photoDateLabel } from "@/lib/gallery-presentation";
 import {
-  dueDetailLines,
   formatCalendarDate,
   formatDateRange,
   formatKm,
   formatKmWithPrecision,
-  lastPerformedText,
-  previousOwnersHeading
+  lastPerformedShortText,
+  previousOwnersHeading,
+  primaryDueLine
 } from "@/lib/maintenance-presentation";
-import { originalPartKeptLabel } from "@/lib/modification-presentation";
 import {
   GUEST_SECTIONS,
   guestCostText,
@@ -53,8 +54,8 @@ import {
   tireTypeText
 } from "@/lib/tire-presentation";
 
-/** Service events shown before "Show all". */
-const EVENTS_SHOWN = 20;
+/** Service events shown before "Show all" (M11b follow-up: 10, was 20). */
+const EVENTS_SHOWN = 10;
 
 const focusRing = "rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -75,6 +76,35 @@ function Section({ id, children }: { id: GuestSectionKey; children: ReactNode })
       </h2>
       {children}
     </section>
+  );
+}
+
+/**
+ * Card grids (M11b follow-up): one column below 640 px, then two (three from 1024 px where
+ * allowed), never more columns than cards, so a single card fills the row and an odd last card
+ * stays on the left at normal width.
+ */
+function gridClassName(count: number, most: 2 | 3): string {
+  if (count <= 1) return "grid gap-3";
+  if (most === 3 && count >= 3) return "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
+  return "grid gap-3 sm:grid-cols-2";
+}
+
+function CardGrid({
+  count,
+  most = 2,
+  testId,
+  children
+}: {
+  count: number;
+  most?: 2 | 3;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <ul className={gridClassName(count, most)} data-testid={testId}>
+      {children}
+    </ul>
   );
 }
 
@@ -259,6 +289,28 @@ function HistorySection({ history }: { history: NonNullable<GuestView["history"]
   );
 }
 
+function ServiceCard({
+  name,
+  evaluation
+}: NonNullable<GuestView["maintenance"]>["services"][number]) {
+  const main = primaryDueLine(evaluation);
+  return (
+    <Card className="h-full p-4 text-sm" data-testid="guest-service">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="min-w-0 break-words font-semibold">{name}</p>
+        <DueStatusBadge status={evaluation.status} partial={evaluation.partial} />
+      </div>
+      <DueProgress evaluation={evaluation} label={name} />
+      {main ? (
+        <p className="mt-2" data-testid="guest-service-main">
+          {main}
+        </p>
+      ) : null}
+      <p className="mt-1 text-xs text-muted">{lastPerformedShortText(evaluation.lastPerformed)}</p>
+    </Card>
+  );
+}
+
 function MaintenanceSection({
   maintenance
 }: {
@@ -271,26 +323,13 @@ function MaintenanceSection({
         <div>
           <h3 className="mb-2 text-sm font-semibold">Upcoming services</h3>
           {services.length > 0 ? (
-            <ul className="space-y-3">
-              {services.map(({ name, evaluation }, index) => (
-                <li key={index}>
-                  <Card className="p-4 text-sm" data-testid="guest-service">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="min-w-0 break-words font-semibold">{name}</span>
-                      <DueStatusBadge status={evaluation.status} partial={evaluation.partial} />
-                    </div>
-                    {dueDetailLines(evaluation).map((line) => (
-                      <p key={line} className="mt-1 text-muted">
-                        {line}
-                      </p>
-                    ))}
-                    <p className="mt-1 text-xs text-muted">
-                      Last performed: {lastPerformedText(evaluation.lastPerformed)}
-                    </p>
-                  </Card>
+            <CardGrid count={services.length}>
+              {services.map((service, index) => (
+                <li key={index} className="min-w-0">
+                  <ServiceCard {...service} />
                 </li>
               ))}
-            </ul>
+            </CardGrid>
           ) : (
             <Empty>No service schedules recorded.</Empty>
           )}
@@ -298,10 +337,10 @@ function MaintenanceSection({
         <div>
           <h3 className="mb-2 text-sm font-semibold">Open issues and tasks</h3>
           {items.length > 0 ? (
-            <ul className="space-y-3">
+            <CardGrid count={items.length}>
               {items.map((item, index) => (
-                <li key={index}>
-                  <Card className="p-4 text-sm" data-testid="guest-action-item">
+                <li key={index} className="min-w-0">
+                  <Card className="h-full p-4 text-sm" data-testid="guest-action-item">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="break-words font-semibold">{item.title}</p>
@@ -312,11 +351,13 @@ function MaintenanceSection({
                       </div>
                       <PriorityBadge priority={item.priority} />
                     </div>
-                    {item.description ? <Notes>{item.description}</Notes> : null}
+                    {item.description ? (
+                      <ClampedText className="mt-2">{item.description}</ClampedText>
+                    ) : null}
                   </Card>
                 </li>
               ))}
-            </ul>
+            </CardGrid>
           ) : (
             <Empty>No open issues or tasks.</Empty>
           )}
@@ -367,28 +408,37 @@ function ModificationCard({ modification }: { modification: GuestModification })
     pointKmLabel(modification.installed)
   ].filter(Boolean);
   const removed = [removedLabel(modification), pointKmLabel(modification.removed)].filter(Boolean);
-  const originalPart = originalPartKeptLabel(modification.originalPartKept);
+  const cost =
+    modification.cost?.kind === "came_with_car"
+      ? "Came with the car"
+      : modification.cost?.kind === "recorded"
+        ? guestCostText(modification.cost.cost)
+        : null;
   return (
-    <Card className="p-4 text-sm" data-testid="guest-modification">
-      <p className="break-words font-semibold">{modification.name}</p>
+    <Card className="h-full p-4 text-sm" data-testid="guest-modification">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="min-w-0 break-words font-semibold">{modification.name}</p>
+        {cost ? (
+          <p className="shrink-0 text-right font-semibold tabular-nums" data-testid="guest-cost">
+            {cost}
+          </p>
+        ) : null}
+      </div>
       <p className="mt-0.5 break-words text-muted">
         {guestModificationDetail(modification, modificationCategoryLabel(modification.category))}
       </p>
-      {installed.length > 0 ? (
-        <p className="mt-1 text-muted">
-          {modification.fittedBeforeOwnership ? "" : "Installed "}
-          {installed.join(" · ")}
-        </p>
+      {modification.fittedBeforeOwnership ? (
+        <p className="mt-1 text-muted">Fitted before ownership</p>
+      ) : installed.length > 0 ? (
+        <p className="mt-1 text-muted">Installed {installed.join(" · ")}</p>
       ) : null}
       {modification.status === "removed" && removed.length > 0 ? (
         <p className="mt-1 text-muted">{removed.join(" · ")}</p>
       ) : null}
-      {originalPart ? <p className="mt-1 text-muted">Original part kept: {originalPart}</p> : null}
-      {modification.notes ? <Notes>{modification.notes}</Notes> : null}
-      {/* "Came with the car" is already on the installed line. */}
-      {modification.cost?.kind === "recorded" ? (
-        <Cost>{guestCostText(modification.cost.cost)}</Cost>
+      {modification.originalPartKept === true ? (
+        <p className="mt-1 text-success">Original part kept</p>
       ) : null}
+      {modification.notes ? <ClampedText className="mt-2">{modification.notes}</ClampedText> : null}
       <Documents documents={modification.documents} />
     </Card>
   );
@@ -401,13 +451,13 @@ function ModificationsSection({
 }) {
   const { installed, removed } = modifications;
   const list = (entries: GuestModification[]) => (
-    <ul className="space-y-3">
+    <CardGrid count={entries.length}>
       {entries.map((modification, index) => (
-        <li key={index}>
+        <li key={index} className="min-w-0">
           <ModificationCard modification={modification} />
         </li>
       ))}
-    </ul>
+    </CardGrid>
   );
   return (
     <Section id="modifications">
@@ -423,14 +473,14 @@ function TiresSection({ sets }: { sets: GuestTireSet[] }) {
   return (
     <Section id="tires">
       {sets.length > 0 ? (
-        <ul className="space-y-3">
+        <CardGrid count={sets.length} most={3} testId="guest-tire-grid">
           {sets.map((set, index) => {
             const front = formatTireSize(set.front);
             const rear = formatTireSize(set.rear);
             const note = distanceNote(set.distance);
             return (
-              <li key={index}>
-                <Card className="p-4 text-sm" data-testid="guest-tire-set">
+              <li key={index} className="min-w-0">
+                <Card className="h-full p-4 text-sm" data-testid="guest-tire-set">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <p className="min-w-0 break-words font-semibold">{set.name}</p>
                     <span
@@ -458,7 +508,7 @@ function TiresSection({ sets }: { sets: GuestTireSet[] }) {
               </li>
             );
           })}
-        </ul>
+        </CardGrid>
       ) : (
         <Empty>No tire sets recorded.</Empty>
       )}
@@ -474,9 +524,9 @@ function FactorySection({ factory }: { factory: GuestFactory }) {
         <Empty>No factory specification recorded.</Empty>
       ) : null}
       {groups.length > 0 ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <FactGroupColumns layout="guest" testId="guest-fact-groups">
           {groups.map((group) => (
-            <Card key={group.label} className="min-w-0 p-4">
+            <Card key={group.label} className="min-w-0 p-4" data-testid="guest-fact-group">
               <h3 className="font-semibold">{group.label}</h3>
               <dl className="mt-1 divide-y divide-border/60">
                 {group.rows.map((row) => (
@@ -496,7 +546,7 @@ function FactorySection({ factory }: { factory: GuestFactory }) {
               </dl>
             </Card>
           ))}
-        </div>
+        </FactGroupColumns>
       ) : null}
       {options.length > 0 ? (
         <Card className="mt-3 p-4">
