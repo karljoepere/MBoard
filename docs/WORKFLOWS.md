@@ -56,5 +56,15 @@ M11a (ADR-024):
 - **Administrator:** Settings → Administration for accounts, invitations and health.
 - **Install the app:** in the browser's menu (desktop Chrome or Edge locally; phones once MBoard is hosted with HTTPS, M12).
 
+M11b (ADR-025):
+
+- **Show the car to a buyer:** Settings → Sharing → "New share link" → a name ("Buyer – Martin"), the vehicle if there are several, the expiry (7 days by default), what to include (costs, documents and photo places are off; albums are chosen one by one) → "Create link" → "Copy link" and send it. The link is shown only this once; one link per person, so each can be revoked alone.
+- **What the buyer does:** opens the link; the address bar changes to `/share` and shows the car's current data read-only, without signing in. Reloading keeps working until the link expires or is revoked.
+- **Change what someone sees:** create a new link and revoke the old one. A link's choices can't be edited.
+- **Stop a link:** Sharing → "Revoke" → confirm. The open guest page shows "This link has expired or isn't valid." on its next load. Archiving the vehicle pauses its links too.
+- **Tidy the list:** "Remove" on an expired or revoked link.
+- **See whether it was opened:** the list shows "Opened n times · last …" per link.
+- **Locally,** until MBoard is hosted (M12), a link works only on the owner's computer: test it in a private (Incognito) window.
+
 Original text:
 Invite-only account; invitee verifies own email, selects manual vehicle. Owner personal BMW setup uses device flow and own browser authorization, scoped mapping and encrypted tokens. Admin-assisted friend flow only after provider approval: short-lived user-bound request, friend authorizes directly; admin sees status, not secrets. Settings sync/reconnect/disconnect with rate limiting and explicit errors. Reminders sent by scheduler/outbox, no browser dependence. Sharing choose vehicle + fields + expiry, confirm sensitive data, high entropy hashed link, revoke; guest read-only and no hidden direct file access. Export user-authorized subset; account/vehicle deletion confirmation and defined backup retention. Admin invites/quotas/health only. No subscription UI in MVP.

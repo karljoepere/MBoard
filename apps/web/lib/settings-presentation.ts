@@ -8,6 +8,7 @@ export const SETTINGS_SECTIONS = [
   { key: "garage", href: "/settings/garage", label: "My Garage" },
   { key: "bmw", href: "/settings/bmw", label: "BMW CarData" },
   { key: "data", href: "/settings/data", label: "Data & storage" },
+  { key: "sharing", href: "/settings/sharing", label: "Sharing" },
   { key: "admin", href: "/settings/admin", label: "Administration" }
 ] as const;
 
@@ -49,6 +50,12 @@ export function bmwSubtitle(health: ConnectionHealth | null): string {
     case "disconnected":
       return "Disconnected";
   }
+}
+
+/** "No active links", "1 active link", "3 active links". */
+export function sharingSubtitle(activeLinks: number): string {
+  if (activeLinks === 0) return "No active links";
+  return activeLinks === 1 ? "1 active link" : `${activeLinks} active links`;
 }
 
 /** Rounded megabytes: "0 MB", "Less than 1 MB", "38 MB". */

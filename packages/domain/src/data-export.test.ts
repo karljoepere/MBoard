@@ -36,6 +36,7 @@ const emptySnapshot: ExportSnapshot = {
   factoryAttachments: [],
   galleryPhotos: [],
   galleryAlbums: [],
+  guestLinks: [],
   bmwConnections: [],
   bmwVehicleLinks: [],
   telemetryLatest: []

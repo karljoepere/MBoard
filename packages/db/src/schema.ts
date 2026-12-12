@@ -2133,6 +2133,86 @@ export const galleryAlbumPhotos = pgTable(
 );
 
 // ---------------------------------------------------------------------------------------------
+// Milestone 11b: guest links (ADR-025). One read-only link to one vehicle. Only the SHA-256 of the
+// secret is stored. A guest's request finds its link with `resolve_guest_link`, then reads under
+// the owner's RLS context; nothing else crosses owners.
+
+export const guestLinks = pgTable(
+  "guest_links",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    name: text("name").notNull(),
+    /** Lower-case hex SHA-256 of the link's secret; the secret itself is never stored. */
+    tokenHash: text("token_hash").notNull(),
+    // The choices have no SQL defaults: the API always sets every one.
+    includeVin: boolean("include_vin").notNull(),
+    includeFactory: boolean("include_factory").notNull(),
+    includeHistory: boolean("include_history").notNull(),
+    includeMaintenance: boolean("include_maintenance").notNull(),
+    includeModifications: boolean("include_modifications").notNull(),
+    includeWheelsTires: boolean("include_wheels_tires").notNull(),
+    includeCosts: boolean("include_costs").notNull(),
+    includeDocuments: boolean("include_documents").notNull(),
+    includePhotoPlaces: boolean("include_photo_places").notNull(),
+    expiresAt: utcTimestamp("expires_at").notNull(),
+    revokedAt: utcTimestamp("revoked_at"),
+    viewCount: integer("view_count").default(0).notNull(),
+    lastViewedAt: utcTimestamp("last_viewed_at"),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "guest_links_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    unique("guest_links_owner_vehicle_id_unique").on(table.ownerId, table.vehicleId, table.id),
+    unique("guest_links_token_hash_unique").on(table.tokenHash),
+    index("guest_links_owner_created_idx").on(table.ownerId, table.createdAt),
+    check("guest_links_name_valid", boundedText(table.name, 60)),
+    check("guest_links_token_hash_valid", sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`),
+    // At most 30 days (in hours, so that a daylight saving change never matters), plus five minutes
+    // of tolerance.
+    check(
+      "guest_links_expiry_valid",
+      sql`${table.expiresAt} > ${table.createdAt} and ${table.expiresAt} <= ${table.createdAt} + interval '720 hours 5 minutes'`
+    ),
+    check("guest_links_view_count_valid", sql`${table.viewCount} >= 0`)
+  ]
+);
+
+/** The albums a guest link shows; both sides carry owner and vehicle. */
+export const guestLinkAlbums = pgTable(
+  "guest_link_albums",
+  {
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    guestLinkId: uuid("guest_link_id").notNull(),
+    albumId: uuid("album_id").notNull()
+  },
+  (table) => [
+    primaryKey({ name: "guest_link_albums_pk", columns: [table.guestLinkId, table.albumId] }),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.guestLinkId],
+      foreignColumns: [guestLinks.ownerId, guestLinks.vehicleId, guestLinks.id],
+      name: "guest_link_albums_link_fk"
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId, table.albumId],
+      foreignColumns: [galleryAlbums.ownerId, galleryAlbums.vehicleId, galleryAlbums.id],
+      name: "guest_link_albums_album_fk"
+    }).onDelete("cascade"),
+    index("guest_link_albums_album_idx").on(table.ownerId, table.vehicleId, table.albumId)
+  ]
+);
+
+// ---------------------------------------------------------------------------------------------
 // Milestone 7: fuel log (ADR-019). Stations are owner-scoped and shared by the owner's vehicles;
 // each refuel owns exactly one `fuel` expense, written in the same transaction.
 

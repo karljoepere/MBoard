@@ -50,7 +50,12 @@ const serverEnvironmentSchema = z
      * A higher Better Auth sign-in rate limit for automated tests only. Honoured only with
      * APP_ENV=test (see `signInRateLimitMax`) and ignored in every other environment.
      */
-    MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: z.string().trim().optional()
+    MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: z.string().trim().optional(),
+    /**
+     * A higher Better Auth email-verification rate limit for automated tests only (the E2E seed
+     * verifies about a hundred accounts). Same rules as the sign-in override.
+     */
+    MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX: z.string().trim().optional()
   })
   .superRefine((value, context) => {
     if (value.EMAIL_DELIVERY_MODE === "capture") {
@@ -80,6 +85,18 @@ const serverEnvironmentSchema = z
         code: "custom",
         message: "The test-only sign-in rate limit must be a whole number from 1 to 999999.",
         path: ["MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX"]
+      });
+    }
+    if (
+      value.APP_ENV === "test" &&
+      value.MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX &&
+      !/^[1-9]\d{0,5}$/.test(value.MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "The test-only email-verification rate limit must be a whole number from 1 to 999999.",
+        path: ["MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX"]
       });
     }
     if (value.TRUST_PROXY_HEADERS && !value.TRUSTED_PROXY_CIDRS) {
@@ -195,6 +212,22 @@ export function signInRateLimitMax(
   if (environment.APP_ENV !== "test" || !environment.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX)
     return SIGN_IN_RATE_LIMIT_MAX;
   return Number(environment.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX);
+}
+
+/** Email verifications per window outside tests: the value every other Better Auth route has. */
+export const VERIFY_EMAIL_RATE_LIMIT_MAX = 100;
+
+/**
+ * The Better Auth `/verify-email` limit. The E2E seed verifies each of its accounts through the
+ * real route within about a minute, so it may raise the limit with
+ * `MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX`; ignored unless APP_ENV=test.
+ */
+export function verifyEmailRateLimitMax(
+  environment: Pick<ServerEnvironment, "APP_ENV" | "MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX">
+): number {
+  if (environment.APP_ENV !== "test" || !environment.MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX)
+    return VERIFY_EMAIL_RATE_LIMIT_MAX;
+  return Number(environment.MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX);
 }
 
 export function getServerEnvironment(): ServerEnvironment {

@@ -183,13 +183,9 @@ export function dueDetailLines(
   return lines;
 }
 
-/**
- * "31 Jan 2026 at 20,000 km · service event"; an event with a date range shows the range with
- * "≈" ("≈Dec 2024") and an approximate odometer "≈61,500 km" (M5c).
- */
-export function lastPerformedText(last: LastPerformed | null): string {
-  if (!last) return "Never recorded";
-  const parts = [
+/** The known date and km of the last performed work, each with its "≈" (M5c). */
+function lastPerformedParts(last: LastPerformed): string[] {
+  return [
     last.date !== null
       ? lastPerformedDateApproximate(last)
         ? `${APPROXIMATE_MARK}${formatDateRange(last.date, last.dateLatest)}`
@@ -199,8 +195,51 @@ export function lastPerformedText(last: LastPerformed | null): string {
       ? `${lastPerformedKmApproximate(last) ? APPROXIMATE_MARK : ""}${formatKm(last.km)}`
       : null
   ].filter((part): part is string => part !== null);
+}
+
+/**
+ * "31 Jan 2026 at 20,000 km · service event"; an event with a date range shows the range with
+ * "≈" ("≈Dec 2024") and an approximate odometer "≈61,500 km" (M5c).
+ */
+export function lastPerformedText(last: LastPerformed | null): string {
+  if (!last) return "Never recorded";
+  const parts = lastPerformedParts(last);
   const when = parts.length ? parts.join(" at ") : "date and km unknown";
   return last.source === "baseline" ? `${when} · user-entered baseline` : `${when} · service event`;
+}
+
+const LEVEL_RANK = { overdue: 3, due: 2, approaching: 1, ok: 0 } as const;
+
+/**
+ * The one `dueDetailLines` line that decides the status (guest page, M11b follow-up): with two
+ * known dimensions the more severe level, then the larger elapsed fraction (as the status and the
+ * progress bar are derived); with one known dimension that one; otherwise the first line.
+ */
+export function primaryDueLine(evaluation: DueEvaluation): string | null {
+  const { distance, time } = evaluation;
+  const only = (dimension: "distance" | "time") =>
+    dueDetailLines({
+      ...evaluation,
+      distance: dimension === "distance" ? distance : { state: "not_configured" },
+      time: dimension === "time" ? time : { state: "not_configured" }
+    })[0] ?? null;
+  if (distance.state === "known" && time.state === "known") {
+    const byLevel = LEVEL_RANK[time.level] - LEVEL_RANK[distance.level];
+    const timeDecides =
+      byLevel !== 0 ? byLevel > 0 : time.elapsedFraction > distance.elapsedFraction;
+    return only(timeDecides ? "time" : "distance");
+  }
+  if (time.state === "known") return only("time");
+  if (distance.state === "known") return only("distance");
+  return dueDetailLines(evaluation)[0] ?? null;
+}
+
+/** "Last: 23 Sep 2025 · ≈68,500 km"; a user-entered baseline keeps its note. */
+export function lastPerformedShortText(last: LastPerformed | null): string {
+  if (!last) return "Last: never recorded";
+  const parts = lastPerformedParts(last);
+  const when = parts.length ? parts.join(" · ") : "date and km unknown";
+  return `Last: ${when}${last.source === "baseline" ? " · user-entered baseline" : ""}`;
 }
 
 /** Progress text that never relies on colour: the clamped percentage plus overdue wording. */

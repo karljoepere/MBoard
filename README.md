@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–10b are approved and merged (M10b Gallery through PR #17, faster CI through PR #18). Milestone 11a — Settings (a page per section, change password, download of all data, permanent deletion of archived vehicles, administration and an app icon) is implemented on `feat/m11a-settings` and awaits owner review; Track Days is a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Milestones 0–11a are approved and merged (M11a Settings through PR #19). Milestone 11b — Guest links (read-only, expiring, revocable links that show one car to a buyer, with per-link choices) is implemented on `feat/m11b-guest-links` and awaits owner review; Track Days is a separate later milestone. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Windows local startup
 

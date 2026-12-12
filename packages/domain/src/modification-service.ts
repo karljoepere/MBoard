@@ -91,6 +91,26 @@ export type ModificationChoice = {
   status: ModificationStatus;
 };
 
+/** Every modification in the "All" order with its derived cost (Modifications and guest pages). */
+export function composeModificationViews(input: {
+  records: readonly ModificationRecord[];
+  /** The vehicle's expenses that are linked to a modification, newest first. */
+  expenses: readonly ExpenseRecord[];
+  attachmentCounts: Readonly<Record<string, number>>;
+}): ModificationView[] {
+  return orderModifications(input.records, "all").map((record) => {
+    const linked = input.expenses.filter((expense) => expense.modificationId === record.id);
+    const attachmentCount = input.attachmentCounts[record.id] ?? 0;
+    return {
+      record,
+      expenses: linked,
+      cost: modificationCost(record, linked),
+      attachmentCount,
+      deletable: modificationDeletable({ expenseCount: linked.length, attachmentCount })
+    };
+  });
+}
+
 const notFound = { ok: false, error: "not_found" } as const;
 
 export class ModificationService {
@@ -139,17 +159,7 @@ export class ModificationService {
       this.repository.listLinkedExpenses(ownerId, vehicle.id),
       this.repository.attachmentCounts(ownerId, vehicle.id)
     ]);
-    const views = orderModifications(records, "all").map((record): ModificationView => {
-      const linked = expenses.filter((expense) => expense.modificationId === record.id);
-      const attachmentCount = attachmentCounts[record.id] ?? 0;
-      return {
-        record,
-        expenses: linked,
-        cost: modificationCost(record, linked),
-        attachmentCount,
-        deletable: modificationDeletable({ expenseCount: linked.length, attachmentCount })
-      };
-    });
+    const views = composeModificationViews({ records, expenses, attachmentCounts });
     return {
       vehicle: {
         id: vehicle.id,

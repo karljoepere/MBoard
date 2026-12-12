@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { SIGN_IN_RATE_LIMIT_MAX, readServerEnvironment, signInRateLimitMax } from "./env";
+import {
+  SIGN_IN_RATE_LIMIT_MAX,
+  VERIFY_EMAIL_RATE_LIMIT_MAX,
+  readServerEnvironment,
+  signInRateLimitMax,
+  verifyEmailRateLimitMax
+} from "./env";
 
 const baseEnvironment = {
   APP_ENV: "development",
@@ -120,5 +126,28 @@ describe("server environment security boundaries", () => {
       expect(
         signInRateLimitMax({ APP_ENV: "production", MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: value })
       ).toBe(100);
+  });
+
+  it("honours the email-verification rate-limit override only with APP_ENV=test (M11b)", () => {
+    const testEnvironment = {
+      ...baseEnvironment,
+      APP_ENV: "test",
+      APP_BASE_URL: "http://127.0.0.1:3100",
+      BETTER_AUTH_URL: "http://127.0.0.1:3100"
+    } as const;
+    const name = "MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX";
+    expect(VERIFY_EMAIL_RATE_LIMIT_MAX).toBe(100);
+    expect(verifyEmailRateLimitMax(readServerEnvironment(testEnvironment))).toBe(100);
+    expect(
+      verifyEmailRateLimitMax(readServerEnvironment({ ...testEnvironment, [name]: "1000" }))
+    ).toBe(1000);
+    expect(() => readServerEnvironment({ ...testEnvironment, [name]: "0" })).toThrow(
+      /test-only email-verification rate limit/
+    );
+    expect(
+      verifyEmailRateLimitMax(readServerEnvironment({ ...baseEnvironment, [name]: "1000" }))
+    ).toBe(100);
+    for (const value of ["1000", "lots", ""])
+      expect(verifyEmailRateLimitMax({ APP_ENV: "production", [name]: value })).toBe(100);
   });
 });

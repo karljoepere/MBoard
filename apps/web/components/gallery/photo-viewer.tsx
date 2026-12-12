@@ -118,7 +118,8 @@ function CaptionEditor({
  * never scrolls: the info panel takes its content height (at most 60% of the screen, scrolling
  * inside beyond that) and the image area the rest (at least 40%). ←/→ and the Prev/Next buttons
  * move through the loaded photos (loading the next page at the end); Escape closes and focus
- * returns to the photo's tile.
+ * returns to the photo's tile. The viewer takes focus when it opens, and at either end the
+ * button is aria-disabled (dimmed, still focusable), so focus never falls out of the viewer.
  */
 export function PhotoViewer({
   vehicleId,
@@ -191,6 +192,11 @@ export function PhotoViewer({
         <Dialog.Content
           className="fixed inset-0 z-50 flex h-dvh flex-col overflow-hidden bg-background focus:outline-none md:inset-4 md:h-auto md:rounded-3xl md:border md:border-border lg:flex-row"
           onKeyDown={onKeyDown}
+          onOpenAutoFocus={(event) => {
+            // The viewer itself takes focus, not a dimmed Previous button at the first photo.
+            event.preventDefault();
+            (event.target as HTMLElement | null)?.focus();
+          }}
           onCloseAutoFocus={onCloseAutoFocus}
           aria-describedby={undefined}
           data-testid="photo-viewer"
@@ -232,10 +238,11 @@ export function PhotoViewer({
               type="button"
               variant="subtle"
               size="icon"
-              className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/80"
+              className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/80 aria-disabled:cursor-not-allowed aria-disabled:opacity-45"
               aria-label="Previous photo"
-              disabled={!canPrevious}
-              onClick={onPrevious}
+              // aria-disabled, not disabled: a focused end button keeps focus, so ←/→ keep working.
+              aria-disabled={!canPrevious}
+              onClick={() => (canPrevious ? onPrevious() : undefined)}
             >
               <ChevronLeft className="size-6" aria-hidden="true" />
             </Button>
@@ -243,10 +250,10 @@ export function PhotoViewer({
               type="button"
               variant="subtle"
               size="icon"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/80"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/80 aria-disabled:cursor-not-allowed aria-disabled:opacity-45"
               aria-label="Next photo"
-              disabled={!canNext}
-              onClick={onNext}
+              aria-disabled={!canNext}
+              onClick={() => (canNext ? onNext() : undefined)}
             >
               <ChevronRight className="size-6" aria-hidden="true" />
             </Button>

@@ -7,7 +7,7 @@ import * as databaseSchema from "@mboard/db";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-rules";
 import { database } from "./server/database";
 import { deliverActionEmail } from "./server/email";
-import { getServerEnvironment, signInRateLimitMax } from "./server/env";
+import { getServerEnvironment, signInRateLimitMax, verifyEmailRateLimitMax } from "./server/env";
 
 const environment = getServerEnvironment();
 const identities = new IdentityRepository(database.db);
@@ -112,7 +112,8 @@ export const auth = betterAuth({
     customRules: {
       "/request-password-reset": { max: 3, window: 60 },
       "/send-verification-email": { max: 3, window: 60 },
-      "/sign-in/email": { max: signInRateLimitMax(environment), window: 60 }
+      "/sign-in/email": { max: signInRateLimitMax(environment), window: 60 },
+      "/verify-email": { max: verifyEmailRateLimitMax(environment), window: 60 }
     },
     enabled: true,
     max: 100,

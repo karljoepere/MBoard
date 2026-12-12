@@ -6,7 +6,8 @@ import { useState } from "react";
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { INVITATION_DAYS, INVITATION_HOURS } from "@/lib/invitation-rules";
+import { issueInvitation, revokeInvitation } from "@/lib/client/invitations";
+import { INVITATION_DAYS } from "@/lib/invitation-rules";
 
 type Invitation = {
   id: string;
@@ -44,21 +45,13 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
             setError(undefined);
             setUrl(undefined);
             const form = new FormData(formElement);
-            const response = await fetch("/api/v1/invitations", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                email: String(form.get("email") ?? ""),
-                expiresInHours: INVITATION_HOURS
-              })
-            });
-            const body = (await response.json()) as { data?: { invitationUrl: string } };
+            const invitationUrl = await issueInvitation(String(form.get("email") ?? ""));
             setPending(false);
-            if (!response.ok || !body.data) {
+            if (!invitationUrl) {
               setError("Invitation could not be issued.");
               return;
             }
-            setUrl(body.data.invitationUrl);
+            setUrl(invitationUrl);
             formElement.reset();
             router.refresh();
           }}
@@ -104,11 +97,11 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
                     type="button"
                     onClick={async () => {
                       setPending(true);
-                      await fetch(`/api/v1/invitations/${invitation.id}/revoke`, {
-                        method: "POST"
-                      });
+                      setError(undefined);
+                      const revoked = await revokeInvitation(invitation.id);
                       setPending(false);
-                      router.refresh();
+                      if (revoked) router.refresh();
+                      else setError("Invitation could not be revoked.");
                     }}
                   >
                     Revoke

@@ -24,6 +24,8 @@ import {
   galleryAlbumPhotos,
   galleryAlbums,
   galleryPhotos,
+  guestLinkAlbums,
+  guestLinks,
   maintenanceCustomTypes,
   maintenanceSchedules,
   modificationAttachments,
@@ -489,6 +491,35 @@ export class DataExportRepository implements DataExportRepositoryPort {
           .from(galleryAlbumPhotos)
           .where(owned(galleryAlbumPhotos))
           .orderBy(asc(galleryAlbumPhotos.addedAt), asc(galleryAlbumPhotos.photoId));
+        // Never the token hash.
+        const guestLinkRows = await tx
+          .select({
+            id: guestLinks.id,
+            vehicleId: guestLinks.vehicleId,
+            name: guestLinks.name,
+            includeVin: guestLinks.includeVin,
+            includeFactory: guestLinks.includeFactory,
+            includeHistory: guestLinks.includeHistory,
+            includeMaintenance: guestLinks.includeMaintenance,
+            includeModifications: guestLinks.includeModifications,
+            includeWheelsTires: guestLinks.includeWheelsTires,
+            includeCosts: guestLinks.includeCosts,
+            includeDocuments: guestLinks.includeDocuments,
+            includePhotoPlaces: guestLinks.includePhotoPlaces,
+            expiresAt: guestLinks.expiresAt,
+            revokedAt: guestLinks.revokedAt,
+            viewCount: guestLinks.viewCount,
+            lastViewedAt: guestLinks.lastViewedAt,
+            ...timestamps(guestLinks)
+          })
+          .from(guestLinks)
+          .where(owned(guestLinks))
+          .orderBy(asc(guestLinks.createdAt), asc(guestLinks.id));
+        const guestLinkAlbumRows = await tx
+          .select({ guestLinkId: guestLinkAlbums.guestLinkId, albumId: guestLinkAlbums.albumId })
+          .from(guestLinkAlbums)
+          .where(owned(guestLinkAlbums))
+          .orderBy(asc(guestLinkAlbums.albumId));
 
         // Connection status only: no client ID, token, lease, claim, account hash or external VIN.
         const connectionRows = await tx
@@ -582,6 +613,12 @@ export class DataExportRepository implements DataExportRepositoryPort {
             photoIds: albumPhotoRows
               .filter(({ albumId }) => albumId === album.id)
               .map(({ photoId }) => photoId)
+          })),
+          guestLinks: guestLinkRows.map((link) => ({
+            ...link,
+            albumIds: guestLinkAlbumRows
+              .filter(({ guestLinkId }) => guestLinkId === link.id)
+              .map(({ albumId }) => albumId)
           })),
           bmwConnections: connectionRows,
           bmwVehicleLinks: linkRows,

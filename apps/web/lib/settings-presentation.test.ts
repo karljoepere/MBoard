@@ -14,6 +14,7 @@ import {
   formatDiskSpace,
   garageSubtitle,
   settingsSections,
+  sharingSubtitle,
   storageLine,
   storageNearlyFull,
   storagePercent,
@@ -24,18 +25,33 @@ describe("the section list", () => {
   it("shows Administration to administrators only", () => {
     const labels = (role: "member" | "administrator") =>
       settingsSections(role).map(({ label }) => label);
-    expect(labels("member")).toEqual(["Account", "My Garage", "BMW CarData", "Data & storage"]);
+    expect(labels("member")).toEqual([
+      "Account",
+      "My Garage",
+      "BMW CarData",
+      "Data & storage",
+      "Sharing"
+    ]);
     expect(labels("administrator")).toEqual([
       "Account",
       "My Garage",
       "BMW CarData",
       "Data & storage",
+      "Sharing",
       "Administration"
     ]);
   });
 
   it("counts vehicles", () => {
     expect([0, 1, 2].map(garageSubtitle)).toEqual(["No vehicles", "1 vehicle", "2 vehicles"]);
+  });
+
+  it("counts active share links", () => {
+    expect([0, 1, 2].map(sharingSubtitle)).toEqual([
+      "No active links",
+      "1 active link",
+      "2 active links"
+    ]);
   });
 
   it("words the BMW connection", () => {

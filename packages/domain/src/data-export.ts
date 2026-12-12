@@ -113,6 +113,8 @@ export type ExportSnapshot = {
   factoryAttachments: Array<{ vehicleId: string; attachmentId: string; role: string }>;
   galleryPhotos: ExportGalleryPhoto[];
   galleryAlbums: ExportRow[];
+  /** Share links (M11b): their choices and dates, never the secret or its hash. */
+  guestLinks: ExportRow[];
   bmwConnections: ExportRow[];
   bmwVehicleLinks: ExportRow[];
   telemetryLatest: ExportRow[];
@@ -470,6 +472,7 @@ export function buildExportPlan(
       path: photoPaths.get(photo.id) ?? null
     })),
     "gallery-albums": snapshot.galleryAlbums,
+    "guest-links": snapshot.guestLinks,
     "bmw-connections": snapshot.bmwConnections,
     "bmw-vehicle-links": snapshot.bmwVehicleLinks,
     "telemetry-latest": snapshot.telemetryLatest

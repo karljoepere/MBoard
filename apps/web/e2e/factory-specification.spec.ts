@@ -8,7 +8,7 @@ import {
 } from "@mboard/integrations/testing";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
+import { accountEmail, expectFlowingColumns, openPage, reviewScreenshot, signIn } from "./helpers";
 
 // Milestone 10a: the Factory Specification page and the Overview hero image (ADR-022). One
 // synthetic account per project (`e2e-m10a-<project>`, desktop and mobile) owns an M2 Competition
@@ -427,6 +427,12 @@ test("import the archive: preview, apply, facts, options and the unmirrored imag
   // Empty groups are hidden.
   await expect(page.getByTestId("fact-group-other")).toHaveCount(0);
   await expect(page.getByTestId("option-codes")).toContainText("Option codes (8)");
+  // M11b follow-up: the fact groups flow in two columns from 1024 px (no empty space beside a
+  // short card), in one column below.
+  const factGroups = page.getByTestId("fact-groups").locator(":scope > *");
+  expect(await factGroups.count()).toBeGreaterThan(2);
+  await expectFlowingColumns(factGroups, testInfo.project.name === "desktop" ? 2 : 1);
+  await reviewScreenshot(page, `m11b-factory-${testInfo.project.name}`);
   await checkWidths(page, testInfo, "full");
 });
 

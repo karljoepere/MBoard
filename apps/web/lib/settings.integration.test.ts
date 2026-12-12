@@ -213,7 +213,8 @@ describe("GET /api/v1/export", () => {
       "factory-options",
       "factory-attachments",
       "gallery-photos",
-      "gallery-albums"
+      "gallery-albums",
+      "guest-links"
     ]) {
       const found = [...new Set(data(entries, name).map(({ vehicleId }) => vehicleId))].sort();
       expect(found, name).toEqual(vehicleIds);
@@ -222,7 +223,7 @@ describe("GET /api/v1/export", () => {
     const manifest = manifestOf(entries);
     expect(entries.at(-1)?.path).toBe("manifest.json");
     expect(manifest.owner).toEqual({ email: A.email, role: "member" });
-    expect(manifest.latestMigration).toBe("0019_m11a_settings");
+    expect(manifest.latestMigration).toBe("0020_m11b_guest_links");
     expect(manifest.vehicles.find(({ id }) => id === archived.vehicleId)?.archived).toBe(true);
     expect(manifest.missingFiles).toEqual([]);
     // Six attachments and one full gallery photo per vehicle; thumbnails are not exported.
@@ -780,7 +781,7 @@ describe("GET /api/v1/admin/overview", () => {
     });
     expect(byId.get(pending)).toMatchObject({ status: "Pending", lastSignInAt: null });
     expect(overview.health).toEqual({
-      database: { reachable: true, latestMigration: "0019_m11a_settings" },
+      database: { reachable: true, latestMigration: "0020_m11b_guest_links" },
       freeDiskBytes: expect.any(Number),
       storedBytes: overview.users.reduce((sum, user) => sum + Number(user.storedBytes), 0),
       email: "Development capture",

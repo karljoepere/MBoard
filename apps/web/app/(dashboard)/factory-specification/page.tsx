@@ -9,6 +9,7 @@ import Link from "next/link";
 
 import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import { EditFactoryLauncher, ImportArchiveLauncher } from "@/components/factory/factory-dialogs";
+import { FactGroupColumns } from "@/components/factory/fact-group-columns";
 import { OptionCodesCard } from "@/components/factory/option-codes";
 import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
 import { PageHeader } from "@/components/page-header";
@@ -180,10 +181,12 @@ export default async function FactorySpecificationPage() {
         <FactoryHero view={view} />
       )}
       {groups.some((group) => group.rows.some((row) => row.key !== "vin")) ? (
-        <div className="mb-4 grid gap-4 lg:grid-cols-2" data-testid="fact-groups">
-          {groups.map((group) => (
-            <FactGroupCard key={group.group} group={group} />
-          ))}
+        <div className="mb-4">
+          <FactGroupColumns layout="page" testId="fact-groups">
+            {groups.map((group) => (
+              <FactGroupCard key={group.group} group={group} />
+            ))}
+          </FactGroupColumns>
         </div>
       ) : null}
       <div className="mb-4">

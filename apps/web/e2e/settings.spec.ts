@@ -36,7 +36,8 @@ const SECTIONS = [
   ["/settings/account", "Account"],
   ["/settings/garage", "My Garage"],
   ["/settings/bmw", "BMW CarData"],
-  ["/settings/data", "Data & storage"]
+  ["/settings/data", "Data & storage"],
+  ["/settings/sharing", "Sharing"]
 ] as const;
 
 async function freshContext(browser: Browser, testInfo: TestInfo) {
@@ -146,7 +147,8 @@ test("Settings opens on Account on desktop and as a list on phones", async ({ pa
     /^Account\s*Password, sessions$/,
     /^My Garage\s*2 vehicles$/,
     /^BMW CarData\s*Not set up$/,
-    /^Data & storage\s*Less than 1 MB used$/
+    /^Data & storage\s*Less than 1 MB used$/,
+    /^Sharing\s*No active links$/
   ]);
   for (const row of await rows.all())
     expect((await row.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
@@ -157,7 +159,7 @@ test("Settings opens on Account on desktop and as a list on phones", async ({ pa
   await expect(page.getByRole("heading", { level: 1, name: "Data & storage" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(5);
 });
 
 test("every section page fits, and unknown or administrator pages don't exist for a member", async ({
@@ -236,7 +238,8 @@ test("the section list stands beside a section only from 1024 px", async ({ page
         /^Account\s*Password, sessions$/,
         /^My Garage\s*2 vehicles$/,
         /^BMW CarData\s*Not set up$/,
-        /^Data & storage\s*Less than 1 MB used$/
+        /^Data & storage\s*Less than 1 MB used$/,
+        /^Sharing\s*No active links$/
       ]);
     await expectNoHorizontalOverflow(page, `${width}px /settings`);
 
@@ -537,7 +540,7 @@ test.describe("with an own account", () => {
       )
     ).toBeVisible();
     const main = page.getByRole("main");
-    await expect(main).toContainText("0019_m11a_settings");
+    await expect(main).toContainText("0020_m11b_guest_links");
     await expect(main).toContainText("Reachable");
     await expect(main).toContainText("Development capture");
     await expect(main).toContainText("Not configured");
@@ -586,6 +589,30 @@ test.describe("with an own account", () => {
       await expect(issue).toBeEnabled();
     }
     expect(problems).toEqual([]);
+  });
+
+  test("a failed invitation request shows the error and can be repeated", async ({
+    page
+  }, testInfo) => {
+    await signIn(page, accountEmail("m11a-admin", testInfo));
+    await openPage(page, "/settings/admin");
+    const issue = page.getByRole("button", { name: "Issue 7-day invitation" });
+    const error = page.getByText("Invitation could not be issued.");
+    await page.getByLabel("Recipient email").fill("e2e-never-invited@example.invalid");
+    for (const fail of [
+      { name: "no connection", status: null },
+      { name: "an answer that isn't JSON", status: 502 }
+    ]) {
+      await page.route("**/api/v1/invitations", (route) =>
+        fail.status === null
+          ? route.abort()
+          : route.fulfill({ status: fail.status, contentType: "text/html", body: "<h1>Bad</h1>" })
+      );
+      await issue.click();
+      await expect(error, fail.name).toBeVisible();
+      await expect(issue, fail.name).toBeEnabled();
+      await page.unroute("**/api/v1/invitations");
+    }
   });
 
   test("the manifest and icons need no session; protected pages still do", async ({

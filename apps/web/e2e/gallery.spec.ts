@@ -498,6 +498,58 @@ test("the viewer moves through photos, edits the caption, sets the cover and sur
   );
 });
 
+test("the viewer keeps focus and the arrow keys at the first and last photo", async ({ page }) => {
+  // M11b follow-up: the end buttons were `disabled`, so a focused Next button dropped focus to the
+  // page at the last photo and ←/→ stopped working. Now they are aria-disabled and the viewer takes
+  // focus when it opens.
+  await gotoGallery(page);
+  await page.getByTestId("album-tile").filter({ hasText: "Track days 2025" }).click();
+  await expect(tiles(page)).toHaveCount(4);
+  await tiles(page).last().click();
+  const viewer = page.getByTestId("photo-viewer");
+  const position = viewer.getByTestId("viewer-position");
+  const focusInViewer = () =>
+    viewer.evaluate((element) => element.contains(document.activeElement));
+  await expect(viewer).toBeFocused();
+  await expect(position).toHaveText("4 of 4");
+  const previous = viewer.getByRole("button", { name: "Previous photo" });
+  const next = viewer.getByRole("button", { name: "Next photo" });
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(position).toHaveText("4 of 4");
+  expect(await focusInViewer()).toBe(true);
+  await page.keyboard.press("ArrowLeft");
+  await expect(position).toHaveText("3 of 4");
+  expect(await focusInViewer()).toBe(true);
+
+  // Onto the last photo with the button: it stays focused (dimmed), activation is ignored.
+  await next.click();
+  await expect(position).toHaveText("4 of 4");
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(position).toHaveText("4 of 4");
+  await page.keyboard.press("ArrowRight");
+  await expect(position).toHaveText("4 of 4");
+  await page.keyboard.press("ArrowLeft");
+  await expect(position).toHaveText("3 of 4");
+  expect(await focusInViewer()).toBe(true);
+
+  // The same at the first photo.
+  for (const expected of ["2 of 4", "1 of 4"]) {
+    await previous.click();
+    await expect(position).toHaveText(expected);
+  }
+  await expect(previous).toHaveAttribute("aria-disabled", "true");
+  await expect(previous).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(position).toHaveText("1 of 4");
+  await page.keyboard.press("ArrowRight");
+  await expect(position).toHaveText("2 of 4");
+  expect(await focusInViewer()).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+});
+
 test("deletes photos from the viewer and in bulk; deleting an album keeps its photos", async ({
   page
 }) => {

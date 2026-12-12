@@ -361,6 +361,100 @@ function comparePeriodsNewestFirst(a: TireUsagePeriodRecord, b: TireUsagePeriodR
 }
 
 /**
+ * Every tire and wheel set with its status and distance, the set on the car first (Wheels & Tires
+ * and guest pages). `reading` is the latest applicable odometer reading.
+ */
+export function composeWheelsTires(input: {
+  wheelSets: readonly WheelSetRecord[];
+  tireSets: readonly TireSetRecord[];
+  periods: readonly TireUsagePeriodRecord[];
+  expenses: readonly ExpenseRecord[];
+  attachmentCounts: Readonly<Record<string, number>>;
+  reading: Pick<OdometerRecord, "km" | "measuredAt"> | null;
+}): Pick<WheelsTiresView, "openPeriod" | "current" | "tireSets" | "wheelSets"> {
+  const { wheelSets, tireSets, periods, expenses, attachmentCounts, reading } = input;
+  const latestReading = reading
+    ? { km: reading.km, localDate: localCalendarDate(reading.measuredAt) }
+    : null;
+  const openPeriod = periods.find((period) => period.end === null) ?? null;
+  const wheelsById = new Map(wheelSets.map((wheels) => [wheels.id, wheels]));
+  const views = tireSets.map((set): TireSetView => {
+    const setPeriods = periods
+      .filter((period) => period.tireSetId === set.id)
+      .sort(comparePeriodsNewestFirst);
+    const setExpenses = expenses.filter((expense) => expense.tireSetId === set.id);
+    const attachmentCount = attachmentCounts[set.id] ?? 0;
+    return {
+      set,
+      status: tireSetStatus(set, openPeriod),
+      wheels: set.wheelSetId ? (wheelsById.get(set.wheelSetId) ?? null) : null,
+      breakdown: tireSetDistance({
+        distanceBefore: set.distanceBefore,
+        periods: setPeriods,
+        latestReading
+      }),
+      periods: setPeriods,
+      expenses: setExpenses,
+      costs: summarizeRecordedCosts(setExpenses),
+      attachmentCount,
+      deletable: setPeriods.length === 0 && setExpenses.length === 0 && attachmentCount === 0
+    };
+  });
+  views.sort(compareSets);
+  const wheelViews = wheelSets.map((wheels): WheelSetView => {
+    const user = views.find(
+      (view) => view.status !== "archived" && view.set.wheelSetId === wheels.id
+    );
+    const referencedBy = views
+      .filter((view) => view.set.wheelSetId === wheels.id)
+      .map((view): WheelSetUser => ({
+        id: view.set.id,
+        name: tireSetName(view.set),
+        status: view.status
+      }))
+      .sort(
+        (a, b) =>
+          Number(a.status === "archived") - Number(b.status === "archived") ||
+          a.name.localeCompare(b.name) ||
+          a.id.localeCompare(b.id)
+      );
+    return {
+      wheels,
+      usedBy: user ? { id: user.set.id, name: tireSetName(user.set), status: user.status } : null,
+      referencedBy,
+      deletable:
+        !tireSets.some((set) => set.wheelSetId === wheels.id) &&
+        !periods.some((period) => period.wheelSetId === wheels.id)
+    };
+  });
+  wheelViews.sort(
+    (a, b) =>
+      Number(a.wheels.archivedAt !== null) - Number(b.wheels.archivedAt !== null) ||
+      wheelSetName(a.wheels).localeCompare(wheelSetName(b.wheels)) ||
+      a.wheels.id.localeCompare(b.wheels.id)
+  );
+  return {
+    openPeriod,
+    current: views.find((view) => view.status === "on_car") ?? null,
+    tireSets: views,
+    wheelSets: wheelViews
+  };
+}
+
+/** The set on the car with its open period's wheels; `null` without one. */
+export function currentTireSetup(
+  view: Pick<WheelsTiresView, "openPeriod" | "current" | "wheelSets">
+): CurrentTireSetup | null {
+  if (!view.current || !view.openPeriod) return null;
+  const wheels = view.wheelSets.find((entry) => entry.wheels.id === view.openPeriod?.wheelSetId);
+  return {
+    set: view.current.set,
+    wheels: wheels?.wheels ?? view.current.wheels,
+    distance: view.current.breakdown.distance
+  };
+}
+
+/**
  * Accepted canonical readings around `date` that disagree with `km`: the nearest higher reading
  * on an earlier day and the nearest lower reading on a later day (Europe/Tallinn local dates).
  * Same-day readings are not compared, because the order within the day is unknown.
@@ -447,76 +541,13 @@ export class TireService {
       this.repository.tireSetAttachmentCounts(ownerId, vehicle.id),
       this.odometer.latestApplicable(ownerId, vehicle.id)
     ]);
-    const latestReading = reading
-      ? { km: reading.km, localDate: localCalendarDate(reading.measuredAt) }
-      : null;
-    const openPeriod = periods.find((period) => period.end === null) ?? null;
-    const wheelsById = new Map(wheelSets.map((wheels) => [wheels.id, wheels]));
-    const views = tireSets.map((set): TireSetView => {
-      const setPeriods = periods
-        .filter((period) => period.tireSetId === set.id)
-        .sort(comparePeriodsNewestFirst);
-      const setExpenses = expenses.filter((expense) => expense.tireSetId === set.id);
-      const attachmentCount = attachmentCounts[set.id] ?? 0;
-      return {
-        set,
-        status: tireSetStatus(set, openPeriod),
-        wheels: set.wheelSetId ? (wheelsById.get(set.wheelSetId) ?? null) : null,
-        breakdown: tireSetDistance({
-          distanceBefore: set.distanceBefore,
-          periods: setPeriods,
-          latestReading
-        }),
-        periods: setPeriods,
-        expenses: setExpenses,
-        costs: summarizeRecordedCosts(setExpenses),
-        attachmentCount,
-        deletable: setPeriods.length === 0 && setExpenses.length === 0 && attachmentCount === 0
-      };
-    });
-    views.sort(compareSets);
-    const wheelViews = wheelSets.map((wheels): WheelSetView => {
-      const user = views.find(
-        (view) => view.status !== "archived" && view.set.wheelSetId === wheels.id
-      );
-      const referencedBy = views
-        .filter((view) => view.set.wheelSetId === wheels.id)
-        .map((view): WheelSetUser => ({
-          id: view.set.id,
-          name: tireSetName(view.set),
-          status: view.status
-        }))
-        .sort(
-          (a, b) =>
-            Number(a.status === "archived") - Number(b.status === "archived") ||
-            a.name.localeCompare(b.name) ||
-            a.id.localeCompare(b.id)
-        );
-      return {
-        wheels,
-        usedBy: user ? { id: user.set.id, name: tireSetName(user.set), status: user.status } : null,
-        referencedBy,
-        deletable:
-          !tireSets.some((set) => set.wheelSetId === wheels.id) &&
-          !periods.some((period) => period.wheelSetId === wheels.id)
-      };
-    });
-    wheelViews.sort(
-      (a, b) =>
-        Number(a.wheels.archivedAt !== null) - Number(b.wheels.archivedAt !== null) ||
-        wheelSetName(a.wheels).localeCompare(wheelSetName(b.wheels)) ||
-        a.wheels.id.localeCompare(b.wheels.id)
-    );
     return {
       vehicle: { id: vehicle.id, model: vehicle.model },
       today: this.today(),
       odometer: reading
         ? { km: reading.km, measuredAt: reading.measuredAt, provenance: reading.provenance }
         : null,
-      openPeriod,
-      current: views.find((view) => view.status === "on_car") ?? null,
-      tireSets: views,
-      wheelSets: wheelViews
+      ...composeWheelsTires({ wheelSets, tireSets, periods, expenses, attachmentCounts, reading })
     };
   }
 
@@ -526,13 +557,7 @@ export class TireService {
     vehicleId: string
   ): Promise<CurrentTireSetup | null> {
     const view = await this.view(principal, vehicleId);
-    if (!view?.current || !view.openPeriod) return null;
-    const wheels = view.wheelSets.find((entry) => entry.wheels.id === view.openPeriod?.wheelSetId);
-    return {
-      set: view.current.set,
-      wheels: wheels?.wheels ?? view.current.wheels,
-      distance: view.current.breakdown.distance
-    };
+    return view ? currentTireSetup(view) : null;
   }
 
   /** Tire sets for the expense form: non-archived first, then archived (each by name). */
