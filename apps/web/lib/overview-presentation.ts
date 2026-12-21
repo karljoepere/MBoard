@@ -90,21 +90,23 @@ export function hasAnyTelemetryValue(model: OverviewVehicleModel): boolean {
 }
 
 /**
- * Health (or the inactive state) and last successful sync in one compact line, for example
- * "Disconnected 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 13:45 · showing last
- * received values". Unknown times fall back to wording without a time.
+ * Health (or the inactive state) and when new data last arrived, in one compact line, for example
+ * "Live · last data received 21 Dec 2026, 19:24" or "Disconnected 28 Nov 2026, 14:56 · last data
+ * received 28 Nov 2026, 13:45 · showing last received values". The time is the newest arrival
+ * through the stream or a REST snapshot (M12b follow-up, ADR-014 amendment); a snapshot that
+ * brings nothing new doesn't move it. Without data: "no data received yet", said once.
  */
 export function connectionStatusLine(model: OverviewVehicleModel): string | null {
   if (!model.connection) return null;
-  const sync = model.connection.lastSuccessfulSyncAt
-    ? `last successful sync ${formatAbsoluteTime(model.connection.lastSuccessfulSyncAt)}`
-    : "no successful sync recorded";
+  const receivedAt = model.connection.lastDataReceivedAt;
+  const received = receivedAt
+    ? `last data received ${formatAbsoluteTime(receivedAt)}`
+    : "no data received yet";
   if (model.health !== "disconnected")
-    return `${connectionHealthLabel(model.health, model.mode)} · ${sync}`;
-  const values = hasAnyTelemetryValue(model)
-    ? "showing last received values"
-    : "no values were received";
-  return `${inactiveLabel(model)} · ${sync} · ${values}`;
+    return `${connectionHealthLabel(model.health, model.mode)} · ${received}`;
+  const parts = [inactiveLabel(model), received];
+  if (receivedAt && hasAnyTelemetryValue(model)) parts.push("showing last received values");
+  return parts.join(" · ");
 }
 
 export function shouldAutoRefresh(health: ConnectionHealth): boolean {

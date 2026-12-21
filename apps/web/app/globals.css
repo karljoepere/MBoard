@@ -19,6 +19,14 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --shadow-card: 0 18px 50px rgba(0, 0, 0, 0.18);
+  /* M12b follow-up: shows server-rendered text late, without JavaScript (with `invisible`). */
+  --animate-reveal-late: reveal-late 0s linear 8s forwards;
+
+  @keyframes reveal-late {
+    to {
+      visibility: visible;
+    }
+  }
 }
 
 :root {

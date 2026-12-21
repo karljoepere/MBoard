@@ -253,7 +253,7 @@ export function BmwCarDataSettings({
                       {connection.status} · stream {connection.streamStatus}
                     </p>
                     <p className="mt-1 text-muted">
-                      Last successful sync:{" "}
+                      Last full sync:{" "}
                       {connection.lastSuccessfulSyncAt
                         ? formatAbsoluteTime(connection.lastSuccessfulSyncAt)
                         : "Never"}{" "}

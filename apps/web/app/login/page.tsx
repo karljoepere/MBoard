@@ -7,7 +7,8 @@ import { currentPrincipal } from "@/lib/server/session";
 export default async function LoginPage() {
   if (await currentPrincipal()) redirect("/");
   return (
-    <AuthShell title="Sign in" description="Private, invite-only access to your own garage.">
+    <AuthShell>
+      {/* The form renders its own heading: "Sign in", then "Enter your code" (M12b). */}
       <LoginForm />
     </AuthShell>
   );

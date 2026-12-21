@@ -79,7 +79,12 @@ const serverEnvironmentSchema = z
      * A higher Better Auth email-verification rate limit for automated tests only (the E2E seed
      * verifies about a hundred accounts). Same rules as the sign-in override.
      */
-    MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX: z.string().trim().optional()
+    MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX: z.string().trim().optional(),
+    /**
+     * A higher limit for Better Auth's two-factor routes for automated tests only (every E2E
+     * project shares one bucket without a trusted client IP). Same rules as the sign-in override.
+     */
+    MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX: z.string().trim().optional()
   })
   .superRefine((value, context) => {
     if (value.EMAIL_DELIVERY_MODE === "capture") {
@@ -121,6 +126,17 @@ const serverEnvironmentSchema = z
         message:
           "The test-only email-verification rate limit must be a whole number from 1 to 999999.",
         path: ["MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX"]
+      });
+    }
+    if (
+      value.APP_ENV === "test" &&
+      value.MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX &&
+      !/^[1-9]\d{0,5}$/.test(value.MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "The test-only two-factor rate limit must be a whole number from 1 to 999999.",
+        path: ["MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX"]
       });
     }
     if (value.TRUST_PROXY_HEADERS && !value.TRUSTED_PROXY_CIDRS) {
@@ -320,6 +336,47 @@ export function verifyEmailRateLimitMax(
   if (environment.APP_ENV !== "test" || !environment.MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX)
     return VERIFY_EMAIL_RATE_LIMIT_MAX;
   return Number(environment.MBOARD_TEST_VERIFY_EMAIL_RATE_LIMIT_MAX);
+}
+
+/**
+ * Milestone 12b (ADR-027): Better Auth's rate limits for the two-factor routes, per client IP
+ * (behind Caddy, from `TRUSTED_PROXY_CIDRS`) and per minute. Without these the plugin allows three
+ * requests per ten seconds on every `/two-factor/*` route, which a person who mistypes a code
+ * twice and then retypes it quickly could exceed. The code step itself is further limited by the
+ * plugin: five attempts per sign-in, and ten consecutive failures lock the account's second factor
+ * for fifteen minutes. Tests may raise every maximum with `MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX`
+ * (APP_ENV=test only).
+ */
+export const TWO_FACTOR_RATE_LIMITS = {
+  "/two-factor/verify-totp": { max: 10, window: 60 },
+  "/two-factor/verify-backup-code": { max: 10, window: 60 },
+  "/two-factor/enable": { max: 5, window: 60 },
+  "/two-factor/disable": { max: 5, window: 60 },
+  "/two-factor/generate-backup-codes": { max: 5, window: 60 }
+} as const;
+
+export function twoFactorRateLimits(
+  environment: Pick<ServerEnvironment, "APP_ENV" | "MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX">
+): Record<keyof typeof TWO_FACTOR_RATE_LIMITS, { max: number; window: number }> {
+  const override =
+    environment.APP_ENV === "test" && environment.MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX
+      ? Number(environment.MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX)
+      : null;
+  const rules = {} as Record<keyof typeof TWO_FACTOR_RATE_LIMITS, { max: number; window: number }>;
+  for (const [path, rule] of Object.entries(TWO_FACTOR_RATE_LIMITS))
+    rules[path as keyof typeof TWO_FACTOR_RATE_LIMITS] = {
+      max: override ?? rule.max,
+      window: rule.window
+    };
+  return rules;
+}
+
+/**
+ * The issuer shown in the authenticator app: "MBoard" in production and "MBoard (local)"
+ * everywhere else, so the owner can tell a development entry from the real one.
+ */
+export function twoFactorIssuer(environment: Pick<ServerEnvironment, "APP_ENV">): string {
+  return environment.APP_ENV === "production" ? "MBoard" : "MBoard (local)";
 }
 
 export function getServerEnvironment(): ServerEnvironment {

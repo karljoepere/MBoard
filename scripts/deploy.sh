@@ -3,9 +3,11 @@
 #
 #   scripts/deploy.sh v0.12.0
 #
-# Verify the tag → check it out (detached) → back up → pull the images → migrate → start → wait
-# for health → print the versions. Refuses a dirty clone or a missing .env.production. The server
-# never builds: it pulls the images CI built for the tag.
+# Verify the tag → check it out (detached) → pull the new images → back up with the live version
+# → switch .env.version → migrate → start → wait for health → print the versions. Refuses a dirty
+# clone or a missing .env.production. The server never builds: it pulls the images CI built for
+# the tag. A failed pull changes nothing (the live version and .env.version stay as they were), so
+# the script can simply be run again.
 # Rollback: scripts/deploy.sh <previous tag> — only when no migration ran in between; otherwise
 # restore the pre-deploy backup (runbook, "Roll back").
 set -Eeuo pipefail
@@ -31,7 +33,24 @@ if [[ ${MBOARD_DEPLOY_REEXEC:-} != "$tag" ]]; then
 fi
 
 previous=$(sed -n 's/^MBOARD_VERSION=//p' .env.version 2>/dev/null || true)
-compose() { docker compose --env-file .env.production --env-file .env.version -f compose.production.yaml "$@"; }
+compose_with() {
+  local version_file=$1
+  shift
+  docker compose --env-file .env.production --env-file "$version_file" -f compose.production.yaml "$@"
+}
+compose() { compose_with .env.version "$@"; }
+
+# Pull first, with the new version in a separate file: if the pull fails (network, registry, a
+# tag CI has not finished), nothing has changed and the live version keeps running.
+umask 077
+next=.env.version.next
+trap 'rm -f "$next"' EXIT
+printf 'MBOARD_VERSION=%s\n' "$tag" >"$next"
+echo "Pulling $tag…"
+if ! compose_with "$next" pull --quiet; then
+  echo "Pulling the $tag images failed; nothing was changed (live: ${previous:-none}). Run the deploy again." >&2
+  exit 1
+fi
 
 # The backup runs with the version that is live now (its tools image is already on the server).
 if [[ -n $previous ]]; then
@@ -42,12 +61,7 @@ else
   echo "First deploy: no earlier version, no backup yet."
 fi
 
-umask 077
-printf 'MBOARD_VERSION=%s\n' "$tag" >.env.version.next
-mv .env.version.next .env.version
-
-echo "Pulling $tag…"
-compose pull --quiet
+mv "$next" .env.version
 compose up -d --wait postgres
 echo "Applying migrations…"
 compose run --rm migrate

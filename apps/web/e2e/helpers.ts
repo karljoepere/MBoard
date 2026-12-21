@@ -33,6 +33,8 @@ export function accountEmail(
     | "m11a-idle"
     | "m11a-password"
     | "m11b"
+    | "m12b"
+    | "m12b-nav"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"

@@ -89,12 +89,44 @@ export const users = pgTable(
     image: text("image"),
     role: appRole("role").default("member").notNull(),
     applicationAccessEnabled: boolean("application_access_enabled").default(false).notNull(),
+    // Milestone 12b (ADR-027): Better Auth's two-factor plugin sets this once the first code from
+    // the authenticator app is accepted; while it is true, a password sign-in asks for a code.
+    twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
   (table) => [
     uniqueIndex("users_email_lower_unique").on(sql`lower(${table.email})`),
     check("users_email_normalized", sql`${table.email} = lower(btrim(${table.email}))`)
+  ]
+);
+
+/**
+ * Milestone 12b (ADR-027): Better Auth's two-factor plugin table (model `twoFactor`, plural
+ * `twoFactors`). `secret` and `backup_codes` are encrypted by Better Auth with
+ * `BETTER_AUTH_SECRET`; MBoard never decrypts them except to count the unused backup codes. One
+ * row per user. No `updated_at`: the plugin's updates would never set it.
+ */
+export const twoFactors = pgTable(
+  "two_factors",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    verified: boolean("verified").default(false).notNull(),
+    failedVerificationCount: integer("failed_verification_count").default(0).notNull(),
+    lockedUntil: utcTimestamp("locked_until"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    unique("two_factors_user_id_unique").on(table.userId),
+    check(
+      "two_factors_failed_verification_count_nonnegative",
+      sql`${table.failedVerificationCount} >= 0`
+    )
   ]
 );
 

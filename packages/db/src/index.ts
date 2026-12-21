@@ -22,3 +22,4 @@ export * from "./export-repository";
 export * from "./guest-link-repository";
 export * from "./operations-repository";
 export * from "./storage-verification";
+export * from "./two-factor-repository";

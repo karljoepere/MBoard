@@ -160,13 +160,17 @@ export type TransferPurgeResult = {
   developmentEmails: number;
   verifications: number;
   invitations: number;
+  /** Two-factor secrets removed (M12b); the accounts can turn two-factor on again. */
+  twoFactorSecrets: number;
 };
 
 /**
  * After the owner's development data was restored into production, in one transaction: sign
  * everyone out, drop the captured development emails (they hold action URLs) and every
- * unconsumed verification, password-reset and invitation token. Nothing else is touched. Runs as
- * the migration owner.
+ * unconsumed verification, password-reset and invitation token, and turn two-factor sign-in off
+ * (M12b, ADR-027): its secrets and backup codes are encrypted with the source environment's
+ * `BETTER_AUTH_SECRET`, so production could never check them; the owner turns it on again.
+ * Nothing else is touched. Runs as the migration owner.
  */
 export async function purgeAfterTransfer(client: Queryable): Promise<TransferPurgeResult> {
   await client.query("begin");
@@ -177,12 +181,19 @@ export async function purgeAfterTransfer(client: Queryable): Promise<TransferPur
     const invitations = await client.query(
       "delete from public.invitations where consumed_at is null"
     );
+    // A dump from before migration 0022 has neither the table nor the column; the transfer runs
+    // the migrations first, so both exist here.
+    const twoFactorSecrets = await client.query("delete from public.two_factors");
+    await client.query(
+      "update public.users set two_factor_enabled = false, updated_at = now() where two_factor_enabled"
+    );
     await client.query("commit");
     return {
       sessions: sessions.rowCount ?? 0,
       developmentEmails: developmentEmails.rowCount ?? 0,
       verifications: verifications.rowCount ?? 0,
-      invitations: invitations.rowCount ?? 0
+      invitations: invitations.rowCount ?? 0,
+      twoFactorSecrets: twoFactorSecrets.rowCount ?? 0
     };
   } catch (error) {
     await client.query("rollback");

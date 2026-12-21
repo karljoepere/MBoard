@@ -77,7 +77,7 @@ function vehicleModel(
         ? null
         : {
             providerMode: "personal",
-            lastSuccessfulSyncAt: measuredAt,
+            lastDataReceivedAt: measuredAt,
             historicalSince: null,
             inactiveReason: null,
             ...connection
@@ -95,7 +95,7 @@ function vehicleModel(
 }
 
 const disconnectedAt = new Date("2026-11-28T12:56:00Z");
-const syncedAt = new Date("2026-11-28T11:45:00Z");
+const receivedAt = new Date("2026-11-28T11:45:00Z");
 
 describe("subtitle, vehicle metadata and connection health text", () => {
   it("uses one neutral subtitle that never mentions manual data or a disconnect (M6 follow-up)", () => {
@@ -124,48 +124,79 @@ describe("subtitle, vehicle metadata and connection health text", () => {
     expect(connectionHealthLabel("disconnected", "mock")).toBe("Disconnected");
   });
 
-  it("combines health and last successful sync in one line", () => {
+  it("combines health and when data last arrived in one line", () => {
     const model = vehicleModel();
-    expect(connectionStatusLine(model)).toBe("Live · last successful sync 28 Nov 2026, 14:09");
-    expect(connectionStatusLine(vehicleModel({ connection: { lastSuccessfulSyncAt: null } }))).toBe(
-      "Live · no successful sync recorded"
+    expect(connectionStatusLine(model)).toBe("Live · last data received 28 Nov 2026, 14:09");
+    expect(connectionStatusLine(vehicleModel({ connection: { lastDataReceivedAt: null } }))).toBe(
+      "Live · no data received yet"
     );
     expect(
       connectionStatusLine(vehicleModel({ mode: "mock", health: "connected_not_streaming" }))
-    ).toBe("Synthetic mock · snapshots only · last successful sync 28 Nov 2026, 14:09");
+    ).toBe("Synthetic mock · snapshots only · last data received 28 Nov 2026, 14:09");
+    expect(connectionStatusLine(vehicleModel({ health: "connected_not_streaming" }))).toBe(
+      "Connected · not streaming · last data received 28 Nov 2026, 14:09"
+    );
+    expect(connectionStatusLine(vehicleModel({ health: "action_needed" }))).toBe(
+      "Action needed · check BMW CarData in Settings · last data received 28 Nov 2026, 14:09"
+    );
     expect(connectionStatusLine(vehicleModel({ connection: null }))).toBeNull();
+    // The REST time is gone from the line: it names only when data arrived.
+    expect(connectionStatusLine(model)).not.toMatch(/sync/);
   });
 
-  it("states a disconnect once, with its time, the last sync and the retained values", () => {
+  it("states a disconnect once, with its time, the last data and the retained values", () => {
     const line = connectionStatusLine(
       vehicleModel({
         health: "disconnected",
         connection: {
-          lastSuccessfulSyncAt: syncedAt,
+          lastDataReceivedAt: receivedAt,
           historicalSince: disconnectedAt,
           inactiveReason: "connection_disconnected"
         }
       })
     );
     expect(line).toBe(
-      "Disconnected 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 13:45 · showing last received values"
+      "Disconnected 28 Nov 2026, 14:56 · last data received 28 Nov 2026, 13:45 · showing last received values"
     );
     expect(line?.match(/Disconnected/g)).toHaveLength(1);
   });
 
-  it("falls back sensibly when the disconnect or sync time is unknown or nothing was received", () => {
+  it("says once that nothing arrived, and claims no values it doesn't show", () => {
+    const noValues = {
+      fuelLitres: { state: "no_data" },
+      fuelPercentage: { kind: "none" },
+      rangeKm: { state: "no_data" },
+      batteryVoltage: { state: "unavailable", observedAt: measuredAt, provenance: "bmw" },
+      batteryStateOfCharge: { state: "no_data" },
+      batteryCondition: { state: "no_data" }
+    } as const;
     expect(
       connectionStatusLine(
         vehicleModel({
           health: "disconnected",
           connection: {
-            lastSuccessfulSyncAt: null,
+            lastDataReceivedAt: null,
             historicalSince: null,
             inactiveReason: "connection_disconnected"
-          }
+          },
+          telemetry: noValues
         })
       )
-    ).toBe("Disconnected · no successful sync recorded · showing last received values");
+    ).toBe("Disconnected · no data received yet");
+    expect(
+      connectionStatusLine(
+        vehicleModel({
+          health: "disconnected",
+          connection: {
+            lastDataReceivedAt: null,
+            historicalSince: disconnectedAt,
+            inactiveReason: "connection_disconnected"
+          },
+          telemetry: noValues
+        })
+      )
+    ).toBe("Disconnected 28 Nov 2026, 14:56 · no data received yet");
+    // Data arrived (for example the odometer) but none of these fields has a value.
     expect(
       connectionStatusLine(
         vehicleModel({
@@ -174,19 +205,10 @@ describe("subtitle, vehicle metadata and connection health text", () => {
             historicalSince: disconnectedAt,
             inactiveReason: "connection_disconnected"
           },
-          telemetry: {
-            fuelLitres: { state: "no_data" },
-            fuelPercentage: { kind: "none" },
-            rangeKm: { state: "no_data" },
-            batteryVoltage: { state: "unavailable", observedAt: measuredAt, provenance: "bmw" },
-            batteryStateOfCharge: { state: "no_data" },
-            batteryCondition: { state: "no_data" }
-          }
+          telemetry: noValues
         })
       )
-    ).toBe(
-      "Disconnected 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 14:09 · no values were received"
-    );
+    ).toBe("Disconnected 28 Nov 2026, 14:56 · last data received 28 Nov 2026, 14:09");
   });
 
   it("labels an inactive link accurately instead of calling it disconnected", () => {
@@ -194,14 +216,14 @@ describe("subtitle, vehicle metadata and connection health text", () => {
       vehicleModel({
         health: "disconnected",
         connection: {
-          lastSuccessfulSyncAt: syncedAt,
+          lastDataReceivedAt: receivedAt,
           historicalSince: disconnectedAt,
           inactiveReason: "link_inactive"
         }
       })
     );
     expect(line).toBe(
-      "BMW link inactive since 28 Nov 2026, 14:56 · last successful sync 28 Nov 2026, 13:45 · showing last received values"
+      "BMW link inactive since 28 Nov 2026, 14:56 · last data received 28 Nov 2026, 13:45 · showing last received values"
     );
     expect(line).not.toMatch(/Disconnected/);
     expect(

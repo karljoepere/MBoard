@@ -18,6 +18,8 @@
 #   mboard-ops disaster-restore [--snapshot ID]
 #                                          server: replace production with a daily snapshot (typed
 #                                          confirmation; web and worker must be stopped)
+#   mboard-ops reset-two-factor <email>    lost phone and backup codes: turn the account's
+#                                          two-factor sign-in off and sign it out everywhere
 #
 # Output never contains secrets or owner content: counts, checksums, migration tags, snapshot IDs
 # and random storage keys only. Passwords reach PostgreSQL and restic through the environment.
@@ -256,6 +258,12 @@ cmd_snapshots() {
 }
 
 cmd_storage_verify() { ops_on "$DB_NAME" storage-verify; }
+# Lost phone and backup codes (M12b, ADR-027). Works while the web and the worker run; prints
+# counts only. Exit codes: 0 reset, 3 unknown address, 4 no two-factor on that account.
+cmd_reset_two_factor() {
+  (($# == 1)) || fail "Usage: mboard-ops reset-two-factor <email>"
+  ops_on "$DB_NAME" reset-two-factor "$1"
+}
 cmd_counts() { pg_env; ops_on "$DB_NAME" counts; }
 
 parse_restore_options() {
@@ -415,7 +423,8 @@ main() {
     transfer-export) cmd_transfer_export ;;
     initial-transfer) cmd_initial_transfer "$@" ;;
     disaster-restore) cmd_disaster_restore "$@" ;;
-    help | --help | -h) sed -n '2,23p' "$OPS_DIR/mboard-ops.sh" | sed 's/^# \{0,1\}//' ;;
+    reset-two-factor) cmd_reset_two_factor "$@" ;;
+    help | --help | -h) sed -n '2,25p' "$OPS_DIR/mboard-ops.sh" | sed 's/^# \{0,1\}//' ;;
     *) fail "Unknown command $command. Run: mboard-ops help" ;;
   esac
 }

@@ -44,17 +44,20 @@ const owners = {
   attacker: randomUUID(),
   transition: randomUUID(),
   personal: randomUUID(),
-  lease: randomUUID()
+  lease: randomUUID(),
+  received: randomUUID()
 };
 const vehiclesByOwner = {
   mock: randomUUID(),
   mockArchived: randomUUID(),
   transition: randomUUID(),
   personal: randomUUID(),
-  lease: randomUUID()
+  lease: randomUUID(),
+  received: randomUUID()
 };
 const personalConnectionId = randomUUID();
 const leaseConnectionId = randomUUID();
+const receivedConnectionId = randomUUID();
 
 const principal = (userId: string): ApplicationPrincipal => ({
   userId,
@@ -103,6 +106,7 @@ async function ingestFenced(input: {
   connectionId: string;
   source: "mock" | "bmw_rest";
   measurements: NormalizedTelemetryInput[];
+  receivedAt?: Date;
 }) {
   const claimToken = randomUUID();
   const [run] = await administrative.db
@@ -126,7 +130,7 @@ async function ingestFenced(input: {
       vehicleId: input.vehicleId,
       connectionId: input.connectionId,
       source: input.source,
-      receivedAt: new Date(),
+      receivedAt: input.receivedAt ?? new Date(),
       syncRunId: run!.id,
       syncClaimToken: claimToken,
       measurements: input.measurements
@@ -182,11 +186,18 @@ beforeAll(async () => {
       ownerId: owners.lease,
       model: "Synthetic lease",
       vin: "WBAMVERV000000003"
+    },
+    {
+      id: vehiclesByOwner.received,
+      ownerId: owners.received,
+      model: "Synthetic data time",
+      vin: "WBAMVERV000000004"
     }
   ]);
   for (const [connectionId, ownerId, vehicleId, vin] of [
     [personalConnectionId, owners.personal, vehiclesByOwner.personal, "WBAMVERV000000002"],
-    [leaseConnectionId, owners.lease, vehiclesByOwner.lease, "WBAMVERV000000003"]
+    [leaseConnectionId, owners.lease, vehiclesByOwner.lease, "WBAMVERV000000003"],
+    [receivedConnectionId, owners.received, vehiclesByOwner.received, "WBAMVERV000000004"]
   ] as const) {
     await administrative.db.insert(bmwConnections).values({
       id: connectionId,
@@ -392,6 +403,8 @@ describe("Overview read model against real PostgreSQL", () => {
     const afterLink = await overviewService.forVehicle(principal(ownerId), vehicleId);
     expect(afterLink?.mode).toBe("personal");
     expect(afterLink?.telemetry.fuelLitres).toEqual({ state: "no_data" });
+    // The mock partition's data doesn't date the personal link (M12b follow-up).
+    expect(afterLink?.connection?.lastDataReceivedAt).toBeNull();
 
     await ingestFenced({
       ownerId,
@@ -567,6 +580,128 @@ describe("Overview read model against real PostgreSQL", () => {
       value: 95,
       measuredAt: newer
     });
+  });
+
+  it("dates the status line by the newest data through either path (M12b follow-up)", async () => {
+    const ownerId = owners.received;
+    const vehicleId = vehiclesByOwner.received;
+    const odometer = (km: number, measuredAt: string) =>
+      measurement({
+        descriptor: "vehicle.vehicle.travelledDistance",
+        value: km,
+        unit: "km",
+        measuredAt: at(measuredAt)
+      });
+    const fuel = (litres: number, measuredAt: string) =>
+      measurement({
+        descriptor: OVERVIEW_TELEMETRY_DESCRIPTORS.fuelLitres,
+        value: litres,
+        unit: "litres",
+        measuredAt: at(measuredAt)
+      });
+    const dataTime = async () =>
+      (await overviewService.forVehicle(principal(ownerId), vehicleId))?.connection
+        ?.lastDataReceivedAt ?? null;
+    const restTime = async () =>
+      (
+        await administrative.db
+          .select({ at: bmwConnections.lastSuccessfulSyncAt })
+          .from(bmwConnections)
+          .where(eq(bmwConnections.id, receivedConnectionId))
+      )[0]?.at ?? null;
+    /** A stream message through the worker's lease fence, as the MQTT path stores it. */
+    const stream = async (receivedAt: string, measurements: NormalizedTelemetryInput[]) => {
+      await administrative.db
+        .update(bmwConnections)
+        .set({
+          streamStatus: "subscribed",
+          leaseOwner: "synthetic-data-time-worker",
+          leaseGeneration: 3,
+          leaseExpiresAt: sql`now() + interval '5 minutes'`
+        })
+        .where(eq(bmwConnections.id, receivedConnectionId));
+      return workerTelemetry.ingest({
+        ownerId,
+        vehicleId,
+        connectionId: receivedConnectionId,
+        source: "bmw_mqtt",
+        receivedAt: at(receivedAt),
+        leaseOwner: "synthetic-data-time-worker",
+        leaseGeneration: 3,
+        measurements
+      });
+    };
+
+    expect(await dataTime()).toBeNull();
+
+    // A REST snapshot at 17:18 (local 19:18), recorded as the last full sync.
+    await ingestFenced({
+      ownerId,
+      vehicleId,
+      connectionId: receivedConnectionId,
+      source: "bmw_rest",
+      receivedAt: at("2026-12-21T15:18:00Z"),
+      measurements: [odometer(84_100, "2026-12-21T15:10:00Z"), fuel(40, "2026-12-21T15:10:00Z")]
+    });
+    await administrative.db
+      .update(bmwConnections)
+      .set({ lastSuccessfulSyncAt: at("2026-12-21T15:18:00Z") })
+      .where(eq(bmwConnections.id, receivedConnectionId));
+    expect(await dataTime()).toEqual(at("2026-12-21T15:18:00Z"));
+
+    // The drive arrives through the stream: the line moves, the full-sync time does not.
+    await stream("2026-12-21T17:24:00Z", [odometer(84_160, "2026-12-21T17:23:30Z")]);
+    expect(await dataTime()).toEqual(at("2026-12-21T17:24:00Z"));
+    expect(await restTime()).toEqual(at("2026-12-21T15:18:00Z"));
+
+    // A late message with an older measurement, and a snapshot that brings nothing new, don't move it.
+    await stream("2026-12-21T17:40:00Z", [fuel(41, "2026-12-21T15:00:00Z")]);
+    await ingestFenced({
+      ownerId,
+      vehicleId,
+      connectionId: receivedConnectionId,
+      source: "bmw_rest",
+      receivedAt: at("2026-12-21T17:45:00Z"),
+      measurements: [odometer(84_160, "2026-12-21T17:23:30Z"), fuel(40, "2026-12-21T15:10:00Z")]
+    });
+    expect(await dataTime()).toEqual(at("2026-12-21T17:24:00Z"));
+    const fuelState = (await overviewService.forVehicle(principal(ownerId), vehicleId))?.telemetry
+      .fuelLitres;
+    expect(fuelState).toMatchObject({ state: "available", value: 40 });
+
+    // Another owner's vehicle receiving data later changes nothing here, and the reverse.
+    const otherTime = async () =>
+      (await overviewService.forVehicle(principal(owners.personal), vehiclesByOwner.personal))
+        ?.connection?.lastDataReceivedAt ?? null;
+    const otherBefore = await otherTime();
+    await ingestFenced({
+      ownerId: owners.personal,
+      vehicleId: vehiclesByOwner.personal,
+      connectionId: personalConnectionId,
+      source: "bmw_rest",
+      receivedAt: at("2026-12-21T19:00:00Z"),
+      measurements: [fuel(20, "2026-12-21T18:59:00Z")]
+    });
+    expect(await dataTime()).toEqual(at("2026-12-21T17:24:00Z"));
+    // Its own time is the newer of what it had (earlier tests store "now") and this arrival.
+    const otherExpected = [otherBefore, at("2026-12-21T19:00:00Z")]
+      .filter((value): value is Date => value !== null)
+      .reduce((a, b) => (a > b ? a : b));
+    expect(await otherTime()).toEqual(otherExpected);
+    // Another owner can't read this vehicle's model at all.
+    expect(await overviewService.forVehicle(principal(owners.attacker), vehicleId)).toBeNull();
+
+    // A newer measurement through REST moves it too.
+    await ingestFenced({
+      ownerId,
+      vehicleId,
+      connectionId: receivedConnectionId,
+      source: "bmw_rest",
+      receivedAt: at("2026-12-21T19:50:00Z"),
+      measurements: [fuel(38, "2026-12-21T19:45:00Z")]
+    });
+    expect(await dataTime()).toEqual(at("2026-12-21T19:50:00Z"));
+    expect(await otherTime()).toEqual(otherExpected);
   });
 
   it("evaluates the stream lease with database time", async () => {

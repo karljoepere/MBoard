@@ -215,7 +215,7 @@ test("mock connection shows synthetic labelling and four primary cards including
   const main = page.getByRole("main");
   await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
   await expect(page.getByTestId("connection-status")).toContainText(
-    "Synthetic mock · snapshots only · last successful sync"
+    "Synthetic mock · snapshots only · last data received"
   );
   // M6 follow-up: one neutral subtitle; the mock provenance stays on the badge and the values.
   await expect(main.getByText("Your car at a glance", { exact: true })).toBeVisible();
@@ -300,7 +300,7 @@ test("disconnected mock keeps last received values under one disconnected status
   await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
   const status = page.getByTestId("connection-status");
   await expect(status).toHaveText(
-    /^Disconnected \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · last successful sync \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · showing last received values$/
+    /^Disconnected \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · last data received \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · showing last received values$/
   );
   const main = page.getByRole("main");
   await expect(main.getByText(/Disconnected/)).toHaveCount(1);

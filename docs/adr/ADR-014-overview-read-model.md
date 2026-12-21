@@ -1,7 +1,7 @@
 # ADR-014 — Overview read model and connection-health derivation
 
 Date: 2026-11-28
-Status: Accepted; merged through the M4 PR
+Status: Accepted; merged through the M4 PR. Amended 21 Dec 2026 (M12b follow-up): the status line shows when data last arrived.
 
 ## Context
 
@@ -31,8 +31,8 @@ The Milestone 3 Overview page imported repositories and `@mboard/integrations` d
   - Any other status maps to `action_needed`.
 - **Presentation.**
   - Each value shows a neutral age (future skew within 5 minutes reads "just now") and its absolute Europe/Tallinn time; there is no stale marker.
-  - One status line combines health with the last successful sync.
-  - A disconnected state appears once, in the status line: "Disconnected <time> · last successful sync <time> · showing last received values", falling back to wording without a time when either is unknown and to "no values were received" when nothing was retained. Value cards carry no extra historical prefix, and subtitles never repeat the disconnect (mock subtitles keep their not-BMW-data warning).
+  - One status line combines health with the last successful sync (since 21 Dec 2026: with when data last arrived; see the amendment).
+  - A disconnected state appears once, in the status line: "Disconnected <time> · last successful sync <time> · showing last received values", falling back to wording without a time when either is unknown and to "no values were received" when nothing was retained (since 21 Dec 2026: "Disconnected <time> · last data received <time> · showing last received values", see the amendment). Value cards carry no extra historical prefix, and subtitles never repeat the disconnect (mock subtitles keep their not-BMW-data warning).
   - The view model exposes `inactiveReason`: `connection_disconnected` or `link_inactive`.
 - **Refresh.** A client component calls `router.refresh()` inside a transition. It refreshes every 60 s while the document is visible and health is `live` or `connected_not_streaming`, and once on visibility or focus. Refreshes never overlap, and it makes no provider calls and adds no endpoint.
 
@@ -42,3 +42,14 @@ The Milestone 3 Overview page imported repositories and `@mboard/integrations` d
 - Personal-mode health, history and dispute handling are verified with synthetic PostgreSQL tests and the owner's later manual UI review. No live BMW request was made in M4.
 - Field-specific stale thresholds were deliberately not introduced. Age is shown neutrally and health is reported separately.
 - A link disabled while its connection is not disconnected (a VIN change or archive) keeps the `disconnected` health and history display but is labelled "BMW link inactive since <time>" ("Synthetic mock link inactive" for a mock link) through `inactiveReason: "link_inactive"`.
+
+## Amendment — 21 Dec 2026: the status line shows when data last arrived
+
+**Reason (owner's pilot finding, 21 Dec 2026).** After the first real drive since go-live the line read "Live · last successful sync 21 Dec 2026, 17:18" while the odometer card said "BMW (2 h ago)" at 21:40. `last_successful_sync_at` is set only when a REST snapshot completes (`completeSync`), so data that arrives through the live stream never moved it, and the line looked stale while the cards were current.
+
+**Decision.**
+
+- The line names when **new data last arrived**, through the stream or a REST snapshot: the newest `telemetry_latest.updated_at` of the vehicle in the link's provider mode (`OverviewLinkRecord.lastDataReceivedAt`, read owner-scoped, covered by the table's primary key; no migration). The ingest sets `updated_at` to the receipt time when it stores a measurement newer than the previous one for that descriptor; an older, late, duplicate or conflicting measurement doesn't move it, so a REST snapshot that brings nothing new doesn't either (the health word already says the connection works). Mock data never dates a personal link.
+- Wording: "Live · last data received 21 Dec 2026, 19:24", "Connected · not streaming · last data received …", "Synthetic mock · snapshots only · last data received …", "Disconnected <time> · last data received <time> · showing last received values". Without any data: "no data received yet", said once (no "no values were received" after it). When data arrived but none of the Overview's fuel, range or battery fields has a value, the values clause is left out rather than claimed.
+- Settings › BMW CarData keeps the REST time, now labelled "Last full sync"; "latest measurement" is unchanged. The cards' own measurement ages are unchanged.
+- Tests: `overview-read.integration.test.ts` (a stream message after a REST sync moves the time and leaves the REST time; a late older measurement and a snapshot without anything new don't; another owner's vehicle and the mock partition don't affect it; a newer REST measurement moves it), `overview-presentation.test.ts` (wording), `overview.spec.ts` (E2E wording).

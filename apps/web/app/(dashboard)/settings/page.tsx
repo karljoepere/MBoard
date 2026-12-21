@@ -1,6 +1,7 @@
 import { AccountPanel } from "@/components/settings/account-panel";
 import { SettingsIndexPage } from "@/components/settings/settings-shell";
 import { requirePrincipal } from "@/lib/server/session";
+import { twoFactorStatus } from "@/lib/server/two-factor-status";
 import {
   attachmentService,
   galleryService,
@@ -20,12 +21,13 @@ import {
 
 export default async function SettingsPage() {
   const principal = await requirePrincipal();
-  const [vehicles, overview, documents, gallery, links] = await Promise.all([
+  const [vehicles, overview, documents, gallery, links, twoFactor] = await Promise.all([
     vehicleService.list(principal),
     overviewService.selected(principal),
     attachmentService.usage(principal),
     galleryService.usage(principal),
-    guestLinkService.list(principal)
+    guestLinkService.list(principal),
+    twoFactorStatus(principal.userId)
   ]);
   return (
     <SettingsIndexPage
@@ -39,7 +41,11 @@ export default async function SettingsPage() {
         admin: ADMINISTRATION_SUBTITLE
       }}
     >
-      <AccountPanel email={principal.email} role={roleLabel(principal.role)} />
+      <AccountPanel
+        email={principal.email}
+        role={roleLabel(principal.role)}
+        twoFactor={twoFactor}
+      />
     </SettingsIndexPage>
   );
 }

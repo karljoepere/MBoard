@@ -2,10 +2,10 @@
 
 import { clientLabel } from "@mboard/domain";
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { loadPageAfterAuthChange } from "@/lib/client/full-page-load";
 import { formatAge } from "@/lib/time-format";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +22,6 @@ function isSessionNotFresh(error: { code?: string | undefined } | null): boolean
 }
 
 export function SessionManager() {
-  const router = useRouter();
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [currentToken, setCurrentToken] = useState<string | null>(null);
   const [viewState, setViewState] = useState<SessionViewState>("loading");
@@ -81,8 +80,7 @@ export function SessionManager() {
       setError("Sign-out failed. Retry before signing in again.");
       return;
     }
-    router.replace("/login");
-    router.refresh();
+    loadPageAfterAuthChange("/login");
   }
 
   async function revokeSession(token: string) {
@@ -96,16 +94,14 @@ export function SessionManager() {
       return;
     }
     if (token === currentToken) {
-      router.replace("/login");
-      router.refresh();
+      loadPageAfterAuthChange("/login");
       return;
     }
     const refreshed = await authClient.listSessions();
     setRevokingToken(null);
     if (refreshed.error) {
       if (refreshed.error.code === "UNAUTHORIZED") {
-        router.replace("/login");
-        router.refresh();
+        loadPageAfterAuthChange("/login");
         return;
       }
       setActionError(

@@ -43,7 +43,12 @@ export type OverviewLinkRecord = {
   streamStatus: SafeBmwConnection["streamStatus"];
   /** `lease_expires_at > now()` evaluated by PostgreSQL, never by the web process clock. */
   leaseActive: boolean;
-  lastSuccessfulSyncAt: Date | null;
+  /**
+   * When new data last arrived for the vehicle in this provider mode, through the stream or a REST
+   * snapshot: the newest `telemetry_latest.updated_at`, which is the receipt time of a stored
+   * measurement newer than the one before (M12b follow-up, ADR-014 amendment). `null` before any.
+   */
+  lastDataReceivedAt: Date | null;
   /** Connection disconnect time, or the time a link was disabled for another reason. */
   historicalSince: Date | null;
 };
@@ -128,7 +133,7 @@ export type OverviewVehicleModel = {
   odometer: { km: number; measuredAt: Date; provenance: "manual" | "bmw" } | null;
   connection: {
     providerMode: ProviderMode;
-    lastSuccessfulSyncAt: Date | null;
+    lastDataReceivedAt: Date | null;
     historicalSince: Date | null;
     /** Why health is `disconnected`; `null` for any other health. */
     inactiveReason: InactiveReason | null;
@@ -317,7 +322,7 @@ export function buildOverviewModel(input: {
     odometer: input.odometer,
     connection: {
       providerMode: mode,
-      lastSuccessfulSyncAt: link.lastSuccessfulSyncAt,
+      lastDataReceivedAt: link.lastDataReceivedAt,
       historicalSince: health === "disconnected" ? link.historicalSince : null,
       inactiveReason: classifyInactiveReason(link)
     },

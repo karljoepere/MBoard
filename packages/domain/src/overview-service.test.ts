@@ -60,7 +60,7 @@ function link(overrides: Partial<OverviewLinkRecord> = {}): OverviewLinkRecord {
     connectionStatus: "ready",
     streamStatus: "subscribed",
     leaseActive: true,
-    lastSuccessfulSyncAt: measuredAt,
+    lastDataReceivedAt: measuredAt,
     historicalSince: null,
     ...overrides
   };
@@ -393,7 +393,7 @@ describe("Overview view models", () => {
     expect(model.mode).toBe("personal");
     expect(model.connection).toEqual({
       providerMode: "personal",
-      lastSuccessfulSyncAt: measuredAt,
+      lastDataReceivedAt: measuredAt,
       historicalSince: null,
       inactiveReason: null
     });
@@ -451,7 +451,7 @@ describe("inactive link view model", () => {
     expect(model.health).toBe("disconnected");
     expect(model.connection).toEqual({
       providerMode: "personal",
-      lastSuccessfulSyncAt: measuredAt,
+      lastDataReceivedAt: measuredAt,
       historicalSince: since,
       inactiveReason: "link_inactive"
     });

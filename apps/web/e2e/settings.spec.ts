@@ -533,7 +533,7 @@ test.describe("with an own account", () => {
       )
     ).toBeVisible();
     const main = page.getByRole("main");
-    await expect(main).toContainText("0021_m12a_operations_status");
+    await expect(main).toContainText("0022_m12b_two_factor");
     await expect(main).toContainText("Reachable");
     await expect(main).toContainText("Development capture");
     // M12a: the E2E run has no backup job and no worker heartbeat.

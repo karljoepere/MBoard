@@ -1404,6 +1404,12 @@ async function main() {
     await seedGalleryFixtures();
     await seedSettingsFixtures();
     await seedGuestFixtures();
+    // M12b (two-factor.spec.ts): one member per project who turns two-factor sign-in on and off.
+    for (const project of ["desktop", "mobile"] as const)
+      await createVerifiedUser(`e2e-m12b-${project}@example.invalid`);
+    // M12b follow-up (sign-in-navigation.spec.ts): signs in and out with a delayed page.
+    for (const project of ["desktop", "mobile"] as const)
+      await createVerifiedUser(`e2e-m12b-nav-${project}@example.invalid`);
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();
