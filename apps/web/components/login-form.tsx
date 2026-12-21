@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
+import { loadPageAfterAuthChange } from "@/lib/client/full-page-load";
 import {
   signInWithPassword,
   verifySignInBackupCode,
@@ -49,7 +49,6 @@ type Step = "password" | "code" | "backup";
  * is no session, so nothing of the dashboard can appear; the password is never kept.
  */
 export function LoginForm() {
-  const router = useRouter();
   const [step, setStep] = useState<Step>("password");
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -87,6 +86,11 @@ export function LoginForm() {
                 .toLowerCase(),
               String(form.get("password") ?? "")
             );
+            if (result.kind === "signed-in") {
+              // "Signing in…" stays until the Overview has loaded.
+              loadPageAfterAuthChange("/");
+              return;
+            }
             setPending(false);
             if (result.kind === "failed") {
               setError(
@@ -96,13 +100,9 @@ export function LoginForm() {
               );
               return;
             }
-            if (result.kind === "code-required") {
-              // The password leaves the page with the form; "Back to sign-in" starts empty.
-              setStep("code");
-              return;
-            }
-            router.push("/");
-            router.refresh();
+            // The code is required: the password leaves the page with the form; "Back to
+            // sign-in" starts empty.
+            setStep("code");
           }}
         >
           <label className="block text-sm font-medium">
@@ -135,6 +135,16 @@ export function LoginForm() {
           <Button className="w-full" type="submit" disabled={pending || !hydrated}>
             {pending ? "Signing in…" : "Sign in"}
           </Button>
+          {hydrated ? null : (
+            // Server-rendered only and removed by hydration. If a page script never loads, the
+            // button would stay grey without a word: this line appears after 8 s by CSS alone.
+            <p
+              className="invisible animate-reveal-late text-sm text-muted"
+              data-testid="sign-in-loading"
+            >
+              Still loading. If the button stays grey, reload the page.
+            </p>
+          )}
           <div className="flex flex-wrap justify-between gap-3 text-sm">
             <Link
               className="text-accent underline-offset-4 hover:underline"
@@ -151,10 +161,8 @@ export function LoginForm() {
           kind={step === "code" ? "app" : "backup"}
           onSwitch={() => setStep(step === "code" ? "backup" : "code")}
           onRestart={restart}
-          onSignedIn={() => {
-            router.push("/");
-            router.refresh();
-          }}
+          // "Checking…" stays until the Overview has loaded.
+          onSignedIn={() => loadPageAfterAuthChange("/")}
         />
       )}
     </div>

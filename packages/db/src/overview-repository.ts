@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, max, sql } from "drizzle-orm";
 import type {
   OverviewLinkRecord,
   OverviewReadPort,
@@ -69,7 +69,6 @@ export class OverviewReadRepository implements OverviewReadPort {
         connectionStatus: bmwConnections.status,
         streamStatus: bmwConnections.streamStatus,
         leaseActive: sql<boolean>`coalesce(${bmwConnections.leaseExpiresAt} > now(), false)`,
-        lastSuccessfulSyncAt: bmwConnections.lastSuccessfulSyncAt,
         disconnectedAt: bmwConnections.disconnectedAt
       })
       .from(bmwVehicleLinks)
@@ -84,6 +83,18 @@ export class OverviewReadRepository implements OverviewReadPort {
       .where(and(eq(bmwVehicleLinks.ownerId, ownerId), eq(bmwVehicleLinks.vehicleId, vehicleId)))
       .limit(1);
     if (!row) return null;
+    // New data through either path (M12b follow-up): the REST time alone never moves with the
+    // stream. Only the link's provider mode counts, so mock data never dates a personal link.
+    const [received] = await tx
+      .select({ at: max(telemetryLatest.updatedAt) })
+      .from(telemetryLatest)
+      .where(
+        and(
+          eq(telemetryLatest.ownerId, ownerId),
+          eq(telemetryLatest.vehicleId, vehicleId),
+          eq(telemetryLatest.providerMode, row.providerMode)
+        )
+      );
     const historicalSince =
       row.connectionStatus === "disconnected"
         ? (row.disconnectedAt ?? row.linkUpdatedAt)
@@ -96,7 +107,7 @@ export class OverviewReadRepository implements OverviewReadPort {
       connectionStatus: row.connectionStatus,
       streamStatus: row.streamStatus,
       leaseActive: row.leaseActive === true,
-      lastSuccessfulSyncAt: row.lastSuccessfulSyncAt,
+      lastDataReceivedAt: received?.at ?? null,
       historicalSince
     };
   }
