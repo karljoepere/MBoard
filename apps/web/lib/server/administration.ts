@@ -5,16 +5,41 @@ import { statfs } from "node:fs/promises";
 import type { ApplicationPrincipal } from "@mboard/domain";
 
 import { getServerEnvironment } from "./env";
-import { administrationRepository } from "./services";
+import { administrationRepository, operationsStatusRepository } from "./services";
 
 export type AdministrationHealth = {
   database: { reachable: boolean; latestMigration: string | null };
   /** `null` when the storage directory's disk can't be read. */
   freeDiskBytes: number | null;
   storedBytes: number;
-  email: "Development capture" | "Not configured";
-  backups: "Not configured";
+  email: "Development capture" | "Resend" | "Not configured";
+  /** M12a: from `operations_status`; `null` when the status can't be read. */
+  backup: {
+    lastSuccessAt: string | null;
+    lastFailureAt: string | null;
+    backupBytes: number | null;
+  } | null;
+  worker: { lastSeenAt: string | null; version: string | null } | null;
 };
+
+async function operationsHealth(): Promise<Pick<AdministrationHealth, "backup" | "worker">> {
+  try {
+    const status = await operationsStatusRepository.read();
+    return {
+      backup: {
+        lastSuccessAt: status.backup.lastSuccessAt?.toISOString() ?? null,
+        lastFailureAt: status.backup.lastFailureAt?.toISOString() ?? null,
+        backupBytes: status.backup.backupBytes
+      },
+      worker: {
+        lastSeenAt: status.worker.lastSeenAt?.toISOString() ?? null,
+        version: status.worker.version
+      }
+    };
+  } catch {
+    return { backup: null, worker: null };
+  }
+}
 
 async function freeDiskBytes(): Promise<number | null> {
   try {
@@ -39,10 +64,11 @@ async function databaseHealth(): Promise<AdministrationHealth["database"]> {
  */
 export async function administrationOverview(principal: ApplicationPrincipal) {
   if (principal.role !== "administrator") return null;
-  const [accounts, database, free] = await Promise.all([
+  const [accounts, database, free, operations] = await Promise.all([
     administrationRepository.users(),
     databaseHealth(),
-    freeDiskBytes()
+    freeDiskBytes(),
+    operationsHealth()
   ]);
   const environment = getServerEnvironment();
   const users = accounts.map((account) => ({
@@ -58,12 +84,13 @@ export async function administrationOverview(principal: ApplicationPrincipal) {
     database,
     freeDiskBytes: free,
     storedBytes: users.reduce((sum, { storedBytes }) => sum + storedBytes, 0),
-    // External delivery has no provider yet and fails closed, so it counts as not configured.
     email:
       environment.EMAIL_DELIVERY_MODE === "capture" && environment.APP_ENV !== "production"
         ? "Development capture"
-        : "Not configured",
-    backups: "Not configured"
+        : environment.EMAIL_DELIVERY_MODE === "external" && environment.EMAIL_PROVIDER_API_KEY
+          ? "Resend"
+          : "Not configured",
+    ...operations
   };
   return { users, health };
 }

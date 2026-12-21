@@ -1641,7 +1641,8 @@ describe("BMW worker lease and telemetry ingestion", () => {
           APP_ENV: "test",
           DATABASE_WORKER_URL: workerUrl.toString(),
           BMW_PROVIDER: "mock",
-          BMW_PERSONAL_ENABLED: false
+          BMW_PERSONAL_ENABLED: false,
+          MBOARD_VERSION: "test"
         },
         keyring: null,
         processId: "worker-test",
@@ -1664,7 +1665,8 @@ describe("BMW worker lease and telemetry ingestion", () => {
           APP_ENV: "test",
           DATABASE_WORKER_URL: workerUrl.toString(),
           BMW_PROVIDER: "mock",
-          BMW_PERSONAL_ENABLED: false
+          BMW_PERSONAL_ENABLED: false,
+          MBOARD_VERSION: "test"
         },
         keyring: null,
         processId: "worker-test-dedup",

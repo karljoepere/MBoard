@@ -1,0 +1,6 @@
+# Included by the Caddyfile when MBOARD_WWW_REDIRECT=on: www.<domain> redirects to the bare domain.
+# Turn it on only after the www DNS record exists, or certificate issuance for it keeps failing.
+www.{$MBOARD_DOMAIN} {
+	header -Server
+	redir https://{$MBOARD_DOMAIN}{uri} permanent
+}

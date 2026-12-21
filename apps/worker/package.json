@@ -6,16 +6,17 @@
   "scripts": {
     "dev": "dotenv run -f ../../.env.local -- node --import tsx src/index.ts",
     "start": "dotenv run -f ../../.env.local -- node --import tsx src/index.ts",
-    "typecheck": "tsc --project tsconfig.json"
+    "typecheck": "tsc --project tsconfig.json",
+    "ops": "node --import tsx src/ops/cli.ts"
   },
   "dependencies": {
     "@mboard/db": "workspace:*",
     "@mboard/domain": "workspace:*",
     "@mboard/integrations": "workspace:*",
+    "tsx": "4.23.15",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "dotenv": "18.0.10",
-    "tsx": "4.23.15"
+    "dotenv": "18.0.10"
   }
 }

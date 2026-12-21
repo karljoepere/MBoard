@@ -1,5 +1,5 @@
-import type { Page, TestInfo } from "@playwright/test";
-import { expect, test } from "@playwright/test";
+import type { Page, TestInfo } from "./fixtures";
+import { expect, test } from "./fixtures";
 
 import {
   SYNTHETIC_EXIF_MARKER,

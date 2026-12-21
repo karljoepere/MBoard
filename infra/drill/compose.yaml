@@ -1,0 +1,51 @@
+# Restore drill on the owner's PC (Milestone 12a; docs/DEPLOYMENT.md, "Restore drill on your PC").
+# Its own compose project, PostgreSQL and volume (mboard_drill_postgres_data); nothing here touches
+# the development database or its volume (mboard_postgres_data). PowerShell, from the repository:
+#
+#   $env:MBOARD_VERSION = "v0.12.0"
+#   docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops run --rm tools restore-drill
+#   docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops down --volumes
+#
+# .env.ops (git-ignored, written by the owner from the password manager) holds RESTIC_REPOSITORY,
+# RESTIC_PASSWORD, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY — ideally a read-only B2 key.
+# The passwords below are not secrets: this PostgreSQL publishes no port and is deleted afterwards.
+name: mboard-drill
+
+services:
+  postgres:
+    image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+    environment:
+      POSTGRES_DB: mboard
+      POSTGRES_USER: mboard_migrator
+      POSTGRES_PASSWORD: drill-only-no-published-port
+      MBOARD_DB_RUNTIME_PASSWORD: drill-only-no-published-port
+      MBOARD_DB_WORKER_PASSWORD: drill-only-no-published-port
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mboard_migrator -d mboard"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - drill_postgres_data:/var/lib/postgresql
+      - ../postgres/init-production.sh:/docker-entrypoint-initdb.d/10-mboard-production.sh:ro
+
+  tools:
+    image: ghcr.io/karljoepere/mboard-tools:${MBOARD_VERSION:?Set MBOARD_VERSION to the release tag}
+    profiles: [tools]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: Europe/Tallinn
+      MBOARD_DB_HOST: postgres
+      MBOARD_DB_NAME: mboard
+      MBOARD_DB_MIGRATOR_USER: mboard_migrator
+      MBOARD_DB_MIGRATOR_PASSWORD: drill-only-no-published-port
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?Put the restic settings in .env.ops}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?Put the restic settings in .env.ops}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Put the B2 key in .env.ops}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Put the B2 key in .env.ops}
+
+volumes:
+  drill_postgres_data:
+    name: mboard_drill_postgres_data

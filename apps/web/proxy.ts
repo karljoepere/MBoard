@@ -1,15 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { appPagePolicy } from "@/lib/content-security-policy";
 import { guestPagePolicy } from "@/lib/guest-page-rules";
 
 /**
- * The guest page's content security policy with a nonce per request (Next.js adds the nonce it
- * finds in the request's policy to its own scripts). It only sets headers: the page itself decides
- * who may see it.
+ * A content security policy with a fresh nonce per request for every page (Next.js adds the
+ * nonce it finds in the request's policy to its own scripts, so every page renders dynamically).
+ * `/share` keeps its stricter guest policy. It only sets headers: each page decides who may see
+ * it.
  */
 export function proxy(request: NextRequest): NextResponse {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
-  const policy = guestPagePolicy(nonce, process.env.NODE_ENV === "development");
+  const development = process.env.NODE_ENV === "development";
+  const policy =
+    request.nextUrl.pathname === "/share"
+      ? guestPagePolicy(nonce, development)
+      : appPagePolicy(nonce, development);
   const headers = new Headers(request.headers);
   headers.set("content-security-policy", policy);
   const response = NextResponse.next({ request: { headers } });
@@ -17,4 +23,10 @@ export function proxy(request: NextRequest): NextResponse {
   return response;
 }
 
-export const config = { matcher: "/share" };
+export const config = {
+  // Pages only: API routes, the guest link and file routes under /share/ set their own policies,
+  // and static files need none.
+  matcher: [
+    "/((?!api/|_next/static/|_next/image|share/|favicon\\.ico$|icon\\.svg$|icon-|apple-touch-icon|manifest\\.webmanifest$).*)"
+  ]
+};

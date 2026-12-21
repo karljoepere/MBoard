@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createObservedFailureSignal,
   environmentSchema,
+  expectedWorkerDatabase,
   nextRestRetryDelay,
   shouldLogMqttIngestionSummary
 } from "./index";
@@ -58,5 +59,154 @@ describe("worker database boundary", () => {
         DATABASE_WORKER_URL: "postgres://mboard_worker:synthetic@127.0.0.1:54329/mboard_test"
       }).success
     ).toBe(false);
+  });
+});
+
+describe("worker environments (M12a)", () => {
+  const keys = { BMW_ENCRYPTION_ACTIVE_VERSION: "1", BMW_ENCRYPTION_KEYS: "1:synthetic" };
+  const personal = {
+    BMW_PROVIDER: "personal",
+    BMW_PERSONAL_ENABLED: "true",
+    BMW_PERSONAL_CLIENT_ID: "synthetic-client",
+    BMW_ALLOWED_OWNER_EMAIL: "owner@example.invalid",
+    ...keys
+  };
+  const urls = {
+    development: "postgres://mboard_worker:synthetic@127.0.0.1:54329/mboard_dev",
+    test: "postgres://mboard_test_worker:synthetic@127.0.0.1:54329/mboard_test",
+    production: "postgres://mboard_worker:synthetic@postgres:5432/mboard"
+  } as const;
+
+  it("treats empty optional values from compose as unset", () => {
+    const parsed = environmentSchema.parse({
+      APP_ENV: "production",
+      DATABASE_WORKER_URL: urls.production,
+      BMW_PERSONAL_CLIENT_ID: "",
+      BMW_ALLOWED_OWNER_EMAIL: "",
+      BMW_ENCRYPTION_ACTIVE_VERSION: "",
+      BMW_ENCRYPTION_KEYS: "",
+      HEALTHCHECKS_WORKER_URL: "",
+      MBOARD_VERSION: ""
+    });
+    expect(parsed.BMW_ENCRYPTION_ACTIVE_VERSION).toBeUndefined();
+    expect(parsed.MBOARD_VERSION).toBe("dev");
+    expect(
+      environmentSchema.safeParse({
+        APP_ENV: "production",
+        DATABASE_WORKER_URL: urls.production,
+        ...personal,
+        BMW_ENCRYPTION_KEYS: ""
+      }).success
+    ).toBe(false);
+  });
+
+  it("expects each environment's own database and the shared role names", () => {
+    expect(expectedWorkerDatabase("development")).toEqual({
+      database: "mboard_dev",
+      role: "mboard_worker"
+    });
+    expect(expectedWorkerDatabase("test")).toEqual({
+      database: "mboard_test",
+      role: "mboard_test_worker"
+    });
+    expect(expectedWorkerDatabase("production")).toEqual({
+      database: "mboard",
+      role: "mboard_worker"
+    });
+    for (const appEnv of ["development", "test", "production"] as const)
+      expect(
+        environmentSchema.safeParse({ APP_ENV: appEnv, DATABASE_WORKER_URL: urls[appEnv] }).success
+      ).toBe(true);
+    expect(
+      environmentSchema.safeParse({ APP_ENV: "production", DATABASE_WORKER_URL: urls.development })
+        .success
+    ).toBe(false);
+    expect(
+      environmentSchema.safeParse({
+        APP_ENV: "production",
+        DATABASE_WORKER_URL: "postgres://mboard_migrator:synthetic@postgres:5432/mboard"
+      }).success
+    ).toBe(false);
+  });
+
+  it("allows personal BMW in development and production, never in tests", () => {
+    for (const appEnv of ["development", "production"] as const)
+      expect(
+        environmentSchema.safeParse({
+          APP_ENV: appEnv,
+          DATABASE_WORKER_URL: urls[appEnv],
+          ...personal
+        }).success
+      ).toBe(true);
+    expect(
+      environmentSchema.safeParse({ APP_ENV: "test", DATABASE_WORKER_URL: urls.test, ...personal })
+        .success
+    ).toBe(false);
+  });
+
+  it("still requires the explicit provider and every personal field", () => {
+    for (const appEnv of ["development", "production"] as const) {
+      expect(
+        environmentSchema.safeParse({
+          APP_ENV: appEnv,
+          DATABASE_WORKER_URL: urls[appEnv],
+          ...personal,
+          BMW_PROVIDER: "mock"
+        }).success
+      ).toBe(false);
+      for (const field of [
+        "BMW_PERSONAL_CLIENT_ID",
+        "BMW_ALLOWED_OWNER_EMAIL",
+        "BMW_ENCRYPTION_ACTIVE_VERSION",
+        "BMW_ENCRYPTION_KEYS"
+      ] as const) {
+        const incomplete: Record<string, string> = {
+          APP_ENV: appEnv,
+          DATABASE_WORKER_URL: urls[appEnv],
+          ...personal
+        };
+        delete incomplete[field];
+        expect(environmentSchema.safeParse(incomplete).success).toBe(false);
+      }
+    }
+  });
+
+  it("keeps personal BMW off by default in every environment", () => {
+    for (const appEnv of ["development", "test", "production"] as const) {
+      const parsed = environmentSchema.parse({
+        APP_ENV: appEnv,
+        DATABASE_WORKER_URL: urls[appEnv]
+      });
+      expect(parsed.BMW_PERSONAL_ENABLED).toBe(false);
+      expect(parsed.BMW_PROVIDER).toBe("mock");
+      expect(parsed.HEALTHCHECKS_WORKER_URL).toBeUndefined();
+      expect(parsed.MBOARD_VERSION).toBe("dev");
+    }
+  });
+
+  it("needs HTTPS and the web health URL for a Healthchecks ping, and a bounded version", () => {
+    const base = { APP_ENV: "production", DATABASE_WORKER_URL: urls.production };
+    expect(
+      environmentSchema.safeParse({
+        ...base,
+        HEALTHCHECKS_WORKER_URL: "https://hc-ping.example.invalid/synthetic",
+        MBOARD_WEB_HEALTH_URL: "http://web:3000/api/health"
+      }).success
+    ).toBe(true);
+    expect(
+      environmentSchema.safeParse({
+        ...base,
+        HEALTHCHECKS_WORKER_URL: "https://hc-ping.example.invalid/synthetic"
+      }).success
+    ).toBe(false);
+    expect(
+      environmentSchema.safeParse({
+        ...base,
+        HEALTHCHECKS_WORKER_URL: "http://hc-ping.example.invalid/synthetic",
+        MBOARD_WEB_HEALTH_URL: "http://web:3000/api/health"
+      }).success
+    ).toBe(false);
+    expect(environmentSchema.safeParse({ ...base, MBOARD_VERSION: "v0.12.0" }).success).toBe(true);
+    expect(environmentSchema.safeParse({ ...base, MBOARD_VERSION: "v0.12 0" }).success).toBe(false);
   });
 });

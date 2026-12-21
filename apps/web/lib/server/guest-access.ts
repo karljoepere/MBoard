@@ -61,8 +61,9 @@ const shared = globalThis as { mboardGuestLookups?: FailedLookupLimiter };
 export const guestLookupLimiter = (shared.mboardGuestLookups ??= new FailedLookupLimiter());
 
 /**
- * The sign-in limiter's client IP. Without a trusted proxy (until M12) there is none in
- * production, and all clients share one bucket.
+ * The sign-in limiter's client IP. In production it is the address Caddy put in
+ * X-Forwarded-For, trusted only from Caddy's fixed address (TRUSTED_PROXY_CIDRS, M12a); without a
+ * trusted proxy there is none, and all clients share one bucket.
  */
 function clientOf(headers: Headers): string {
   return getIP(headers, auth.options) ?? "no-trusted-ip";

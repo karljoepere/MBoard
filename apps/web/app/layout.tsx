@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 
 import { HydrationMarker } from "@/components/hydration-marker";
 
@@ -25,7 +26,10 @@ export const viewport: Viewport = {
   viewportFit: "cover"
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Every page renders per request: the content security policy's nonce (proxy.ts) can only be
+  // applied while rendering, never to a page prerendered at build time (M12a).
+  await connection();
   return (
     <html lang="en" className="dark">
       <body>

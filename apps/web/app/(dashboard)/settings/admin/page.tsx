@@ -7,7 +7,13 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { administrationOverview } from "@/lib/server/administration";
 import { database } from "@/lib/server/database";
 import { requirePrincipal } from "@/lib/server/session";
-import { formatDiskSpace, roleLabel, roundedMegabytes } from "@/lib/settings-presentation";
+import {
+  backupStatusLine,
+  formatDiskSpace,
+  roleLabel,
+  roundedMegabytes,
+  workerStatusLine
+} from "@/lib/settings-presentation";
 import { formatAbsoluteTime, formatCalendarDay } from "@/lib/time-format";
 
 /** Operational metadata only: never another owner's vehicles, records or files. */
@@ -26,7 +32,19 @@ export default async function AdministrationPage() {
     })
   );
   const { users, health } = overview;
-  const healthRows: Array<{ label: string; value: string; detail?: string | null }> = [
+  const backup = health.backup
+    ? backupStatusLine(health.backup)
+    : { text: "Status unavailable", tone: "danger" as const };
+  // Rendered on the server per request; "seen 20 s ago" is the age at that moment.
+  const worker = health.worker
+    ? workerStatusLine(health.worker.lastSeenAt, new Date())
+    : { text: "Status unavailable", tone: "danger" as const };
+  const healthRows: Array<{
+    label: string;
+    value: string;
+    detail?: string | null;
+    tone?: "normal" | "danger";
+  }> = [
     {
       label: "Database",
       value: health.database.reachable ? "Reachable" : "Not reachable",
@@ -41,7 +59,13 @@ export default async function AdministrationPage() {
       detail: `${formatDiskSpace(health.storedBytes)} stored`
     },
     { label: "Email delivery", value: health.email },
-    { label: "Backups", value: health.backups }
+    { label: "Backups", value: backup.text, tone: backup.tone },
+    {
+      label: "Worker",
+      value: worker.text,
+      detail: health.worker?.version ? `Version ${health.worker.version}` : null,
+      tone: worker.tone
+    }
   ];
   return (
     <SettingsSectionPage current="admin" role={principal.role}>
@@ -97,13 +121,16 @@ export default async function AdministrationPage() {
           </CardHeader>
           <CardContent>
             <dl className="divide-y divide-border rounded-xl border border-border text-sm">
-              {healthRows.map(({ label, value, detail }) => (
+              {healthRows.map(({ label, value, detail, tone }) => (
                 <div
                   key={label}
                   className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 p-3"
+                  data-testid={`health-${label.toLowerCase().replaceAll(" ", "-")}`}
                 >
                   <dt className="font-medium">{label}</dt>
-                  <dd className="min-w-0 break-words text-right text-muted">
+                  <dd
+                    className={`min-w-0 break-words text-right ${tone === "danger" ? "text-danger" : "text-muted"}`}
+                  >
                     {value}
                     {detail ? <span className="block text-xs">{detail}</span> : null}
                   </dd>

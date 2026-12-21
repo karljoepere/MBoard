@@ -1,0 +1,37 @@
+# Production smoke test override (Milestone 12a): the real production compose file with a
+# throwaway environment, its own volume and network names, Caddy on https://localhost:8443 with
+# Caddy's internal CA, and no external request (Resend resolves to nowhere; no backup service; a
+# local restic repository). Used only by infra/smoke/production-smoke.sh; never on the server.
+# MBOARD_SMOKE_HUB=mirror.gcr.io pulls the same pinned digests through a Docker
+# Hub mirror when Docker Hub rate-limits anonymous pulls; CI leaves it unset.
+services:
+  caddy:
+    image: ${MBOARD_SMOKE_HUB:-docker.io}/library/caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+    ports: !override
+      - "127.0.0.1:8443:8443"
+  web:
+    extra_hosts:
+      - "api.resend.com:127.0.0.1"
+  postgres:
+    image: ${MBOARD_SMOKE_HUB:-docker.io}/library/postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+  backup:
+    profiles: [disabled]
+  tools:
+    environment:
+      MBOARD_CHECK_SUBSET: "100%"
+
+networks:
+  internal:
+    name: mboard_smoke_internal
+
+volumes:
+  postgres_data:
+    name: mboard_smoke_postgres_data
+  storage:
+    name: mboard_smoke_storage
+  caddy_data:
+    name: mboard_smoke_caddy_data
+  caddy_config:
+    name: mboard_smoke_caddy_config
+  ops_work:
+    name: mboard_smoke_ops_work
