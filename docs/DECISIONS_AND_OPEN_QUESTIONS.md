@@ -29,7 +29,7 @@ Current phase: M0–M5d are approved and merged; the current `main` baseline is 
 | Circuit maps | 9 | find rights-cleared/authorized SVG or user uploads; fallback flag icon; no generated inaccurate geometry |
 | ~~Complete factory codes and BMW vehicle image rights~~ — closed in M10a (ADR-022) | 10a | facts and codes come from the owner's own CarData archive and hand entry from the BMW AIR report, with their source; no VIN decoder. The image is the render in the owner's own CarData archive, shown to its owner and, since M11b, on the guest page of that vehicle's links (owner decision of 11 Dec 2026, ADR-025) |
 | ~~Guest link expiry defaults~~ — closed in M11b (ADR-025); quota, retention, privacy | 11–12 | links last 1, 7 (default) or 30 days, never longer; per-link choices with costs, documents and photo places off and the VIN on. Backup retention closed in M12a (7 daily, 4 weekly, 3 monthly; ADR-026); captured development emails are never kept in production. Still open: retention of deleted accounts' data and the legal/privacy check before inviting friends (M13) |
-| ~~Exact hosting provider, domain, cost & backup storage~~ — closed in M12a (ADR-026) | 12 | OVHcloud VPS-1 (≈ €3.81/month excl. VAT), `mboard.ee` at zone.ee (€8.37/year excl. VAT), restic to Backblaze B2 (EU, free under 10 GB), Resend free tier; checked 12–14 Dec 2026. The restore path is tested in CI; the first real restore drill is the owner's runbook step 17. |
+| ~~Exact hosting provider, domain, cost & backup storage~~ — closed in M12a (ADR-026) | 12 | Planned OVHcloud VPS-1 (≈ €3.81/month excl. VAT) was sold out; production runs on a netcup VPS 500 G12.5 (€9.90/month incl. VAT, monthly; ADR-026 amendment of 21 Dec 2026). `mboard.ee` at zone.ee (€8.37/year excl. VAT), restic to Backblaze B2 (EU, free under 10 GB), Resend free tier. Live since 21 Dec 2026; the owner's first restore drill on the PC from a production backup passed. |
 | Native app, commercialization and broader model support | Future | require product/legal review, observed usage and new scope |
 
 Scope tradeoffs: no OBD, GPS, DTC/fault memory, Check Control, coolant temperature, tire pressure/temperature, live track timing, direct video uploads, refuel reminders, estimated health score, generic AI insights, public registration, subscription tiers, price scraping, auto market valuation, complex microservices. These are deliberate exclusions, not unfinished MVP bugs.
@@ -129,10 +129,34 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 12b decisions (owner-approved, 21 Dec 2026; ADR-027)
+
+- **Split:** 12b = two-factor sign-in only; **12c** = email reminders, performance checks and the owner pilot's findings.
+- **Factor:** an authenticator app (TOTP, 6 digits, 30 s) plus 10 one-time backup codes. The owner uses the iPhone home-screen app and a Windows PC. No SMS or email codes, no passkeys.
+- **Remembered device:** "Remember this device for 30 days", off by default.
+- **Optional per user,** off until turned on in Settings › Account; nobody is forced.
+- **Recovery:** first a backup code; otherwise `mboard-ops reset-two-factor <email>` on the server (one account, one transaction, counts only). An administrator's reset button is M13.
+
+### Implementation interpretations (agent, pending review)
+
+- Better Auth's `twoFactor` plugin is used as shipped (1.7.27); its three gaps are closed around it (ADR-027): turning on signs out every other session and forgets remembered devices before the flag is written; a password change or reset, turning off and turning on forget every remembered device; `get-totp-uri`, `send-otp` and `verify-otp` are disabled (404). The library's non-transactional confirmation is repaired by the recovery command, not patched. Remembered devices are renewed for 30 days at each sign-in with them (library behaviour, accepted).
+- The issuer is "MBoard" in production and "MBoard (local)" elsewhere.
+- Rate limits per client IP: code checks 10 per minute, enable/disable/new codes 5 per minute (instead of the plugin's 3 per 10 s).
+- `two_factors` has no `updated_at` (the plugin would never set it) and no RLS (grants only, like the other Better Auth tables).
+- The QR code uses `lean-qr@2.7.4` (MIT, no dependencies), rendered as inline SVG; the CSP is unchanged.
+- The turn-on dialog has three steps (password; QR code, key, link and the first code on one screen; backup codes), and says on the codes screen and on the card that the other devices were signed out.
+- The "Done" tick is also required for new backup codes.
+
+### M12c decisions recorded (21 Dec 2026, not built)
+
+- **Reminder emails** for maintenance schedules (when one is approaching and when it is due), for tasks with a deadline, and when the BMW connection needs signing in again.
+- **One email when something is coming up and one when it is due**; everything of one day goes into a single morning email.
+- **No tire-season email.**
+
 ## Milestone 12a decisions (owner-approved, 12–14 Dec 2026; ADR-026)
 
-- **Split:** 12a = go live for the owner; 12b = email reminders, two-factor sign-in, performance and pilot findings.
-- **Hosting:** OVHcloud VPS-1 (EU), Ubuntu 24.04, Docker Compose; domain `mboard.ee` at zone.ee; images built in CI and pulled from public GHCR packages; the repository is public since 14 Dec 2026, so nothing secret is ever committed.
+- **Split:** 12a = go live for the owner; 12b = email reminders, two-factor sign-in, performance and pilot findings (split again on 21 Dec 2026: 12b two-factor, 12c the rest).
+- **Hosting:** OVHcloud VPS-1 (EU), Ubuntu 24.04, Docker Compose (**amended 21 Dec 2026:** VPS-1 was sold out; production runs on a netcup VPS 500 G12.5, 2 vCore, 4 GB RAM, 64 GB SSD, €9.90 a month including VAT, monthly contract — ADR-026 amendment); domain `mboard.ee` at zone.ee; images built in CI and pulled from public GHCR packages; the repository is public since 14 Dec 2026, so nothing secret is ever committed.
 - **Email:** Resend, `MBoard <no-reply@mboard.ee>`, no tracking. **Captured-email retention (closed):** production never captures emails; the initial transfer deletes the development captures (they hold action URLs).
 - **Backups (closes the retention row):** restic, encrypted, to Backblaze B2 (EU), daily; 7 daily, 4 weekly, 3 monthly; weekly `restic check` with a 5 % read subset; alerts through Healthchecks.io.
 - **Data move:** the owner's real data moves to production with the backup tooling (the first restore drill); `mboard_dev` stays frozen afterwards.
@@ -196,7 +220,7 @@ See ADR-024 for the full record.
 
 ### Deferred (recorded, not scheduled)
 
-- ~~Guest links — M11b~~ (built, ADR-025). ~~Worker and backup status — M12a~~ (built, ADR-026). Email reminders and two-factor sign-in — M12b.
+- ~~Guest links — M11b~~ (built, ADR-025). ~~Worker and backup status — M12a~~ (built, ADR-026). ~~Two-factor sign-in — M12b~~ (built, ADR-027). Email reminders — M12c.
 - Account deletion and per-user quotas — friends beta.
 - Deleting vehicles with BMW history and their telemetry; a PDF report; changing the email address; offline use; restoring from an export.
 

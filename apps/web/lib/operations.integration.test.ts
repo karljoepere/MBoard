@@ -198,7 +198,7 @@ describe("restore checks and the initial transfer (M12a)", () => {
       const second = await databaseReport(client);
       expect(second).toEqual(first);
       expect(first.latestMigration).toBe(newestShippedMigration());
-      expect(first.expectedMigration).toBe("0021_m12a_operations_status");
+      expect(first.expectedMigration).toBe("0022_m12b_two_factor");
       expect(first.tables.operations_status).toBe(2);
       expect(first.tables.users).toBeGreaterThanOrEqual(2);
       expect(Object.keys(first.checksums)).toContain("vehicles");
@@ -250,7 +250,7 @@ describe("restore checks and the initial transfer (M12a)", () => {
     }
   });
 
-  it("purges sessions, captured emails and unconsumed tokens, and nothing else", async () => {
+  it("purges sessions, captured emails, unconsumed tokens and two-factor secrets, and nothing else", async () => {
     const client = await connect();
     try {
       const pendingInvitation = randomUUID();
@@ -280,23 +280,51 @@ describe("restore checks and the initial transfer (M12a)", () => {
           MEMBER.userId
         ]
       );
+      // M12b: a member with two-factor sign-in on (synthetic, not decryptable).
+      await client.query(
+        "insert into two_factors (user_id, secret, backup_codes, verified) values ($1, 'synthetic-secret', 'synthetic-codes', true)",
+        [MEMBER.userId]
+      );
+      await client.query("update users set two_factor_enabled = true where id = $1", [
+        MEMBER.userId
+      ]);
+      const usersWithoutFlags = async () =>
+        (
+          await client.query<{ checksum: string }>(
+            "select md5(string_agg(concat_ws('|', id, email, name, role, email_verified, application_access_enabled, created_at), E'\\n' order by id)) as checksum from users"
+          )
+        ).rows[0]?.checksum;
+      const usersBefore = await usersWithoutFlags();
       const before = await databaseReport(client);
       const result = await purgeAfterTransfer(client);
+      expect(result.twoFactorSecrets).toBeGreaterThanOrEqual(1);
       expect(result.sessions).toBeGreaterThanOrEqual(1);
       expect(result.developmentEmails).toBeGreaterThanOrEqual(1);
       expect(result.verifications).toBeGreaterThanOrEqual(1);
       expect(result.invitations).toBeGreaterThanOrEqual(1);
       const after = await databaseReport(client);
-      for (const table of ["sessions", "development_emails", "verifications"])
+      for (const table of ["sessions", "development_emails", "verifications", "two_factors"])
         expect(after.tables[table]).toBe(0);
+      const flagged = await client.query("select 1 from users where two_factor_enabled");
+      expect(flagged.rowCount).toBe(0);
+      expect(await usersWithoutFlags()).toBe(usersBefore);
       const invitations = await client.query<{ id: string }>("select id from invitations");
       expect(invitations.rows.map(({ id }) => id)).toContain(consumedInvitation);
       expect(invitations.rows.map(({ id }) => id)).not.toContain(pendingInvitation);
       // Everything else is exactly as it was.
       for (const [table, count] of Object.entries(before.tables))
-        if (!["sessions", "development_emails", "verifications", "invitations"].includes(table))
+        if (
+          ![
+            "sessions",
+            "development_emails",
+            "verifications",
+            "invitations",
+            "two_factors"
+          ].includes(table)
+        )
           expect(after.tables[table], table).toBe(count);
-      expect(after.checksums).toEqual(before.checksums);
+      // Only the two-factor flags (and their `updated_at`) of `users` changed.
+      expect({ ...after.checksums, users: "" }).toEqual({ ...before.checksums, users: "" });
     } finally {
       await client.end();
     }

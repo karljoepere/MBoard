@@ -10,7 +10,11 @@
  *   compare <expected> <actual>   compares two reports; exit 1 on any difference
  *   storage-verify                compares the file rows with MBOARD_STORAGE_DIR; exit 1 if not
  *   transfer-check                exit 3 when the target already has an account
- *   purge-after-transfer          signs everyone out and drops unconsumed tokens (one transaction)
+ *   purge-after-transfer          signs everyone out, drops unconsumed tokens and turns two-factor
+ *                                 sign-in off (one transaction)
+ *   reset-two-factor <email>      lost phone and backup codes (M12b): turns one account's
+ *                                 two-factor sign-in off and signs it out (one transaction);
+ *                                 exit 3 for an unknown address, 4 without two-factor
  *   record-backup <ok|failed> <bytes|code>   the backup row of Administration → Health
  */
 import { spawn } from "node:child_process";
@@ -20,6 +24,7 @@ import {
   databaseReport,
   formatStorageVerification,
   purgeAfterTransfer,
+  resetTwoFactor,
   transferTargetUserCount,
   verifyStorage,
   createDatabase,
@@ -30,6 +35,8 @@ import { LocalFileStorage, resolveStorageDirectory } from "@mboard/integrations"
 import { compareReports, formatCounts } from "./reports";
 
 const FAILURE_CODE = /^[a-z][a-z0-9_]{0,47}$/;
+/** A plausible address only; the database decides whether it exists. */
+const EMAIL = /^[^\s@]{1,128}@[^\s@]{1,253}$/;
 
 function databaseUrl(): string {
   const value = process.env.MBOARD_OPS_DATABASE_URL;
@@ -170,7 +177,31 @@ async function main(argv: string[]): Promise<number> {
       const result = await withClient((client) => purgeAfterTransfer(client));
       process.stdout.write(
         `Removed ${result.sessions} session(s), ${result.developmentEmails} captured development email(s), ` +
-          `${result.verifications} verification or reset token(s) and ${result.invitations} unconsumed invitation(s).\n`
+          `${result.verifications} verification or reset token(s), ${result.invitations} unconsumed invitation(s) ` +
+          `and ${result.twoFactorSecrets} two-factor secret(s); two-factor sign-in is off for every account.\n`
+      );
+      return 0;
+    }
+    case "reset-two-factor": {
+      const [email, extra] = rest;
+      // The address is only matched, never printed: the output holds counts only.
+      if (!email || extra !== undefined || !EMAIL.test(email))
+        throw new OpsError("reset-two-factor needs exactly one email address.");
+      const result = await withClient((client) => resetTwoFactor(client, email));
+      if (result.kind === "not_found") {
+        process.stdout.write("No account has that email address. Nothing was changed.\n");
+        return 3;
+      }
+      if (result.kind === "not_enabled") {
+        process.stdout.write(
+          "That account does not use two-factor sign-in. Nothing was changed.\n"
+        );
+        return 4;
+      }
+      process.stdout.write(
+        `Two-factor sign-in is off for the account. Removed ${result.secrets} secret(s), ` +
+          `signed out ${result.sessions} session(s), forgot ${result.rememberedDevices} remembered device(s) ` +
+          `and ${result.pendingCodeSteps} pending code step(s). The password and the data are unchanged.\n`
       );
       return 0;
     }

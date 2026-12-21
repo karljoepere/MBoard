@@ -223,7 +223,7 @@ describe("GET /api/v1/export", () => {
     const manifest = manifestOf(entries);
     expect(entries.at(-1)?.path).toBe("manifest.json");
     expect(manifest.owner).toEqual({ email: A.email, role: "member" });
-    expect(manifest.latestMigration).toBe("0021_m12a_operations_status");
+    expect(manifest.latestMigration).toBe("0022_m12b_two_factor");
     expect(manifest.vehicles.find(({ id }) => id === archived.vehicleId)?.archived).toBe(true);
     expect(manifest.missingFiles).toEqual([]);
     // Six attachments and one full gallery photo per vehicle; thumbnails are not exported.
@@ -781,7 +781,7 @@ describe("GET /api/v1/admin/overview", () => {
     });
     expect(byId.get(pending)).toMatchObject({ status: "Pending", lastSignInAt: null });
     expect(overview.health).toEqual({
-      database: { reachable: true, latestMigration: "0021_m12a_operations_status" },
+      database: { reachable: true, latestMigration: "0022_m12b_two_factor" },
       freeDiskBytes: expect.any(Number),
       storedBytes: overview.users.reduce((sum, user) => sum + Number(user.storedBytes), 0),
       email: "Development capture",

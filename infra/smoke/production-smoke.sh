@@ -9,7 +9,8 @@
 #   contains a guest-link secret (also on an error), the worker heartbeat, and the operations
 #   tooling: backup → restore drill, failure paths (wrong password, missing snapshot), the initial
 #   transfer (refused on a non-empty target, then into an empty one with the cleanup) and the
-#   disaster restore's typed confirmation.
+#   disaster restore's typed confirmation. M12b: a two-factor sign-in through Caddy (setup, code
+#   step, no secret in any log), a restore drill with two-factor on, and reset-two-factor.
 #
 #   infra/smoke/production-smoke.sh            # uses images tagged local-smoke
 #   MBOARD_SMOKE_VERSION=ci-123 infra/smoke/production-smoke.sh
@@ -186,6 +187,54 @@ check "a spoofed X-Forwarded-For does not escape the limit: 20 × 404, then 429"
 other=$(client 10.240.12.103 "\$CURL -o /dev/null -w '%{http_code}' $ORIGIN/share/${wrong}x")
 check "another client address has its own bucket (404, not 429)" test "$other" = 404
 
+section "Two-factor sign-in through Caddy"
+member=$(sql "insert into users (name, email, email_verified, role, application_access_enabled) values ('Smoke member', 'smoke-2fa@example.invalid', true, 'member', true) returning id")
+sql "insert into accounts (account_id, provider_id, user_id, password) values ('$member', 'credential', '$member', '$hash')" >/dev/null
+# The client acts as the browser and the authenticator app (RFC 6238 from the setup key).
+two_factor_script=$(cat <<'SCRIPT'
+J='content-type: application/json'; O='origin: __ORIGIN__'
+totp() { node -e '
+  const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; let bits = 0, value = 0; const key = [];
+  for (const c of process.argv[1]) { value = (value << 5) | a.indexOf(c); bits += 5;
+    if (bits >= 8) { key.push((value >>> (bits - 8)) & 255); bits -= 8; } }
+  const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const d = require("node:crypto").createHmac("sha1", Buffer.from(key)).update(counter).digest();
+  process.stdout.write(String((d.readUInt32BE(d[19] & 15) & 0x7fffffff) % 1000000).padStart(6, "0"));' "$1"; }
+call() { $CURL -c /tmp/$1 -b /tmp/$1 -D /tmp/$1.h -o /tmp/$1.body -w '%{http_code}' -H "$J" -H "$O" --data "$3" __ORIGIN__/api/auth$2; }
+signin() { call $1 /sign-in/email '{"email":"smoke-2fa@example.invalid","password":"__PASSWORD__"}'; }
+echo "signin=$(signin owner)"
+echo "enable=$(call owner /two-factor/enable '{"password":"__PASSWORD__"}')"
+echo "cache=$(grep -i '^cache-control:' /tmp/owner.h | tr -d '\r' | cut -d' ' -f2-)"
+key=$(sed -n 's/.*secret=\([A-Z2-7]*\).*/\1/p' /tmp/owner.body)
+echo "key=$key"
+echo "backup=$(sed -n 's/.*"backupCodes":\["\([A-Za-z0-9-]*\)".*/\1/p' /tmp/owner.body)"
+echo "confirm=$(call owner /two-factor/verify-totp "{\"code\":\"$(totp "$key")\"}")"
+echo "read-secret=$(call owner /two-factor/get-totp-uri '{"password":"__PASSWORD__"}')"
+echo "password-step=$(signin phone)"
+echo "redirect=$(grep -c '"twoFactorRedirect":true' /tmp/phone.body)"
+echo "challenge-cookie=$(grep -c '__Secure-better-auth.two_factor' /tmp/phone)"
+echo "before-code=$($CURL -b /tmp/phone -o /dev/null -w '%{http_code}' __ORIGIN__/api/v1/vehicles)"
+echo "code=$(call phone /two-factor/verify-totp "{\"code\":\"$(totp "$key")\"}")"
+echo "after-code=$($CURL -b /tmp/phone -o /dev/null -w '%{http_code}' __ORIGIN__/api/v1/vehicles)"
+SCRIPT
+)
+two_factor_script=${two_factor_script//__ORIGIN__/$ORIGIN}
+two_factor_script=${two_factor_script//__PASSWORD__/$password}
+two_factor=$(client 10.240.12.105 "$two_factor_script")
+tf() { sed -n "s/^$1=//p" <<<"$two_factor"; }
+two_factor_key=$(tf key)
+two_factor_backup=$(tf backup)
+check "the member turns two-factor on (password step 200, setup 200, first code 200)" \
+  test "$(tf signin) $(tf enable) $(tf confirm)" = "200 200 200"
+check "the setup answer is not cached (Cache-Control: private, no-store)" grep -q 'no-store' <<<"$(tf cache)"
+check "the secret can't be read again (404)" test "$(tf read-secret)" = 404
+check "a password sign-in stops at the code step with a Secure challenge cookie" \
+  test "$(tf password-step) $(tf redirect) $(tf challenge-cookie)" = "200 1 1"
+check "the code step reaches no API (401), the code signs in (200), then the API answers (200)" \
+  test "$(tf before-code) $(tf code) $(tf after-code)" = "401 200 200"
+check "two_factors holds the member's encrypted secret, not the setup key" \
+  test "$(sql "select count(*) from two_factors t join users u on u.id = t.user_id where u.email = 'smoke-2fa@example.invalid' and u.two_factor_enabled and t.verified and strpos(t.secret, '$two_factor_key') = 0")" = 1
+
 section "No access log and no secret in any log"
 compose stop web >/dev/null
 while_down=$(client 10.240.12.104 "\$CURL -o /dev/null -w '%{http_code}' $ORIGIN/share/${wrong}down")
@@ -198,6 +247,8 @@ check "no log line contains a guest-link secret (valid, invalid or during the er
 check "Caddy writes no access log" bash -c "! grep -q 'http.log.access' \"\$0\"" "$WORK/all.log"
 check "Caddy's error log has the 502, without its URI" \
   bash -c "grep 'http.log.error' \"\$0\" | grep -q '\"status\":502' && ! grep 'http.log.error' \"\$0\" | grep -q '\"uri\"'" "$WORK/all.log"
+check "no log line contains the two-factor setup key or a backup code" \
+  bash -c "! grep -q -e \"\$1\" -e \"\$2\" \"\$0\"" "$WORK/all.log" "$two_factor_key" "$two_factor_backup"
 check "no log line contains the session cookie" bash -c "! grep -qF \"\$1\" \"\$0\"" "$WORK/all.log" "${cookie#*=}"
 
 section "Worker heartbeat"
@@ -223,6 +274,21 @@ else pass "a missing snapshot fails the drill"; fi
 check "the failed drills left no drill database" test "$(sql "select count(*) from pg_database where datname like 'mboard_drill_%'")" = 0
 check "the failed drills changed nothing in the source" test "$before" = "$(compose run --rm tools counts)"
 
+section "Lost phone: reset-two-factor"
+# The restore drill above ran with the member's two-factor sign-in on.
+reset_output=$(compose run --rm tools reset-two-factor smoke-2fa@example.invalid 2>&1) && reset_status=0 || reset_status=$?
+check "reset-two-factor succeeds while the web and worker run (exit $reset_status)" test "$reset_status" = 0
+check "it prints counts only (no address)" \
+  bash -c 'grep -q "Two-factor sign-in is off for the account" <<<"$0" && ! grep -q "smoke-2fa" <<<"$0"' "$reset_output"
+check "the member's two-factor sign-in is off and every session is gone" \
+  test "$(sql "select (select count(*) from two_factors) || '/' || (select count(*) from users where two_factor_enabled) || '/' || (select count(*) from sessions s join users u on u.id = s.user_id where u.email = 'smoke-2fa@example.invalid')")" = "0/0/0"
+compose run --rm tools reset-two-factor smoke-2fa@example.invalid >/dev/null 2>&1 && again=0 || again=$?
+check "a second run changes nothing (exit 4)" test "$again" = 4
+compose run --rm tools reset-two-factor nobody@example.invalid >/dev/null 2>&1 && unknown=0 || unknown=$?
+check "an unknown address changes nothing (exit 3)" test "$unknown" = 3
+after_reset=$(client 10.240.12.105 "\$CURL -c /tmp/j -b /tmp/j -o /tmp/body -w '%{http_code}' -H 'content-type: application/json' -H 'origin: $ORIGIN' --data '{\"email\":\"smoke-2fa@example.invalid\",\"password\":\"$password\"}' $ORIGIN/api/auth/sign-in/email; echo; grep -c twoFactorRedirect /tmp/body; \$CURL -b /tmp/j -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -H 'origin: $ORIGIN' --data '{}' $ORIGIN/api/auth/sign-out" | tr '\n' ' ')
+check "the same password signs in without a code afterwards (then signs out)" test "$after_reset" = "200 0 200"
+
 section "Initial transfer"
 compose run --rm -e MBOARD_TRANSFER_SOURCE_DB=mboard tools transfer-export | tail -n 1
 if compose run --rm tools initial-transfer >"$WORK/refused.txt" 2>&1; then
@@ -240,8 +306,8 @@ transfer=$(compose run --rm tools initial-transfer 2>&1 || true)
 check "the initial transfer fills the empty target" grep -q "Initial transfer finished" <<<"$transfer"
 check "it removed the sessions after the restore" grep -q "Removed 1 session(s)" <<<"$transfer"
 check "the transferred files are consistent" grep -q "Storage is consistent" <<<"$transfer"
-check "the owner, the vehicle and the three files arrived" \
-  test "$(sql "select (select count(*) from users) || '/' || (select count(*) from vehicles) || '/' || (select count(*) from attachments)")" = "1/1/3"
+check "the owner, the member, the vehicle and the three files arrived" \
+  test "$(sql "select (select count(*) from users) || '/' || (select count(*) from vehicles) || '/' || (select count(*) from attachments)")" = "2/1/3"
 compose up -d --wait >/dev/null
 stale=$(client 10.240.12.101 "\$CURL -o /dev/null -w '%{http_code}' $auth $ORIGIN/api/v1/vehicles")
 check "the old session no longer works after the transfer (401)" test "$stale" = 401
@@ -256,7 +322,7 @@ fi
 restored=$(printf 'RESTORE mboard\n' | compose run --rm -T tools disaster-restore 2>&1 || true)
 check "with the confirmation it restores the latest daily snapshot" grep -q "Disaster restore finished" <<<"$restored"
 check "the restored data and files are consistent" \
-  bash -c 'grep -q "Storage is consistent" <<<"$0" && [[ $(grep -c "^  users *1$" <<<"$0") -ge 1 ]]' "$restored"
+  bash -c 'grep -q "Storage is consistent" <<<"$0" && [[ $(grep -c "^  users *2$" <<<"$0") -ge 1 ]]' "$restored"
 compose up -d --wait >/dev/null
 health=$(client 10.240.12.101 '$CURL -f '"$ORIGIN"'/api/health')
 check "the site is healthy again" test "$health" = '{"status":"ok"}'

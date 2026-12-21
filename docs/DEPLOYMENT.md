@@ -1,6 +1,8 @@
-# Deployment and operations runbook (Milestone 12a)
+# Deployment and operations runbook (Milestones 12a and 12b)
 
-MBoard runs for the owner on one OVHcloud VPS with Docker Compose: Caddy (HTTPS), the web, the worker, PostgreSQL and a backup job (ADR-026). Images are built by GitHub Actions for a release tag and pulled by the server; the server never builds. Backups go encrypted (restic) to Backblaze B2; Healthchecks.io alerts when a backup or the worker stops. This page is the owner's step-by-step guide: the PC steps are for Windows PowerShell with the built-in OpenSSH client, the server steps for Ubuntu 24.04. Replace values in `<angle brackets>`.
+MBoard runs for the owner on one netcup VPS with Docker Compose: Caddy (HTTPS), the web, the worker, PostgreSQL and a backup job (ADR-026). Images are built by GitHub Actions for a release tag and pulled by the server; the server never builds. Backups go encrypted (restic) to Backblaze B2; Healthchecks.io alerts when a backup or the worker stops. This page is the owner's step-by-step guide: the PC steps are for Windows PowerShell with the built-in OpenSSH client, the server steps for Ubuntu 24.04. Replace values in `<angle brackets>`.
+
+Status: live at `https://mboard.ee` since 21 Dec 2026 (M12a, `v0.12.0`). The hosting changed from the planned OVHcloud VPS-1, which was sold out, to a netcup VPS 500 G12.5 (ADR-026, amendment of 21 Dec 2026).
 
 Nothing secret is ever committed: the repository is public. Production settings live only in `/opt/mboard/.env.production` on the server and in your password manager.
 
@@ -10,10 +12,13 @@ Nothing secret is ever committed: the repository is public. Production settings 
 | --- | --- | --- |
 | The restic password (shown once by the settings generator) | Password manager | **The backups can't be read by anyone.** |
 | The whole `.env.production` (database passwords, auth secrets, the production BMW keyring, B2 and Resend keys) | Server (`/opt/mboard/.env.production`, mode 0600) and the password manager | BMW keyring: reconnect BMW from Settings. Other values: generate new ones and update the services. |
-| The SSH private key | Your PC (`%USERPROFILE%\.ssh\id_ed25519`) and the password manager | Use OVH's rescue console to add a new key. |
-| Server sudo password, OVH, zone.ee, Resend, Backblaze, Healthchecks and GitHub logins | Password manager | Each provider's account recovery. |
+| The SSH private key | Your PC (`%USERPROFILE%\.ssh\id_ed25519`) and the password manager | Use netcup's Server Control Panel (console or rescue system) to add a new key. |
+| Server sudo password, netcup, zone.ee, Resend, Backblaze, Healthchecks and GitHub logins | Password manager | Each provider's account recovery. |
+| Your two-factor backup codes (M12b) | The password manager or on paper — not only on the phone | Sign in with a backup code; without one, see "Lost phone". |
 
 The development keyring in your PC's `.env.local` is never copied to the server; production has its own.
+
+**Never change `BETTER_AUTH_SECRET` casually.** Besides signing everyone out, it makes every stored two-factor secret and backup code unreadable: every account with two-factor sign-in then needs `reset-two-factor` (see "Lost phone") and sets it up again.
 
 ## 1. Before you start (PC)
 
@@ -24,22 +29,22 @@ The development keyring in your PC's `.env.local` is never copied to the server;
    Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub
    ```
 
-2. Order **OVHcloud VPS-1** (2 vCore, 4 GB, 40 GB NVMe) in an EU location with **Ubuntu 24.04** and paste the public key above when asked. Note the server's IPv4 address.
+2. Order a **netcup VPS 500 G12.5** (2 vCore, 4 GB RAM, 64 GB SSD, monthly contract; the planned OVHcloud VPS-1 was sold out). In netcup's Server Control Panel (SCP) install the **Ubuntu 24.04** image and add the public key above for `root`. Note the server's IPv4 address. The SCP also has the server's console and a rescue system, for when SSH doesn't work.
 
 ## 2. First login and a sudo user (server)
 
-1. Log in with OVH's default user and update:
+1. The first login is as `root` with your key; update and create your own user `owner`:
 
    ```powershell
-   ssh ubuntu@<server-ip>
+   ssh root@<server-ip>
    ```
 
    ```bash
-   sudo apt update && sudo apt full-upgrade -y
-   sudo adduser --gecos "" owner          # choose a sudo password; store it in the password manager
-   sudo usermod -aG sudo owner
-   sudo install -d -m 700 -o owner -g owner /home/owner/.ssh
-   sudo install -m 600 -o owner -g owner ~/.ssh/authorized_keys /home/owner/.ssh/authorized_keys
+   apt update && apt full-upgrade -y
+   adduser --gecos "" owner          # choose a sudo password; store it in the password manager
+   usermod -aG sudo owner
+   install -d -m 700 -o owner -g owner /home/owner/.ssh
+   install -m 600 -o owner -g owner /root/.ssh/authorized_keys /home/owner/.ssh/authorized_keys
    ```
 
 2. Key-only SSH and no root login:
@@ -54,7 +59,7 @@ The development keyring in your PC's `.env.local` is never copied to the server;
    sudo sshd -t && sudo systemctl reload ssh
    ```
 
-3. **In a second PowerShell window**, check that `ssh owner@<server-ip>` works before you close the first one. From now on use `owner`.
+3. **In a second PowerShell window**, check that `ssh owner@<server-ip>` works (and `sudo -v` asks for your password) before you close the first one. From now on use `owner`; root can't log in any more.
 
 ## 3. Firewall and automatic updates (server)
 
@@ -139,7 +144,7 @@ cd /opt/mboard
 scripts/generate-production-env.sh
 ```
 
-It asks for the domain, your email (the only account that may connect BMW), the Resend key, the B2 bucket, endpoint and key, the two Healthchecks URLs and, if you have them, the BMW CarData client ID and streaming username. It generates every password and secret, writes `.env.production` with mode 0600 and refuses to overwrite an existing file. **It shows the restic password once: store it in the password manager now,** then copy the whole file there too (`cat .env.production`, select, copy; close the terminal afterwards). Personal BMW stays off (`BMW_PROVIDER=mock`) until step 16. `infra/production.env.example` lists every setting with placeholders.
+It asks for the domain, whether to redirect `www.<domain>` too (answer `on` only when its A record from step 6 exists), your email (the only account that may connect BMW), the Resend key, the B2 bucket, endpoint and key, the two Healthchecks URLs and, if you have them, the BMW CarData client ID and streaming username. It generates every password and secret, writes `.env.production` with mode 0600 and refuses to overwrite an existing file. **It shows the restic password once: store it in the password manager now,** then copy the whole file there too (`cat .env.production`, select, copy; close the terminal afterwards). Personal BMW stays off (`BMW_PROVIDER=mock`) until step 16. `infra/production.env.example` lists every setting with placeholders.
 
 ## 11. Release images (owner, after the merge)
 
@@ -161,7 +166,7 @@ scripts/deploy.sh v0.12.0
 scripts/mboard-compose.sh run --rm tools init-repository
 ```
 
-`deploy.sh` verifies the tag, checks it out (detached), backs up with the running version (skipped on the first deploy), pulls the images, applies migrations, starts everything and waits for the health checks. Caddy gets the Let's Encrypt certificate in the first minute. Check `https://mboard.ee/api/health` shows `{"status":"ok"}`. `scripts/mboard-compose.sh` is `docker compose` with the production settings and the deployed version.
+`deploy.sh` verifies the tag, checks it out (detached), pulls the new images, backs up with the running version (skipped on the first deploy), switches to the new version, applies migrations, starts everything and waits for the health checks. If the pull fails, nothing has changed (the running version stays live); just run it again. Caddy gets the Let's Encrypt certificate in the first minute. Check `https://mboard.ee/api/health` shows `{"status":"ok"}`. `scripts/mboard-compose.sh` is `docker compose` with the production settings and the deployed version.
 
 ## 13. Move your data (initial transfer)
 
@@ -234,7 +239,7 @@ When `https://mboard.ee` has worked for a few days (including a certificate rene
 
 ## Deploy the next version
 
-Tag the new release on your PC (`git tag v0.12.1; git push origin v0.12.1`), wait for the "Images" workflow, then on the server `cd /opt/mboard && scripts/deploy.sh v0.12.1`. Read the release's notes for any migration first.
+Tag the new release on your PC (`git tag v0.12.1; git push origin v0.12.1`), wait for the "Images" workflow, then on the server `cd /opt/mboard && scripts/deploy.sh v0.12.1`. Read the release's notes for any migration first (M12b adds the additive migration `0022`; the deploy's backup is taken before it runs).
 
 ## Roll back
 
@@ -259,7 +264,27 @@ Logs rotate at 10 MB × 3 per service. Caddy writes no access log (it would reco
 
 - **mboard-backup down or failed:** `scripts/mboard-compose.sh logs --tail 100 backup` shows the step (`dump_failed`, `upload_failed`, `retention_failed`, `check_failed`). Run `scripts/mboard-compose.sh run --rm tools backup` by hand. Check B2 (key, bucket, quota) and disk space.
 - **mboard-worker down:** `scripts/mboard-compose.sh ps` and `logs --tail 100 worker web`. The worker pings only while the website is healthy too, so this alert also covers the site being down. `scripts/mboard-compose.sh up -d --wait` restarts anything stopped.
-- **The server is unreachable:** OVH control panel → reboot or KVM console. If the disk or server is lost: a new server (steps 2–12), then `disaster-restore` from the latest daily snapshot.
+- **The server is unreachable:** netcup Server Control Panel → restart, the console or the rescue system. If the disk or server is lost: a new server (steps 2–12), then `disaster-restore` from the latest daily snapshot.
+
+## Two-factor sign-in (M12b)
+
+Settings › Account → Two-factor sign-in → **Turn on**: enter your password, add MBoard to your authenticator app (on the iPhone: "Open in authenticator app", or copy the setup key; on the PC: scan the QR code with the phone), enter the code it shows, then save the 10 backup codes (Copy or Download) in the password manager or on paper — **not only on the phone**. Turning it on signs out every other device. The entry is called "MBoard" in production (a development copy shows "MBoard (local)").
+
+At sign-in, after the password, enter the 6-digit code. "Remember this device for 30 days" skips the code on that browser; changing or resetting the password and turning two-factor off or on forget every remembered device. When three or fewer backup codes are left, Settings says so: make new ones ("New backup codes", needs the password; the old ones stop working).
+
+### Lost phone
+
+1. **With a backup code:** sign in with it ("Use a backup code"), then in Settings turn two-factor sign-in off and on again with the new phone, and save the new backup codes.
+2. **Without a backup code**, on the server (works while the site runs; your password and data stay as they are):
+
+   ```bash
+   cd /opt/mboard
+   scripts/mboard-compose.sh run --rm tools reset-two-factor <your email>
+   ```
+
+   It turns two-factor sign-in off for that one account, signs it out everywhere, forgets its remembered devices and pending sign-ins, and writes an audit entry. It prints only counts. An unknown address (exit 3) or an account without two-factor (exit 4) changes nothing. Then sign in with your password and turn two-factor on again.
+
+The same command is the way back after a changed `BETTER_AUTH_SECRET` (for each account that used two-factor) and in the rare case where turning on stopped half-way (app codes refused although the setup was confirmed; ADR-027).
 
 ## Disaster restore
 
@@ -275,20 +300,20 @@ The manifest and icons are served publicly. Browsers offer installation only ove
 
 ## Production stack smoke test
 
-`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, and the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation). Run it locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
+`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation), and since M12b a two-factor sign-in through Caddy (setup, code step, no secret in a log), a restore drill while an account has two-factor on, and `reset-two-factor` (success, a second run and an unknown address). Run it locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
 
-## Budget (checked 12–14 Dec 2026, excluding VAT)
+## Budget (checked 12–21 Dec 2026)
 
 | Item | Cost |
 | --- | --- |
-| OVHcloud VPS-1 (2 vCore, 4 GB, 40 GB NVMe) | ≈ €3.81 / month |
-| Domain `mboard.ee` (zone.ee) | €8.37 / year (≈ €0.70 / month) |
+| netcup VPS 500 G12.5 (2 vCore, 4 GB RAM, 64 GB SSD), monthly contract | €9.90 / month including VAT |
+| Domain `mboard.ee` (zone.ee) | €8.37 / year excluding VAT (≈ €0.70 / month) |
 | Backblaze B2 | free under 10 GB stored |
 | Resend | free (3,000 emails / month, 100 / day) |
 | Healthchecks.io | free tier |
 | GitHub Actions and GHCR (public repository) | free |
 
-About €4.50 a month plus VAT. Recheck prices at renewal.
+About €10.60 a month (the server including VAT, the domain without). The planned OVHcloud VPS-1 (≈ €3.81 / month excluding VAT) was sold out. Recheck prices at renewal.
 
 ## Production checklist
 
@@ -304,3 +329,4 @@ About €4.50 a month plus VAT. Recheck prices at renewal.
 - [ ] First restore drill passed on the PC
 - [ ] HSTS on after HTTPS proved stable
 - [ ] App installed on iPhone and Android
+- [ ] Two-factor sign-in on (M12b); backup codes in the password manager; `reset-two-factor` known

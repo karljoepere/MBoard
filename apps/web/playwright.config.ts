@@ -26,6 +26,9 @@ process.env.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES = String(3 * 1024 * 1024);
 // whose window restarts with each request; a full run makes roughly 100 sign-ins. The test-only
 // override (honoured only with APP_ENV=test) leaves ample headroom.
 process.env.MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX = "1000";
+// The same shared bucket applies to the two-factor routes (M12b); their real limits are covered by
+// two-factor.integration.test.ts.
+process.env.MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX = "1000";
 
 // Locally the suite runs against `next dev`; in CI it runs against the production build that the
 // job has already made (`pnpm build`), which needs no on-demand compilation. MBOARD_E2E_SERVER

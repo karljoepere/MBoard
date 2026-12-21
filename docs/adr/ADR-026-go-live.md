@@ -1,7 +1,7 @@
 # ADR-026 — Go live for the owner: hosting, backups, hosted worker and the hosted BMW gate
 
 Date: 2026-12-21
-Status: Accepted with the Milestone 12a implementation (owner decisions of 12–14 Dec 2026); pending owner review
+Status: Accepted (owner decisions of 12–14 Dec 2026); implemented in Milestone 12a, merged through PR #21 (`6afe89f`), tagged `v0.12.0`, live since 21 Dec 2026. Amended 21 Dec 2026 (hosting, below).
 
 ## Context
 
@@ -75,3 +75,10 @@ ROADMAP item 12 was split by the owner: **12a** puts MBoard on the internet for 
 - The production gate of AGENTS.md is met for the owner alone once the runbook's checks pass; friends stay manual-only until M13.
 - Restores are tested end to end in CI (the production stack smoke test) with a local restic repository; B2, Resend, Healthchecks, Let's Encrypt and the OVH server are unverified until the owner's first deploy.
 - `mboard_dev` is frozen after the transfer; development continues on synthetic data.
+
+## Amendment — 21 Dec 2026 (Milestone 12b)
+
+- **Hosting (decision 1):** the OVHcloud VPS-1 was sold out when the owner ordered. Production runs on a **netcup VPS 500 G12.5** (2 vCore, 4 GB RAM, 64 GB SSD, x86_64, EU) with Ubuntu 24.04 and Docker Compose, €9.90 a month including VAT on a monthly contract. The first login is as `root` with the owner's SSH key; the runbook then creates the `owner` user and turns root login off. netcup's Server Control Panel provides the console and the rescue system. Nothing else in this ADR changes; the text above is kept as decided.
+- **Go-live:** merged through PR #21 (`6afe89f`), tagged `v0.12.0`, live at `https://mboard.ee` since 21 Dec 2026. The owner verified the HTTPS certificate, the `www` redirect, Resend delivery (a password reset), restic backups to B2, a restore drill on the PC from a production backup, both Healthchecks checks, the iPhone home-screen app and the BMW re-authorization in production (REST snapshot and stream subscribed). Still open: live values after a real drive, and HSTS (planned from 24 Dec 2026).
+- **Decision 11:** two-factor sign-in is built in M12b (ADR-027); email reminders, performance and pilot findings move to M12c.
+- **Corrections in M12b:** `scripts/generate-production-env.sh` asks whether to redirect `www` (it always wrote `off`); `scripts/deploy.sh` pulls the new images before it switches `.env.version`, so a failed pull leaves the live version unchanged (it used to switch first).

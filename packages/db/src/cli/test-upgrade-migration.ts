@@ -130,6 +130,7 @@ try {
   await verifyMilestone11aUpgrade();
   await verifyMilestone11bUpgrade();
   await verifyMilestone12aUpgrade();
+  await verifyMilestone12bUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -1725,7 +1726,7 @@ async function verifyMilestone11bUpgrade(): Promise<void> {
 }
 
 /**
- * Milestone 12a: 0020 → current. The migration adds `operations_status` (no owner data, no RLS,
+ * Milestone 12a: 0020 → 0021 (0022 has its own check). The migration adds `operations_status` (no owner data, no RLS,
  * two seeded rows), the hardened `record_worker_heartbeat` and grants: web SELECT only, the worker
  * only EXECUTE on the function, nothing for PUBLIC. Every existing row, table, column, policy and
  * grant stays as it was.
@@ -1783,9 +1784,21 @@ async function verifyMilestone12aUpgrade(): Promise<void> {
     const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId, ownerId]);
     const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
 
+    // Add 0021 to the same history and apply only that (0022 has its own check).
+    const through0021 = (
+      JSON.parse(await readFile(join(migrations, "meta", "_journal.json"), "utf8")) as {
+        entries: Array<{ idx: number; tag: string; when: number }>;
+      }
+    ).entries.filter(({ idx }) => idx <= 21);
+    for (const { tag } of through0021)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(
+      join(priorHistory, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: through0021 })
+    );
     const current = createDatabase(connectionString as string);
     try {
-      await migrate(current.db, { migrationsFolder: migrations });
+      await migrate(current.db, { migrationsFolder: priorHistory });
     } finally {
       await current.pool.end();
     }
@@ -1877,7 +1890,168 @@ async function verifyMilestone12aUpgrade(): Promise<void> {
       if (!refused) throw new Error(`operations_status must refuse: ${statement}`);
     }
     process.stdout.write(
-      "Verified guarded 0020 → current upgrade: existing rows, tables, columns, policies and grants unchanged; operations_status seeded with two empty rows, no RLS, web SELECT only, bounded columns; record_worker_heartbeat hardened and executable by the worker only.\n"
+      "Verified guarded 0020 → 0021 upgrade: existing rows, tables, columns, policies and grants unchanged; operations_status seeded with two empty rows, no RLS, web SELECT only, bounded columns; record_worker_heartbeat hardened and executable by the worker only.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 12b: 0021 → current. The migration adds `users.two_factor_enabled` (false for every
+ * existing account) and `two_factors` (no RLS; web SELECT/INSERT/UPDATE/DELETE; nothing for the
+ * worker or PUBLIC). Every existing row keeps its values, and no other table, column, policy or
+ * grant changes.
+ */
+async function verifyMilestone12bUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0021-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 21);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const memberId = randomUUID();
+    const vehicleId = randomUUID();
+    for (const [id, email, role] of [
+      [ownerId, "upgrade-0021-owner@example.invalid", "administrator"],
+      [memberId, "upgrade-0021-member@example.invalid", "member"]
+    ] as const)
+      await pool.query(
+        "insert into users (id, name, email, email_verified, role, application_access_enabled) values ($1, 'Synthetic 0021 User', $2, true, $3, true)",
+        [id, email, role]
+      );
+    await pool.query(
+      "insert into accounts (account_id, provider_id, user_id, password) values ($1::text, 'credential', $1::uuid, 'synthetic-salt:synthetic-hash')",
+      [ownerId]
+    );
+    await pool.query(
+      "insert into sessions (token, user_id, expires_at) values ($1, $2, now() + interval '1 day')",
+      [`synthetic-0021-${randomUUID()}`, ownerId]
+    );
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+    await pool.query(
+      "insert into vehicles (id, owner_id, model) values ($1, $2, 'Synthetic 0021 Model')",
+      [vehicleId, ownerId]
+    );
+    const rowsQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', id, name, email, email_verified, image, role, application_access_enabled, created_at, updated_at), ',' order by id) from users),
+         (select string_agg(row(a.*)::text, ',' order by a.id) from accounts a),
+         (select string_agg(row(s.*)::text, ',' order by s.id) from sessions s),
+         (select row(v.*)::text from vehicles v where v.id = $1)
+       ) as snapshot`;
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname <> 'two_factors'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public' and table_name <> 'two_factors'
+              and not (table_name = 'users' and column_name = 'two_factor_enabled')),
+         (select string_agg(concat_ws(':', tablename, policyname, qual, with_check), ',' order by tablename, policyname)
+            from pg_policies where schemaname = 'public')
+       ) as snapshot`;
+    const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId]);
+    const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const rowsAfter = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId]);
+    if (
+      !rowsBefore.rows[0]?.snapshot ||
+      rowsBefore.rows[0].snapshot !== rowsAfter.rows[0]?.snapshot
+    )
+      throw new Error("The two-factor upgrade did not preserve the existing rows.");
+    const structureAfter = await pool.query<{ snapshot: string }>(structureQuery);
+    if (
+      !structureBefore.rows[0]?.snapshot ||
+      structureBefore.rows[0].snapshot !== structureAfter.rows[0]?.snapshot
+    )
+      throw new Error(
+        "The two-factor upgrade must not change another table, column, policy or grant."
+      );
+
+    // Every existing account stays off and has no secret, so it signs in with its password.
+    const flags = await pool.query<{ off: boolean; secrets: number }>(
+      "select bool_and(not two_factor_enabled) as off, (select count(*)::int from two_factors) as secrets from users"
+    );
+    if (flags.rows[0]?.off !== true || flags.rows[0]?.secrets !== 0)
+      throw new Error("Existing accounts must start with two-factor sign-in off.");
+    const column = await pool.query<{ column_default: string; is_nullable: string }>(
+      "select column_default, is_nullable from information_schema.columns where table_schema = 'public' and table_name = 'users' and column_name = 'two_factor_enabled'"
+    );
+    if (column.rows[0]?.column_default !== "false" || column.rows[0]?.is_nullable !== "NO")
+      throw new Error("users.two_factor_enabled must be NOT NULL DEFAULT false.");
+
+    const rls = await pool.query(
+      "select 1 from pg_class where oid = 'public.two_factors'::regclass and not relrowsecurity and not relforcerowsecurity"
+    );
+    if (rls.rowCount !== 1) throw new Error("two_factors is protected by grants, not RLS.");
+    const grants = await pool.query<{ grantee: string; granted: string }>(
+      `select grantee, string_agg(privilege_type, ',' order by privilege_type) as granted
+         from information_schema.role_table_grants
+        where table_schema = 'public' and table_name = 'two_factors'
+          and grantee in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker', 'PUBLIC')
+        group by grantee`
+    );
+    if (grants.rows.length === 0) throw new Error("The web role cannot use two_factors.");
+    for (const { grantee, granted } of grants.rows)
+      if (!grantee.endsWith("_app") || granted !== "DELETE,INSERT,SELECT,UPDATE")
+        throw new Error(`${grantee} has unexpected two_factors grants: ${granted}.`);
+    const workers = await pool.query<{ rolname: string; allowed: boolean }>(
+      "select r.rolname, has_table_privilege(r.rolname, 'public.two_factors', 'SELECT') as allowed from pg_roles r where r.rolname in ('mboard_worker', 'mboard_test_worker')"
+    );
+    for (const { rolname, allowed } of workers.rows)
+      if (allowed) throw new Error(`${rolname} must not read two_factors.`);
+
+    // Deleting an account removes its two-factor row; a negative counter is refused.
+    await pool.query(
+      "insert into two_factors (user_id, secret, backup_codes) values ($1, 'synthetic', 'synthetic')",
+      [memberId]
+    );
+    let refused = false;
+    try {
+      await pool.query("update two_factors set failed_verification_count = -1 where user_id = $1", [
+        memberId
+      ]);
+    } catch (error) {
+      refused = (error as { code?: string }).code === "23514";
+    }
+    if (!refused) throw new Error("two_factors must refuse a negative failure count.");
+    let duplicate = false;
+    try {
+      await pool.query(
+        "insert into two_factors (user_id, secret, backup_codes) values ($1, 'synthetic', 'synthetic')",
+        [memberId]
+      );
+    } catch (error) {
+      duplicate = (error as { code?: string }).code === "23505";
+    }
+    if (!duplicate) throw new Error("two_factors must hold at most one row per user.");
+    await pool.query("delete from users where id = $1", [memberId]);
+    const cascaded = await pool.query("select 1 from two_factors where user_id = $1", [memberId]);
+    if (cascaded.rowCount !== 0)
+      throw new Error("Deleting a user must delete its two_factors row.");
+    process.stdout.write(
+      "Verified guarded 0021 → current upgrade: existing rows, tables, columns, policies and grants unchanged; every account starts with two-factor off; two_factors without RLS, web-only grants, one row per user, cascade on delete.\n"
     );
   } finally {
     await pool.end();

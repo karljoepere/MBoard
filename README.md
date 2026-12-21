@@ -2,7 +2,7 @@
 
 Private, invite-only BMW ownership dashboard. Milestone 3 adds a deterministic BMW mock, an owner-only local personal CarData adapter, encrypted provider credentials, a separate ingestion worker, tenant-scoped telemetry history, and minimal Settings/Overview integration. Personal BMW access remains disabled by default; no live provider request, deployment, upload, or external email service is part of normal development or CI.
 
-Milestones 0–11b are merged (M11b Guest links through PR #20). Milestone 12a — Go live for the owner (production images, `compose.production.yaml` with Caddy, encrypted restic backups to Backblaze B2, restore drills, the initial data transfer, the worker heartbeat, an app-wide nonce CSP and the runbook in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)) is implemented on `feat/m12a-go-live` and awaits owner review; M12b (email reminders, two-factor sign-in, performance) is next. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Milestones 0–12a are merged; MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 (M12a through PR #21, tagged `v0.12.0`; the runbook is [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)). Milestone 12b — Two-factor sign-in (an authenticator app with backup codes, optional per account, and the server recovery command `reset-two-factor`) is implemented on `feat/m12b-two-factor` and awaits owner review; M12c (reminder emails, performance, pilot findings) is next. Start new development sessions with [`docs/HANDOFF.md`](docs/HANDOFF.md) and the current status in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Windows local startup
 

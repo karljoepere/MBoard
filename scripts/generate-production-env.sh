@@ -50,6 +50,8 @@ ask_https_url() {
 echo "MBoard production settings. Values you type are written to $TARGET only."
 domain=$(ask "Domain" "mboard.ee")
 [[ $domain =~ ^[a-z0-9.-]+$ ]] || { echo "Invalid domain." >&2; exit 1; }
+www_redirect=$(ask "Also redirect www.$domain to $domain? Its DNS record must exist first (on/off)" "on")
+[[ $www_redirect == on || $www_redirect == off ]] || { echo "Answer on or off." >&2; exit 1; }
 owner_email=$(ask "Owner email (the only account that may connect BMW)")
 [[ $owner_email =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || { echo "Invalid email." >&2; exit 1; }
 resend_key=$(ask_secret "Resend API key")
@@ -72,7 +74,7 @@ cat >"$TARGET" <<EOF
 
 MBOARD_DOMAIN=$domain
 # on = also redirect www.$domain (create its DNS record first)
-MBOARD_WWW_REDIRECT=off
+MBOARD_WWW_REDIRECT=$www_redirect
 # on = send HSTS (only after HTTPS works for the domain; runbook step "Turn on HSTS")
 MBOARD_HSTS=off
 EMAIL_FROM=MBoard <no-reply@$domain>

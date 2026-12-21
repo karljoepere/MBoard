@@ -6,7 +6,10 @@ import {
   isCidr,
   readServerEnvironment,
   signInRateLimitMax,
+  TWO_FACTOR_RATE_LIMITS,
   trustedProxyList,
+  twoFactorIssuer,
+  twoFactorRateLimits,
   verifyEmailRateLimitMax
 } from "./env";
 
@@ -128,6 +131,53 @@ describe("server environment security boundaries", () => {
       expect(
         signInRateLimitMax({ APP_ENV: "production", MBOARD_TEST_SIGN_IN_RATE_LIMIT_MAX: value })
       ).toBe(100);
+  });
+
+  it("limits the two-factor routes per minute, raised only with APP_ENV=test (M12b)", () => {
+    const testEnvironment = {
+      ...baseEnvironment,
+      APP_ENV: "test",
+      APP_BASE_URL: "http://127.0.0.1:3100",
+      BETTER_AUTH_URL: "http://127.0.0.1:3100"
+    } as const;
+    const name = "MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX";
+    // Mistyping a code twice and retyping it stays well inside the limit.
+    expect(TWO_FACTOR_RATE_LIMITS["/two-factor/verify-totp"]).toEqual({ max: 10, window: 60 });
+    expect(TWO_FACTOR_RATE_LIMITS["/two-factor/verify-backup-code"]).toEqual({
+      max: 10,
+      window: 60
+    });
+    for (const path of [
+      "/two-factor/enable",
+      "/two-factor/disable",
+      "/two-factor/generate-backup-codes"
+    ] as const)
+      expect(TWO_FACTOR_RATE_LIMITS[path]).toEqual({ max: 5, window: 60 });
+    expect(twoFactorRateLimits(readServerEnvironment(testEnvironment))).toEqual(
+      TWO_FACTOR_RATE_LIMITS
+    );
+    const raised = twoFactorRateLimits(
+      readServerEnvironment({ ...testEnvironment, [name]: "500" })
+    );
+    expect(Object.values(raised).every(({ max, window }) => max === 500 && window === 60)).toBe(
+      true
+    );
+    expect(() => readServerEnvironment({ ...testEnvironment, [name]: "0" })).toThrow(
+      /test-only two-factor rate limit/
+    );
+    expect(
+      twoFactorRateLimits(readServerEnvironment({ ...baseEnvironment, [name]: "500" }))
+    ).toEqual(TWO_FACTOR_RATE_LIMITS);
+    for (const value of ["500", "lots", ""])
+      expect(twoFactorRateLimits({ APP_ENV: "production", [name]: value })).toEqual(
+        TWO_FACTOR_RATE_LIMITS
+      );
+  });
+
+  it("names the authenticator entry 'MBoard' only in production (M12b)", () => {
+    expect(twoFactorIssuer({ APP_ENV: "production" })).toBe("MBoard");
+    expect(twoFactorIssuer({ APP_ENV: "development" })).toBe("MBoard (local)");
+    expect(twoFactorIssuer({ APP_ENV: "test" })).toBe("MBoard (local)");
   });
 
   it("honours the email-verification rate-limit override only with APP_ENV=test (M11b)", () => {

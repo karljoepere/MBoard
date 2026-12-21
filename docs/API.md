@@ -235,3 +235,18 @@ Guest routes (no session; never under `/api/v1`):
 ### `GET /api/health`
 
 Public by design (no session, no Origin check) for Docker's health check, the worker's heartbeat and Healthchecks. Runs `select 1` as the runtime role with a 3 s limit. `200 {"status":"ok"}` or `503 {"status":"unavailable"}`; nothing else, `Cache-Control: no-store`, `X-Robots-Tag: noindex`. Outside `/api/v1` because it is an operational endpoint, not part of the application API.
+
+## Two-factor sign-in (Milestone 12b)
+
+ADR-027. Better Auth's `twoFactor` plugin under `/api/auth/two-factor/*` (not `/api/v1`), used by the sign-in page and Settings › Account. Mutations need the exact Origin (Better Auth's check); every answer is `Cache-Control: private, no-store`. Error answers are `{ code, message }`; the page maps the codes to its own wording.
+
+- `POST /api/auth/sign-in/email` — unchanged for accounts without two-factor. With two-factor on: `200 { twoFactorRedirect: true, twoFactorMethods }`, **no session**, and the signed HttpOnly cookie `better-auth.two_factor` (`__Secure-` prefix in production, 10 minutes). A valid remembered-device cookie skips this and signs in.
+- `POST /api/auth/two-factor/verify-totp` — `{ code, trustDevice? }`. At the code step (challenge cookie): `200 { token, user }` and the session cookie (plus the remembered-device cookie with `trustDevice: true`). With a session: confirms a new setup — turns two-factor on, signs every other session out, forgets remembered devices, replaces the session; audit `account.two_factor_enabled`. Errors: `401 INVALID_CODE`, `401 INVALID_TWO_FACTOR_COOKIE` (missing, expired or used challenge), `400 TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` (5 per challenge; the challenge is gone), `429 ACCOUNT_TEMPORARILY_LOCKED` (10 consecutive failures, 15 minutes), `401 SIGN_IN_NOT_ALLOWED` (the account's access was withdrawn during the code step; the challenge is gone), `400 TOTP_NOT_ENABLED`, `500 TWO_FACTOR_CHANGE_FAILED` (setup: the clean-up failed and two-factor stayed off), `429` (rate limit: 10 per minute per client IP).
+- `POST /api/auth/two-factor/verify-backup-code` — `{ code, trustDevice? }` at the code step; `200 { token, user }`, the code is used up; audit `account.two_factor_backup_code_used`. `401 INVALID_BACKUP_CODE` (wrong or used), `409` (the same code was just used concurrently), the challenge and lockout errors above, `429` (10 per minute).
+- `POST /api/auth/two-factor/enable` — session, `{ password }` (MBoard forces `method: "totp"` and its issuer). `200 { totpURI, backupCodes }`; nothing is active until the first code. `400 INVALID_PASSWORD`, `400 TOTP_ALREADY_ENABLED`, `429` (5 per minute).
+- `POST /api/auth/two-factor/generate-backup-codes` — session, `{ password }`; `200 { status, backupCodes }` (10 new codes; the earlier ones stop working); audit `account.two_factor_backup_codes_created`. `400 INVALID_PASSWORD`, `400 TWO_FACTOR_NOT_ENABLED`, `429` (5 per minute).
+- `POST /api/auth/two-factor/disable` — fresh session, `{ password }`; `200 { status }`, the secret and codes are deleted, remembered devices forgotten, the session replaced; audit `account.two_factor_disabled`. `400 INVALID_PASSWORD`, `403 SESSION_NOT_FRESH`, `429` (5 per minute).
+- `POST /api/auth/two-factor/get-totp-uri`, `/send-otp`, `/verify-otp` — disabled: `404`. The secret is never returned after setup.
+- A password change (`/change-password`) or reset (`/reset-password`) also forgets every remembered device.
+
+Settings › Account receives only `{ enabled, backupCodesRemaining }`, computed on the server (`lib/server/two-factor-status.ts`); no route returns existing backup codes.

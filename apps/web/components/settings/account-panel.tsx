@@ -5,13 +5,27 @@ import { useState } from "react";
 
 import { SessionManager } from "@/components/session-manager";
 import { ChangePasswordDialog } from "@/components/settings/change-password-dialog";
+import { TwoFactorCard, type TwoFactorCardStatus } from "@/components/settings/two-factor-card";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 
-/** Settings › Account: who is signed in, the password, and the active sessions. */
-export function AccountPanel({ email, role }: { email: string; role: string }) {
+/**
+ * Settings › Account: who is signed in, the password, two-factor sign-in (M12b) and the active
+ * sessions.
+ */
+export function AccountPanel({
+  email,
+  role,
+  twoFactor
+}: {
+  email: string;
+  role: string;
+  twoFactor: TwoFactorCardStatus;
+}) {
   const router = useRouter();
-  // Remounting the list after a password change reloads it with the new current session.
+  // Remounting the list after a password or two-factor change reloads it with the new current
+  // session.
   const [sessionListVersion, setSessionListVersion] = useState(0);
+  const [passwordChanged, setPasswordChanged] = useState(false);
   return (
     <div className="space-y-4">
       <Card aria-labelledby="profile-heading">
@@ -35,15 +49,20 @@ export function AccountPanel({ email, role }: { email: string; role: string }) {
             <ChangePasswordDialog
               onChanged={() => {
                 setSessionListVersion((version) => version + 1);
+                setPasswordChanged(true);
                 router.refresh();
               }}
             />
           </div>
           <p role="status" className="text-sm text-success not-empty:mt-4">
-            {sessionListVersion > 0 ? "Password changed. Other sessions were signed out." : null}
+            {passwordChanged ? "Password changed. Other sessions were signed out." : null}
           </p>
         </CardContent>
       </Card>
+      <TwoFactorCard
+        status={twoFactor}
+        onSessionsChanged={() => setSessionListVersion((version) => version + 1)}
+      />
       <Card aria-labelledby="sessions-heading">
         <CardHeader className="pb-3">
           <h2 id="sessions-heading" className="text-lg font-semibold">
