@@ -1,0 +1,2 @@
+# Included by the Caddyfile when MBOARD_HSTS=on. No preload: removal from preload lists is slow.
+header Strict-Transport-Security "max-age=31536000; includeSubDomains"

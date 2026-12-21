@@ -90,3 +90,70 @@ jobs:
       - name: Stop local services
         if: always()
         run: pnpm db:down
+
+  production-stack:
+    name: Production stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # The same images a release tag publishes, built here without pushing.
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web
+          platforms: linux/amd64
+          load: true
+          build-args: MBOARD_VERSION=ci-${{ github.run_id }}
+          tags: ghcr.io/karljoepere/mboard-web:ci-${{ github.run_id }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: worker
+          platforms: linux/amd64
+          load: true
+          build-args: MBOARD_VERSION=ci-${{ github.run_id }}
+          tags: ghcr.io/karljoepere/mboard-worker:ci-${{ github.run_id }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build tools image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: tools
+          platforms: linux/amd64
+          load: true
+          build-args: MBOARD_VERSION=ci-${{ github.run_id }}
+          tags: ghcr.io/karljoepere/mboard-tools:ci-${{ github.run_id }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Show image sizes
+        run: docker image ls 'ghcr.io/karljoepere/*'
+
+      - name: Run the production stack smoke test
+        env:
+          MBOARD_SMOKE_VERSION: ci-${{ github.run_id }}
+          MBOARD_SMOKE_KEEP_LOGS: ${{ runner.temp }}/production-stack.log
+        run: infra/smoke/production-smoke.sh
+
+      - name: Upload stack logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-stack-logs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/production-stack.log
+          if-no-files-found: ignore
+          retention-days: 7

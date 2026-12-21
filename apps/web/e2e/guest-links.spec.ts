@@ -15,7 +15,7 @@ import {
   type BrowserContext,
   type Page,
   type TestInfo
-} from "@playwright/test";
+} from "./fixtures";
 
 import {
   LONG_FLOW_TIMEOUT,

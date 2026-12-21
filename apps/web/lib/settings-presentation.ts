@@ -137,3 +137,64 @@ export function deletionLines(counts: DeletionCounts): string[] {
   ];
   return lines.filter(([count]) => count > 0).map(([, line]) => line);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Administration → Health: backups and the worker (M12a)
+
+/** The worker counts as stale when its heartbeat is older than this (it beats every minute). */
+export const WORKER_STALE_AFTER_MS = 5 * 60_000;
+
+const shortTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "Europe/Tallinn"
+});
+
+/** "14 Dec 03:10" in Europe/Tallinn. */
+export function formatShortTime(value: Date | string): string {
+  const parts = shortTimeFormatter.formatToParts(
+    typeof value === "string" ? new Date(value) : value
+  );
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((entry) => entry.type === type)?.value ?? "";
+  return `${part("day")} ${part("month")} ${part("hour")}:${part("minute")}`;
+}
+
+export type StatusLine = { text: string; tone: "normal" | "danger" };
+
+export type BackupStatusInput = {
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  backupBytes: number | null;
+};
+
+/** "Last backup 14 Dec 03:10 · 41 MB", "Last backup failed 14 Dec 03:10" or "No backup yet". */
+export function backupStatusLine(status: BackupStatusInput): StatusLine {
+  const success = status.lastSuccessAt ? new Date(status.lastSuccessAt).getTime() : null;
+  const failure = status.lastFailureAt ? new Date(status.lastFailureAt).getTime() : null;
+  if (failure !== null && (success === null || failure > success))
+    return { text: `Last backup failed ${formatShortTime(status.lastFailureAt!)}`, tone: "danger" };
+  if (success !== null) {
+    const size = status.backupBytes === null ? "" : ` · ${formatDiskSpace(status.backupBytes)}`;
+    return { text: `Last backup ${formatShortTime(status.lastSuccessAt!)}${size}`, tone: "normal" };
+  }
+  return { text: "No backup yet", tone: "normal" };
+}
+
+function secondsAgo(elapsedMs: number): string {
+  const seconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (seconds < 60) return `${seconds} s ago`;
+  return `${Math.floor(seconds / 60)} min ago`;
+}
+
+/** "Running · seen 20 s ago", "Not seen since 14 Dec 03:10" (danger) or "Not seen yet". */
+export function workerStatusLine(lastSeenAt: string | null, now: Date): StatusLine {
+  if (!lastSeenAt) return { text: "Not seen yet", tone: "normal" };
+  const elapsed = now.getTime() - new Date(lastSeenAt).getTime();
+  if (elapsed > WORKER_STALE_AFTER_MS)
+    return { text: `Not seen since ${formatShortTime(lastSeenAt)}`, tone: "danger" };
+  return { text: `Running · seen ${secondsAgo(elapsed)}`, tone: "normal" };
+}

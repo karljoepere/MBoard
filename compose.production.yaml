@@ -1,0 +1,230 @@
+# MBoard production stack (Milestone 12a, ADR-026). Runbook: docs/DEPLOYMENT.md.
+#
+#   scripts/deploy.sh v0.12.0          pull, back up, migrate and start one released version
+#   scripts/mboard-compose.sh ps       any other compose command, e.g. logs --tail 100 web
+#
+# scripts/mboard-compose.sh is `docker compose --env-file .env.production --env-file .env.version
+# -f compose.production.yaml`; `.env.version` holds MBOARD_VERSION and is written by the deploy.
+# Only Caddy publishes ports (80/443). PostgreSQL, the web and the worker are reachable only on the
+# internal network, whose fixed subnet lets the web trust X-Forwarded-For from Caddy's address
+# alone. `.env.production` is generated on the server (scripts/generate-production-env.sh) and is
+# never committed. The development stack (compose.yaml) is separate and unchanged.
+name: mboard-production
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-tools-environment: &tools-environment
+  TZ: Europe/Tallinn
+  MBOARD_DB_HOST: postgres
+  MBOARD_DB_NAME: mboard
+  MBOARD_DB_MIGRATOR_USER: mboard_migrator
+  MBOARD_DB_MIGRATOR_PASSWORD: ${MBOARD_DB_MIGRATOR_PASSWORD:?Generate .env.production first}
+  MBOARD_DB_RUNTIME_PASSWORD: ${MBOARD_DB_RUNTIME_PASSWORD:?Generate .env.production first}
+  MBOARD_STORAGE_DIR: /var/lib/mboard/storage
+  RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?Generate .env.production first}
+  RESTIC_PASSWORD: ${RESTIC_PASSWORD:?Generate .env.production first}
+  AWS_ACCESS_KEY_ID: ${B2_KEY_ID:?Generate .env.production first}
+  AWS_SECRET_ACCESS_KEY: ${B2_APPLICATION_KEY:?Generate .env.production first}
+  HEALTHCHECKS_BACKUP_URL: ${HEALTHCHECKS_BACKUP_URL:-}
+  MBOARD_BACKUP_TIME: ${MBOARD_BACKUP_TIME:-03:10}
+
+services:
+  caddy:
+    image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MBOARD_DOMAIN: ${MBOARD_DOMAIN:?Generate .env.production first}
+      MBOARD_WWW_REDIRECT: ${MBOARD_WWW_REDIRECT:-off}
+      MBOARD_HSTS: ${MBOARD_HSTS:-off}
+    volumes:
+      - ./infra/caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      internal:
+        ipv4_address: 10.240.12.10
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 30s
+    logging: *logging
+
+  web:
+    image: ghcr.io/karljoepere/mboard-web:${MBOARD_VERSION:?Set MBOARD_VERSION (deploy script)}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      MBOARD_VERSION: ${MBOARD_VERSION}
+      APP_BASE_URL: https://${MBOARD_DOMAIN}
+      BETTER_AUTH_URL: https://${MBOARD_DOMAIN}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Generate .env.production first}
+      MBOARD_INTERNAL_AUTH_SECRET: ${MBOARD_INTERNAL_AUTH_SECRET:?Generate .env.production first}
+      DATABASE_URL: postgres://mboard_app:${MBOARD_DB_RUNTIME_PASSWORD}@postgres:5432/mboard
+      EMAIL_DELIVERY_MODE: external
+      EMAIL_FROM: ${EMAIL_FROM:-MBoard <no-reply@mboard.ee>}
+      EMAIL_PROVIDER_API_KEY: ${RESEND_API_KEY:?Generate .env.production first}
+      MBOARD_STORAGE_DIR: /var/lib/mboard/storage
+      TRUST_PROXY_HEADERS: "true"
+      TRUSTED_PROXY_CIDRS: 10.240.12.10/32
+      BMW_PROVIDER: ${BMW_PROVIDER:-mock}
+      BMW_PERSONAL_ENABLED: ${BMW_PERSONAL_ENABLED:-false}
+      BMW_ALLOWED_OWNER_EMAIL: ${BMW_ALLOWED_OWNER_EMAIL:-}
+      BMW_PERSONAL_CLIENT_ID: ${BMW_PERSONAL_CLIENT_ID:-}
+      BMW_STREAMING_USERNAME: ${BMW_STREAMING_USERNAME:-}
+      BMW_ENCRYPTION_ACTIVE_VERSION: ${BMW_ENCRYPTION_ACTIVE_VERSION:-}
+      BMW_ENCRYPTION_KEYS: ${BMW_ENCRYPTION_KEYS:-}
+    volumes:
+      - storage:/var/lib/mboard/storage
+    networks:
+      internal:
+        ipv4_address: 10.240.12.20
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    stop_grace_period: 30s
+    logging: *logging
+
+  worker:
+    image: ghcr.io/karljoepere/mboard-worker:${MBOARD_VERSION}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      web:
+        condition: service_started
+    environment:
+      APP_ENV: production
+      MBOARD_VERSION: ${MBOARD_VERSION}
+      DATABASE_WORKER_URL: postgres://mboard_worker:${MBOARD_DB_WORKER_PASSWORD:?Generate .env.production first}@postgres:5432/mboard
+      MBOARD_WEB_HEALTH_URL: http://web:3000/api/health
+      HEALTHCHECKS_WORKER_URL: ${HEALTHCHECKS_WORKER_URL:-}
+      BMW_PROVIDER: ${BMW_PROVIDER:-mock}
+      BMW_PERSONAL_ENABLED: ${BMW_PERSONAL_ENABLED:-false}
+      BMW_ALLOWED_OWNER_EMAIL: ${BMW_ALLOWED_OWNER_EMAIL:-}
+      BMW_PERSONAL_CLIENT_ID: ${BMW_PERSONAL_CLIENT_ID:-}
+      BMW_ENCRYPTION_ACTIVE_VERSION: ${BMW_ENCRYPTION_ACTIVE_VERSION:-}
+      BMW_ENCRYPTION_KEYS: ${BMW_ENCRYPTION_KEYS:-}
+    networks:
+      internal:
+        ipv4_address: 10.240.12.30
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    init: true
+    stop_grace_period: 60s
+    logging: *logging
+
+  postgres:
+    image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mboard
+      POSTGRES_USER: mboard_migrator
+      POSTGRES_PASSWORD: ${MBOARD_DB_MIGRATOR_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      MBOARD_DB_RUNTIME_PASSWORD: ${MBOARD_DB_RUNTIME_PASSWORD}
+      MBOARD_DB_WORKER_PASSWORD: ${MBOARD_DB_WORKER_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mboard_migrator -d mboard"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./infra/postgres/init-production.sh:/docker-entrypoint-initdb.d/10-mboard-production.sh:ro
+    networks:
+      internal:
+        ipv4_address: 10.240.12.40
+    shm_size: 256mb
+    stop_grace_period: 60s
+    logging: *logging
+
+  # The daily backup (03:10 Europe/Tallinn) and the weekly restic check; see infra/ops/mboard-ops.sh.
+  backup:
+    image: ghcr.io/karljoepere/mboard-tools:${MBOARD_VERSION}
+    restart: unless-stopped
+    command: ["backup-loop"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *tools-environment
+    volumes:
+      - storage:/var/lib/mboard/storage:ro
+      - ops_work:/var/lib/mboard/work
+    networks:
+      - internal
+    init: true
+    stop_grace_period: 120s
+    logging: *logging
+
+  # One-off commands: `run --rm migrate`, `run --rm tools <command>` (mboard-ops help).
+  migrate:
+    image: ghcr.io/karljoepere/mboard-tools:${MBOARD_VERSION}
+    profiles: [tools]
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *tools-environment
+    networks:
+      - internal
+    logging: *logging
+
+  tools:
+    image: ghcr.io/karljoepere/mboard-tools:${MBOARD_VERSION}
+    profiles: [tools]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *tools-environment
+    volumes:
+      - storage:/var/lib/mboard/storage
+      - ops_work:/var/lib/mboard/work
+    networks:
+      - internal
+    init: true
+    logging: *logging
+
+networks:
+  internal:
+    name: mboard_production_internal
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.240.12.0/24
+
+volumes:
+  postgres_data:
+    name: mboard_production_postgres_data
+  storage:
+    name: mboard_production_storage
+  caddy_data:
+    name: mboard_production_caddy_data
+  caddy_config:
+    name: mboard_production_caddy_config
+  ops_work:
+    name: mboard_production_ops_work

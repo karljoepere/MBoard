@@ -174,7 +174,8 @@ async function seedOverviewFixtures() {
         APP_ENV: "test" as const,
         DATABASE_WORKER_URL: workerUrl,
         BMW_PROVIDER: "mock" as const,
-        BMW_PERSONAL_ENABLED: false
+        BMW_PERSONAL_ENABLED: false,
+        MBOARD_VERSION: "e2e"
       },
       keyring: null,
       processId: "e2e-seed-mock-worker",

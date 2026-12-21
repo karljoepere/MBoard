@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   type PgTableExtraConfigValue,
+  bigint,
   boolean,
   check,
   date,
@@ -2312,3 +2313,39 @@ export const authSchema = {
   account: accounts,
   verification: verifications
 };
+
+/**
+ * Milestone 12a: one row per operational component (`worker`, `backup`) for Administration →
+ * Health. Holds no owner data, so it has no owner column and no RLS: access is by grants only
+ * (web SELECT; the worker writes its row only through `record_worker_heartbeat`; the backup job
+ * writes as the migration owner). Failure codes are bounded identifiers, never messages, paths
+ * or secrets.
+ */
+export const operationsStatus = pgTable(
+  "operations_status",
+  {
+    component: text("component").primaryKey(),
+    lastSeenAt: utcTimestamp("last_seen_at"),
+    lastSuccessAt: utcTimestamp("last_success_at"),
+    lastFailureAt: utcTimestamp("last_failure_at"),
+    failureCode: text("failure_code"),
+    backupBytes: bigint("backup_bytes", { mode: "number" }),
+    version: text("version"),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    check("operations_status_component_valid", sql`${table.component} in ('worker', 'backup')`),
+    check(
+      "operations_status_failure_code_valid",
+      sql`${table.failureCode} is null or ${table.failureCode} ~ '^[a-z][a-z0-9_]{0,47}$'`
+    ),
+    check(
+      "operations_status_backup_bytes_valid",
+      sql`${table.backupBytes} is null or (${table.component} = 'backup' and ${table.backupBytes} >= 0)`
+    ),
+    check(
+      "operations_status_version_valid",
+      sql`${table.version} is null or (${table.component} = 'worker' and ${table.version} ~ '^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$')`
+    )
+  ]
+);

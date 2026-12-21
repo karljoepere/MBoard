@@ -6,7 +6,7 @@ import {
   syntheticPaddedVehiclePng,
   syntheticPdf
 } from "@mboard/integrations/testing";
-import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures";
 
 import { accountEmail, expectFlowingColumns, openPage, reviewScreenshot, signIn } from "./helpers";
 

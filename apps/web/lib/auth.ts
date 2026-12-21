@@ -7,22 +7,22 @@ import * as databaseSchema from "@mboard/db";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-rules";
 import { database } from "./server/database";
 import { deliverActionEmail } from "./server/email";
-import { getServerEnvironment, signInRateLimitMax, verifyEmailRateLimitMax } from "./server/env";
+import {
+  clientIpOptions,
+  getServerEnvironment,
+  signInRateLimitMax,
+  verifyEmailRateLimitMax
+} from "./server/env";
 
 const environment = getServerEnvironment();
 const identities = new IdentityRepository(database.db);
 const accountAudit = new AccountAuditRepository(database.db);
 const loginLimiter = new DatabaseRateLimiter(database.db);
-const trustedProxyCidrs = environment.TRUSTED_PROXY_CIDRS?.split(",")
-  .map((value) => value.trim())
-  .filter(Boolean);
 
 export const auth = betterAuth({
   advanced: {
     database: { generateId: "uuid" },
-    ipAddress: environment.TRUST_PROXY_HEADERS
-      ? { ipAddressHeaders: ["x-forwarded-for"], trustedProxies: trustedProxyCidrs ?? [] }
-      : { ipAddressHeaders: [] },
+    ipAddress: clientIpOptions(environment),
     useSecureCookies: environment.APP_ENV === "production"
   },
   baseURL: environment.BETTER_AUTH_URL,
@@ -42,7 +42,6 @@ export const auth = betterAuth({
       await deliverActionEmail({
         recipient: user.email,
         purpose: "password-reset",
-        subject: "Reset your MBoard password",
         actionUrl: url
       });
     }
@@ -55,7 +54,6 @@ export const auth = betterAuth({
       await deliverActionEmail({
         recipient: user.email,
         purpose: "email-verification",
-        subject: "Verify your MBoard email",
         actionUrl: url
       });
     }

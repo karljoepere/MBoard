@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   SIGN_IN_RATE_LIMIT_MAX,
   VERIFY_EMAIL_RATE_LIMIT_MAX,
+  isCidr,
   readServerEnvironment,
   signInRateLimitMax,
+  trustedProxyList,
   verifyEmailRateLimitMax
 } from "./env";
 
@@ -149,5 +151,122 @@ describe("server environment security boundaries", () => {
     ).toBe(100);
     for (const value of ["1000", "lots", ""])
       expect(verifyEmailRateLimitMax({ APP_ENV: "production", [name]: value })).toBe(100);
+  });
+});
+
+describe("production environment (M12a)", () => {
+  const production = {
+    ...baseEnvironment,
+    APP_ENV: "production",
+    APP_BASE_URL: "https://mboard.example.invalid",
+    BETTER_AUTH_URL: "https://mboard.example.invalid",
+    DATABASE_URL: "postgres://mboard_app:synthetic@postgres:5432/mboard",
+    EMAIL_DELIVERY_MODE: "external",
+    EMAIL_FROM: "MBoard <no-reply@mboard.example.invalid>",
+    EMAIL_PROVIDER_API_KEY: "re_synthetic_key",
+    TRUST_PROXY_HEADERS: "true",
+    TRUSTED_PROXY_CIDRS: "10.240.12.10/32",
+    MBOARD_STORAGE_DIR: "/var/lib/mboard/storage"
+  } as const;
+  const personal = {
+    BMW_PROVIDER: "personal",
+    BMW_PERSONAL_ENABLED: "true",
+    BMW_ALLOWED_OWNER_EMAIL: "owner@example.invalid",
+    BMW_PERSONAL_CLIENT_ID: "synthetic-client",
+    BMW_STREAMING_USERNAME: "synthetic-stream",
+    BMW_ENCRYPTION_ACTIVE_VERSION: "1",
+    BMW_ENCRYPTION_KEYS: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  } as const;
+
+  it("accepts the complete production configuration", () => {
+    const parsed = readServerEnvironment(production);
+    expect(parsed.TRUST_PROXY_HEADERS).toBe(true);
+    expect(parsed.BMW_PERSONAL_ENABLED).toBe(false);
+  });
+
+  it("treats empty optional values from compose as unset", () => {
+    const parsed = readServerEnvironment({
+      ...production,
+      BMW_PROVIDER: "mock",
+      BMW_PERSONAL_ENABLED: "false",
+      BMW_ALLOWED_OWNER_EMAIL: "",
+      BMW_PERSONAL_CLIENT_ID: "",
+      BMW_STREAMING_USERNAME: "",
+      BMW_ENCRYPTION_ACTIVE_VERSION: "",
+      BMW_ENCRYPTION_KEYS: ""
+    });
+    expect(parsed.BMW_ALLOWED_OWNER_EMAIL).toBeUndefined();
+    expect(parsed.BMW_ENCRYPTION_ACTIVE_VERSION).toBeUndefined();
+    // An empty required value is still missing, not accepted.
+    expect(() => readServerEnvironment({ ...production, EMAIL_PROVIDER_API_KEY: "" })).toThrow();
+    expect(() =>
+      readServerEnvironment({ ...production, ...personal, BMW_ENCRYPTION_KEYS: "" })
+    ).toThrow(/BMW/);
+  });
+
+  it("requires the trusted proxy with valid CIDRs", () => {
+    expect(() => readServerEnvironment({ ...production, TRUST_PROXY_HEADERS: "false" })).toThrow(
+      /TRUST_PROXY_HEADERS/
+    );
+    for (const cidrs of ["10.240.12.10/33", "not-an-ip", "10.0.0.1, 10.0.0.2/x", " , ", "::1/129"])
+      expect(() => readServerEnvironment({ ...production, TRUSTED_PROXY_CIDRS: cidrs })).toThrow(
+        /TRUSTED_PROXY_CIDRS|proxy CIDRs/
+      );
+  });
+
+  it("requires the storage directory, HTTPS URLs, a provider key and a valid sender", () => {
+    expect(() => readServerEnvironment({ ...production, MBOARD_STORAGE_DIR: undefined })).toThrow(
+      /MBOARD_STORAGE_DIR/
+    );
+    expect(() =>
+      readServerEnvironment({ ...production, BETTER_AUTH_URL: "http://mboard.example.invalid" })
+    ).toThrow(/HTTPS/);
+    expect(() =>
+      readServerEnvironment({ ...production, EMAIL_PROVIDER_API_KEY: undefined })
+    ).toThrow(/email provider credential/);
+    for (const sender of ["MBoard", "MBoard <no-reply>", "Bad\nName <a@b.ee>"])
+      expect(() => readServerEnvironment({ ...production, EMAIL_FROM: sender })).toThrow(
+        /EMAIL_FROM/
+      );
+    expect(
+      readServerEnvironment({ ...production, EMAIL_FROM: "no-reply@mboard.ee" }).EMAIL_FROM
+    ).toBe("no-reply@mboard.ee");
+  });
+
+  it("allows the owner's personal BMW mode in production and development, never in tests", () => {
+    expect(readServerEnvironment({ ...production, ...personal }).BMW_PERSONAL_ENABLED).toBe(true);
+    expect(readServerEnvironment({ ...baseEnvironment, ...personal }).BMW_PERSONAL_ENABLED).toBe(
+      true
+    );
+    expect(() =>
+      readServerEnvironment({
+        ...baseEnvironment,
+        APP_ENV: "test",
+        APP_BASE_URL: "http://127.0.0.1:3100",
+        BETTER_AUTH_URL: "http://127.0.0.1:3100",
+        ...personal
+      })
+    ).toThrow(/personal BMW/i);
+    expect(() =>
+      readServerEnvironment({ ...production, ...personal, BMW_PROVIDER: "mock" })
+    ).toThrow(/personal BMW provider/i);
+    expect(() =>
+      readServerEnvironment({ ...production, ...personal, BMW_ALLOWED_OWNER_EMAIL: undefined })
+    ).toThrow(/explicit server-only configuration/);
+  });
+
+  it("recognises IP addresses and CIDRs", () => {
+    for (const value of ["10.240.12.10", "10.240.12.0/24", "::1", "fd00::/8", "0.0.0.0/0"])
+      expect(isCidr(value)).toBe(true);
+    for (const value of [
+      "10.240.12.10/",
+      "10.240.12.10/33",
+      "10.240.12",
+      "/24",
+      "a/b/c",
+      "fd00::/200"
+    ])
+      expect(isCidr(value)).toBe(false);
+    expect(trustedProxyList(" 10.0.0.1/32 , ,::1 ")).toEqual(["10.0.0.1/32", "::1"]);
   });
 });

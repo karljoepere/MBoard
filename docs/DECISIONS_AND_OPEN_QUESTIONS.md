@@ -28,8 +28,8 @@ Current phase: M0–M5d are approved and merged; the current `main` baseline is 
 | Fuel price provider / logo rights | 7 | Closed 5 Dec 2026: fuel prices and logos dropped (no licence, user-reported and stale data); chains use coloured initial badges (ADR-019) |
 | Circuit maps | 9 | find rights-cleared/authorized SVG or user uploads; fallback flag icon; no generated inaccurate geometry |
 | ~~Complete factory codes and BMW vehicle image rights~~ — closed in M10a (ADR-022) | 10a | facts and codes come from the owner's own CarData archive and hand entry from the BMW AIR report, with their source; no VIN decoder. The image is the render in the owner's own CarData archive, shown to its owner and, since M11b, on the guest page of that vehicle's links (owner decision of 11 Dec 2026, ADR-025) |
-| ~~Guest link expiry defaults~~ — closed in M11b (ADR-025); quota, retention, privacy | 11–12 | links last 1, 7 (default) or 30 days, never longer; per-link choices with costs, documents and photo places off and the VIN on. Still open: data retention and the legal check before hosting (M12) |
-| Exact hosting provider, domain, cost & backup storage | 12 | recheck actual checkout, tax and availability, load/restore test before purchase |
+| ~~Guest link expiry defaults~~ — closed in M11b (ADR-025); quota, retention, privacy | 11–12 | links last 1, 7 (default) or 30 days, never longer; per-link choices with costs, documents and photo places off and the VIN on. Backup retention closed in M12a (7 daily, 4 weekly, 3 monthly; ADR-026); captured development emails are never kept in production. Still open: retention of deleted accounts' data and the legal/privacy check before inviting friends (M13) |
+| ~~Exact hosting provider, domain, cost & backup storage~~ — closed in M12a (ADR-026) | 12 | OVHcloud VPS-1 (≈ €3.81/month excl. VAT), `mboard.ee` at zone.ee (€8.37/year excl. VAT), restic to Backblaze B2 (EU, free under 10 GB), Resend free tier; checked 12–14 Dec 2026. The restore path is tested in CI; the first real restore drill is the owner's runbook step 17. |
 | Native app, commercialization and broader model support | Future | require product/legal review, observed usage and new scope |
 
 Scope tradeoffs: no OBD, GPS, DTC/fault memory, Check Control, coolant temperature, tire pressure/temperature, live track timing, direct video uploads, refuel reminders, estimated health score, generic AI insights, public registration, subscription tiers, price scraping, auto market valuation, complex microservices. These are deliberate exclusions, not unfinished MVP bugs.
@@ -129,6 +129,32 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 12a decisions (owner-approved, 12–14 Dec 2026; ADR-026)
+
+- **Split:** 12a = go live for the owner; 12b = email reminders, two-factor sign-in, performance and pilot findings.
+- **Hosting:** OVHcloud VPS-1 (EU), Ubuntu 24.04, Docker Compose; domain `mboard.ee` at zone.ee; images built in CI and pulled from public GHCR packages; the repository is public since 14 Dec 2026, so nothing secret is ever committed.
+- **Email:** Resend, `MBoard <no-reply@mboard.ee>`, no tracking. **Captured-email retention (closed):** production never captures emails; the initial transfer deletes the development captures (they hold action URLs).
+- **Backups (closes the retention row):** restic, encrypted, to Backblaze B2 (EU), daily; 7 daily, 4 weekly, 3 monthly; weekly `restic check` with a 5 % read subset; alerts through Healthchecks.io.
+- **Data move:** the owner's real data moves to production with the backup tooling (the first restore drill); `mboard_dev` stays frozen afterwards.
+- **Hosted BMW:** personal BMW mode allowed in production for the exact owner email only; the local copy never connects to BMW again; reconnecting on production is a separate owner action.
+- **Friends' BMW (M13, recorded):** the owner decided on 14 Dec 2026 not to ask BMW for permission and accepts the risk; per-user client IDs, per-person enable, one-step disable. Until M13 the AGENTS.md friend prohibition stays.
+- **No access log** in the reverse proxy; error logs only.
+
+### Implementation interpretations (agent, pending review)
+
+- The placeholder settings file is `infra/production.env.example` rather than `.env.production.example`: the coding agent's permission rules deny writing `.env*` files.
+- Pull requests and `main` build the images without pushing in the CI job "Production stack" (always, not only when Docker files change); `images.yml` only publishes for `v*` tags.
+- The backup scheduler is a Bash loop in the backup container (no host cron, no extra cron image). The database report of a backup comes from the same exported snapshot as its `pg_dump`.
+- The smoke test runs the round trip with the app's own HTTP API and a local restic repository in throwaway `mboard_smoke_*` volumes, rather than on `mboard_test` (the dump/restore tools need a PostgreSQL 18 client and a separate cluster); the database helpers themselves are integration-tested on the guarded `mboard_test`.
+- IPv4 only for now (no AAAA record), because Docker's userland proxy would hide IPv6 clients' addresses from the rate limits.
+- Migration `0003` still creates the NOLOGIN role `mboard_test_worker` in production (applied migrations are never rewritten); it can't sign in.
+
+### Deferred (recorded, not scheduled)
+
+- IPv6 with real client addresses (Docker `ip6tables` or host networking for Caddy).
+- A second, independent backup copy (another provider) and a monthly scheduled drill on the server.
+- Image signing/provenance attestations for the GHCR images.
+
 ## Milestone 11b decisions (owner-approved, 11 Dec 2026)
 
 See ADR-025 for the full record.
@@ -170,7 +196,7 @@ See ADR-024 for the full record.
 
 ### Deferred (recorded, not scheduled)
 
-- ~~Guest links — M11b~~ (built, ADR-025). Email reminders, two-factor sign-in, worker and backup status — M12.
+- ~~Guest links — M11b~~ (built, ADR-025). ~~Worker and backup status — M12a~~ (built, ADR-026). Email reminders and two-factor sign-in — M12b.
 - Account deletion and per-user quotas — friends beta.
 - Deleting vehicles with BMW history and their telemetry; a PDF report; changing the email address; offline use; restoring from an export.
 

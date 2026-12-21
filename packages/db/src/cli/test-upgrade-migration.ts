@@ -129,6 +129,7 @@ try {
   await verifyMilestone10bLocationUpgrade();
   await verifyMilestone11aUpgrade();
   await verifyMilestone11bUpgrade();
+  await verifyMilestone12aUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -1546,9 +1547,9 @@ async function verifyMilestone11aUpgrade(): Promise<void> {
 }
 
 /**
- * Milestone 11b: 0019 → current. The migration adds the two guest link tables (forced RLS, web
- * grants only), `resolve_guest_link` and a replaced `delete_archived_vehicle`; every existing row,
- * table, column, RLS flag and grant stays as it was.
+ * Milestone 11b: 0019 → 0020 (0021 has its own check). The migration adds the two guest link
+ * tables (forced RLS, web grants only), `resolve_guest_link` and a replaced
+ * `delete_archived_vehicle`; every existing row, table, column, RLS flag and grant stays as it was.
  */
 async function verifyMilestone11bUpgrade(): Promise<void> {
   const pool = new Pool({ connectionString: connectionString as string, max: 1 });
@@ -1560,6 +1561,7 @@ async function verifyMilestone11bUpgrade(): Promise<void> {
     const journal = JSON.parse(
       await readFile(join(migrations, "meta", "_journal.json"), "utf8")
     ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    const through0020 = journal.entries.filter(({ idx }) => idx <= 20);
     journal.entries = journal.entries.filter(({ idx }) => idx <= 19);
     await mkdir(join(priorHistory, "meta"));
     for (const { tag } of journal.entries)
@@ -1609,9 +1611,17 @@ async function verifyMilestone11bUpgrade(): Promise<void> {
     const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId, ownerId]);
     const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
 
+    // Add 0020 to the same history and apply only that.
+    for (const { idx, tag } of through0020)
+      if (idx === 20)
+        await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(
+      join(priorHistory, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: through0020 })
+    );
     const current = createDatabase(connectionString as string);
     try {
-      await migrate(current.db, { migrationsFolder: migrations });
+      await migrate(current.db, { migrationsFolder: priorHistory });
     } finally {
       await current.pool.end();
     }
@@ -1706,7 +1716,168 @@ async function verifyMilestone11bUpgrade(): Promise<void> {
       if (!refused) throw new Error(`A guest link lifetime of ${lifetime} must be refused.`);
     }
     process.stdout.write(
-      "Verified guarded 0019 → current upgrade: existing rows, tables, columns, policies and grants unchanged; guest link tables with forced RLS, web-only grants and a 30-day limit; four hardened SECURITY DEFINER functions.\n"
+      "Verified guarded 0019 → 0020 upgrade: existing rows, tables, columns, policies and grants unchanged; guest link tables with forced RLS, web-only grants and a 30-day limit; four hardened SECURITY DEFINER functions.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 12a: 0020 → current. The migration adds `operations_status` (no owner data, no RLS,
+ * two seeded rows), the hardened `record_worker_heartbeat` and grants: web SELECT only, the worker
+ * only EXECUTE on the function, nothing for PUBLIC. Every existing row, table, column, policy and
+ * grant stays as it was.
+ */
+async function verifyMilestone12aUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0020-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 20);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0020 Owner', 'upgrade-0020-owner@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+    await pool.query(
+      "insert into vehicles (id, owner_id, model) values ($1, $2, 'Synthetic 0020 Model')",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into expenses (owner_id, vehicle_id, occurred_on, category, amount_cents, idempotency_key) values ($1, $2, '2026-03-04', 'detailing', 4321, $3)",
+      [ownerId, vehicleId, randomUUID()]
+    );
+    const rowsQuery = `select concat_ws('|',
+         (select row(u.*)::text from users u where u.id = $2),
+         (select row(v.*)::text from vehicles v where v.id = $1),
+         (select row(e.*)::text from expenses e where e.vehicle_id = $1)
+       ) as snapshot`;
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname <> 'operations_status'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public' and table_name <> 'operations_status'),
+         (select string_agg(concat_ws(':', tablename, policyname, qual, with_check), ',' order by tablename, policyname)
+            from pg_policies where schemaname = 'public')
+       ) as snapshot`;
+    const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId, ownerId]);
+    const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const rowsAfter = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId, ownerId]);
+    if (
+      !rowsBefore.rows[0]?.snapshot ||
+      rowsBefore.rows[0].snapshot !== rowsAfter.rows[0]?.snapshot
+    )
+      throw new Error("The operations status upgrade did not preserve the existing rows.");
+    const structureAfter = await pool.query<{ snapshot: string }>(structureQuery);
+    if (
+      !structureBefore.rows[0]?.snapshot ||
+      structureBefore.rows[0].snapshot !== structureAfter.rows[0]?.snapshot
+    )
+      throw new Error(
+        "The operations status upgrade must not change an existing table, column, policy or grant."
+      );
+
+    const seeded = await pool.query<{ components: string }>(
+      "select string_agg(component, ',' order by component) as components from operations_status where last_seen_at is null and last_success_at is null and last_failure_at is null and failure_code is null and backup_bytes is null and version is null"
+    );
+    if (seeded.rows[0]?.components !== "backup,worker")
+      throw new Error("operations_status must start with one empty row per component.");
+    const rls = await pool.query(
+      "select 1 from pg_class where oid = 'public.operations_status'::regclass and not relrowsecurity"
+    );
+    if (rls.rowCount !== 1)
+      throw new Error("operations_status holds no owner data and has no RLS.");
+    const grants = await pool.query<{ grantee: string; granted: string }>(
+      `select grantee, string_agg(privilege_type, ',' order by privilege_type) as granted
+         from information_schema.role_table_grants
+        where table_schema = 'public' and table_name = 'operations_status'
+          and grantee in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker', 'PUBLIC')
+        group by grantee`
+    );
+    if (grants.rows.length === 0) throw new Error("The web role cannot read operations_status.");
+    for (const { grantee, granted } of grants.rows)
+      if (!grantee.endsWith("_app") || granted !== "SELECT")
+        throw new Error(`${grantee} has unexpected operations_status grants: ${granted}.`);
+
+    const functions = await pool.query<{
+      proname: string;
+      proconfig: string[] | null;
+      owned_by_migrator: boolean;
+      public_execute: boolean;
+    }>(
+      `select p.proname, p.proconfig,
+         p.proowner = (select oid from pg_roles where rolname = current_user) as owned_by_migrator,
+         exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0) as public_execute
+       from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef order by p.proname`
+    );
+    const expected = [
+      "delete_archived_vehicle",
+      "latest_applied_migration",
+      "record_worker_heartbeat",
+      "resolve_guest_link",
+      "storage_usage_by_owner"
+    ];
+    if (functions.rows.map(({ proname }) => proname).join() !== expected.join())
+      throw new Error("The SECURITY DEFINER functions are not exactly the five expected ones.");
+    for (const row of functions.rows)
+      if (
+        !row.owned_by_migrator ||
+        row.public_execute ||
+        !row.proconfig?.includes("search_path=pg_catalog, public, pg_temp")
+      )
+        throw new Error(`${row.proname} is not hardened (owner, PUBLIC execute or search_path).`);
+    const privileges = await pool.query<{ rolname: string; allowed: boolean }>(
+      "select r.rolname, has_function_privilege(r.rolname, 'public.record_worker_heartbeat(text)', 'EXECUTE') as allowed from pg_roles r where r.rolname in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker')"
+    );
+    if (privileges.rows.length === 0) throw new Error("No runtime role was checked.");
+    for (const { rolname, allowed } of privileges.rows)
+      if (allowed !== rolname.endsWith("_worker"))
+        throw new Error(`${rolname} has the wrong EXECUTE privilege on record_worker_heartbeat.`);
+
+    // The bounded columns refuse free text.
+    for (const statement of [
+      "update operations_status set failure_code = 'Disk full at /var/lib' where component = 'backup'",
+      "update operations_status set backup_bytes = 1 where component = 'worker'",
+      "update operations_status set version = 'v1 with spaces' where component = 'worker'",
+      "insert into operations_status (component) values ('mailer')"
+    ]) {
+      let refused = false;
+      try {
+        await pool.query(statement);
+      } catch (error) {
+        refused = (error as { code?: string }).code === "23514";
+      }
+      if (!refused) throw new Error(`operations_status must refuse: ${statement}`);
+    }
+    process.stdout.write(
+      "Verified guarded 0020 → current upgrade: existing rows, tables, columns, policies and grants unchanged; operations_status seeded with two empty rows, no RLS, web SELECT only, bounded columns; record_worker_heartbeat hardened and executable by the worker only.\n"
     );
   } finally {
     await pool.end();

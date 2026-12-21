@@ -20,3 +20,5 @@ export * from "./gallery-repository";
 export * from "./settings-repository";
 export * from "./export-repository";
 export * from "./guest-link-repository";
+export * from "./operations-repository";
+export * from "./storage-verification";

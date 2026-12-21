@@ -1,0 +1,1 @@
+# Included by the Caddyfile when MBOARD_HSTS=off (the default until HTTPS is confirmed).

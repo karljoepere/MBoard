@@ -7,14 +7,7 @@ import {
   syntheticCarDataArchive,
   syntheticPaddedVehiclePng
 } from "@mboard/integrations/testing";
-import {
-  expect,
-  test,
-  type Browser,
-  type Locator,
-  type Page,
-  type TestInfo
-} from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page, type TestInfo } from "./fixtures";
 
 import { readZip } from "../test/zip-reader";
 import { accountEmail, e2ePassword, openPage, reviewScreenshot, signIn } from "./helpers";
@@ -540,10 +533,12 @@ test.describe("with an own account", () => {
       )
     ).toBeVisible();
     const main = page.getByRole("main");
-    await expect(main).toContainText("0020_m11b_guest_links");
+    await expect(main).toContainText("0021_m12a_operations_status");
     await expect(main).toContainText("Reachable");
     await expect(main).toContainText("Development capture");
-    await expect(main).toContainText("Not configured");
+    // M12a: the E2E run has no backup job and no worker heartbeat.
+    await expect(page.getByTestId("health-backups")).toContainText("No backup yet");
+    await expect(page.getByTestId("health-worker")).toContainText(/Not seen yet|Running · seen/);
     // Never another owner's vehicles.
     await expect(main).not.toContainText(/M2 Competition|Synthetic sold car|WBSYNTH/);
     // The run's many synthetic accounts make the full page too long for one picture.

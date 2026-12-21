@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { syntheticJpegWithGps, syntheticPdf } from "@mboard/integrations/testing";
-import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures";
 
 import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
 

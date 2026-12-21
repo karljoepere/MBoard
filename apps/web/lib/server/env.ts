@@ -1,9 +1,33 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 
 import { resolveStorageDirectory } from "@mboard/integrations";
 import { z } from "zod";
+
+/** `true` for an IPv4/IPv6 address with an optional prefix length within its family. */
+export function isCidr(value: string): boolean {
+  const [address, prefix, ...rest] = value.split("/");
+  if (rest.length > 0 || !address) return false;
+  const family = isIP(address);
+  if (family === 0) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d{1,3}$/.test(prefix)) return false;
+  return Number(prefix) <= (family === 4 ? 32 : 128);
+}
+
+/** The comma-separated trusted proxy list, trimmed, without empty entries. */
+export function trustedProxyList(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+/** `Name <address>` or a bare address, as Resend accepts it. */
+const SENDER_PATTERN =
+  /^(?:[^<>\r\n]{1,64} <[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)$/;
 
 function isLoopbackUrl(value: string): boolean {
   const hostname = new URL(value).hostname;
@@ -106,12 +130,24 @@ const serverEnvironmentSchema = z
         path: ["TRUSTED_PROXY_CIDRS"]
       });
     }
+    if (
+      value.TRUSTED_PROXY_CIDRS &&
+      (trustedProxyList(value.TRUSTED_PROXY_CIDRS).length === 0 ||
+        !trustedProxyList(value.TRUSTED_PROXY_CIDRS).every(isCidr))
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "TRUSTED_PROXY_CIDRS must be a comma-separated list of IP addresses or CIDRs.",
+        path: ["TRUSTED_PROXY_CIDRS"]
+      });
+    }
     if (value.BMW_PERSONAL_ENABLED) {
-      if (value.APP_ENV !== "development") {
+      // ADR-026: the owner's local development or the owner's production server; never tests.
+      if (value.APP_ENV === "test") {
         context.addIssue({
           code: "custom",
           message:
-            "Personal BMW access is permitted only in the reviewed local development environment.",
+            "Personal BMW access is permitted only in local development or on the owner's production server.",
           path: ["BMW_PERSONAL_ENABLED"]
         });
       }
@@ -160,6 +196,35 @@ const serverEnvironmentSchema = z
           path: ["APP_BASE_URL"]
         });
       }
+      if (!value.BETTER_AUTH_URL.startsWith("https://")) {
+        context.addIssue({
+          code: "custom",
+          message: "Production BETTER_AUTH_URL must use HTTPS.",
+          path: ["BETTER_AUTH_URL"]
+        });
+      }
+      if (!SENDER_PATTERN.test(value.EMAIL_FROM)) {
+        context.addIssue({
+          code: "custom",
+          message: 'Production EMAIL_FROM must be "Name <address>" or an address.',
+          path: ["EMAIL_FROM"]
+        });
+      }
+      // M12a: the only way in is the reverse proxy, so the client IP comes from it (rate limits).
+      if (!value.TRUST_PROXY_HEADERS) {
+        context.addIssue({
+          code: "custom",
+          message: "Production runs behind the reverse proxy: TRUST_PROXY_HEADERS must be true.",
+          path: ["TRUST_PROXY_HEADERS"]
+        });
+      }
+      if (!value.MBOARD_STORAGE_DIR) {
+        context.addIssue({
+          code: "custom",
+          message: "Production requires an explicit absolute MBOARD_STORAGE_DIR.",
+          path: ["MBOARD_STORAGE_DIR"]
+        });
+      }
     }
   });
 
@@ -174,10 +239,20 @@ function deriveTestSecret(secret: string, purpose: string): string {
   return createHash("sha256").update(`mboard-test:${purpose}:${secret}`).digest("base64url");
 }
 
+/**
+ * A variable that is set but empty counts as unset (M12a): compose passes `${NAME:-}` as "" for
+ * every optional value the owner left out, such as the BMW settings before BMW is reconnected.
+ */
+export function withoutEmptyValues(
+  source: Record<string, string | undefined>
+): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
+}
+
 export function readServerEnvironment(
   source: Record<string, string | undefined> = process.env
 ): ServerEnvironment {
-  const parsed = serverEnvironmentSchema.parse(source);
+  const parsed = serverEnvironmentSchema.parse(withoutEmptyValues(source));
   const value = {
     ...parsed,
     storageDirectory: resolveStorageDirectory({
@@ -193,6 +268,23 @@ export function readServerEnvironment(
       value.MBOARD_INTERNAL_AUTH_SECRET,
       "internal-auth"
     )
+  };
+}
+
+/**
+ * Better Auth's client IP source (rate limits for sign-in, change password and the guest-link
+ * limiter's `getIP`). Without a trusted proxy, no header is read and all clients share one bucket.
+ * With it (production, M12a), `X-Forwarded-For` is read right to left, the listed proxies are
+ * skipped and the first other address is the client. Caddy replaces any client-sent
+ * `X-Forwarded-For` with the address it sees, and the web container is reachable only through it.
+ */
+export function clientIpOptions(
+  environment: Pick<ServerEnvironment, "TRUST_PROXY_HEADERS" | "TRUSTED_PROXY_CIDRS">
+): { ipAddressHeaders: string[]; trustedProxies?: string[] } {
+  if (!environment.TRUST_PROXY_HEADERS) return { ipAddressHeaders: [] };
+  return {
+    ipAddressHeaders: ["x-forwarded-for"],
+    trustedProxies: trustedProxyList(environment.TRUSTED_PROXY_CIDRS)
   };
 }
 

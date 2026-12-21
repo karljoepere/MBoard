@@ -31,7 +31,8 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M10b — Gallery (photos and albums) | Merged through [PR #17](https://github.com/karljoepere/MBoard/pull/17); the owner applied `0017` to `mboard_dev`; applying `0018` is the owner's step (not verified by the agent) | Current `main` `962d44d` |
 | Chore — faster CI E2E | Merged through [PR #18](https://github.com/karljoepere/MBoard/pull/18): CI runs E2E against the production build (E2E step 21.3 → 5.5 min) | `74fed47` |
 | M11a — Settings | Merged through [PR #19](https://github.com/karljoepere/MBoard/pull/19) (feature `4460ea0`, owner follow-up `ff4d58b`, CI layout fix `6dd80cb`); the owner applied `0019` to `mboard_dev` | Current `main` `6baede6` |
-| M11b — Guest links | Implemented on `feat/m11b-guest-links` from `6baede6` as `feat: M11b guest links`, plus `fix: M11b follow-up after owner test` (layout only), pending owner review; the owner has reviewed `0020` and applied it to `mboard_dev` | See `docs/PROGRESS.md` |
+| M11b — Guest links | Merged through [PR #20](https://github.com/karljoepere/MBoard/pull/20) (feature `7aa3711`, owner follow-up `0ef1a3c`); the owner applied `0020` to `mboard_dev` | `main` `c5f675d` |
+| M12a — Go live for the owner | Implemented on `feat/m12a-go-live` from `c5f675d` as `feat: M12a go live`, pending owner review; migration `0021` is applied to `mboard_dev` only after the owner's review; nothing is deployed, tagged or pushed to GHCR | Branch `feat/m12a-go-live` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
@@ -243,6 +244,14 @@ Follow-up after the owner's UI test (12 Dec 2026, `fix: M11b follow-up after own
 
 Map: `packages/domain/src/guest-links.ts` (rules, service) and `guest-view.ts` (the guest view model, cost and document rules); `packages/db/src/guest-link-repository.ts` (`GuestLinkRepository`, read-only `GuestViewRepository`, secret and hash); `apps/web/lib/server/guest-access.ts` (cookie, failed-lookup limiter, neutral page, headers), `guest-link-http.ts`, `apps/web/lib/guest-page-rules.ts` (CSP), `apps/web/proxy.ts` (nonce CSP for `/share`); routes `app/share/[secret]/route.ts`, `app/share/page.tsx`, `app/share/files/[kind]/[id]/route.ts`, `app/api/v1/guest-links/**`; UI `app/(dashboard)/settings/sharing/page.tsx`, `components/settings/sharing-manager.tsx`, `components/share/*`, `lib/share-presentation.ts`. Also: the test-only email-verification limit for the E2E seed (`apps/web/e2e/seed-environment.mjs`) and the invitation form's failed-request fix (`apps/web/lib/client/invitations.ts`). A new table that belongs to a vehicle must still be added to `delete_archived_vehicle` and `apps/web/test/full-vehicle.ts`. Links work only on the owner's computer until M12 hosting; test them in a private window.
 
+## J14. Milestone 12a — Go live for the owner
+
+M12a is implemented on `feat/m12a-go-live` (from `c5f675d`) as `feat: M12a go live`, pending owner review. Owner decisions of 12–14 Dec 2026 (ADR-026): OVHcloud VPS-1 with Ubuntu 24.04 and Docker Compose, `mboard.ee`, images built by CI and pulled from public GHCR packages, Resend email, restic backups to Backblaze B2 (7 daily, 4 weekly, 3 monthly), Healthchecks.io alerts, the owner's data moved with the backup tooling, personal BMW allowed in production for the owner only, no access log; two-factor sign-in and email reminders are M12b.
+
+Map: `Dockerfile` (targets `web`, `worker`, `tools`), `.dockerignore`, `compose.production.yaml`, `infra/caddy/` (Caddyfile and the `www`/HSTS snippets), `infra/postgres/init-production.sh`, `infra/ops/mboard-ops.sh` (the tools image's commands) with `apps/worker/src/ops/cli.ts`, `infra/smoke/` (the production stack smoke test), `infra/drill/compose.yaml` (drills on the owner's PC), `infra/production.env.example`, `scripts/generate-production-env.sh`, `scripts/deploy.sh`, `scripts/mboard-compose.sh`, `.github/workflows/images.yml` (publish on `v*`) and the CI job "Production stack"; `packages/db/src/operations-repository.ts`, `storage-verification.ts`, migration `0021`; `apps/worker/src/heartbeat.ts`; `apps/web/lib/content-security-policy.ts`, `proxy.ts`, `next.config.ts` (headers, standalone output), `lib/server/resend.ts`, `lib/email-templates.ts`, `lib/server/health.ts` with `app/api/health`; the Administration health rows. The runbook is `docs/DEPLOYMENT.md`.
+
+The owner's steps after the merge (tag, GHCR visibility, server set-up, first deploy, transfer, BMW, drill, HSTS) are numbered in `docs/DEPLOYMENT.md`. `mboard_dev` stays frozen after the transfer.
+
 ## K. Remaining roadmap
 
 - M4: real/mock Overview and freshness presentation (merged).
@@ -258,8 +267,9 @@ Map: `packages/domain/src/guest-links.ts` (rules, service) and `guest-view.ts` (
 - M10a: factory specification from the owner's CarData archive and hand entry, and the BMW vehicle image (merged).
 - M10b: private gallery of photos and albums with optimization, EXIF date ordering, a 500 MB quota, a blurred viewer background and the town a photo was taken in (merged). Video links and "use my own photo" deferred.
 - M11a: Settings pages, change password, export, permanent vehicle deletion, administration and PWA basics (merged).
-- M11b: read-only guest links for a buyer with per-link choices, expiry, revocation and view counts (implemented, pending review).
-- M12: email reminders, two-factor sign-in, hardening, security review, backup/restore, performance, HTTPS/proxy, deployment, and owner pilot.
+- M11b: read-only guest links for a buyer with per-link choices, expiry, revocation and view counts (merged).
+- M12a: go live for the owner — production images and compose, Caddy/HTTPS, backups and restore tooling, the data move, the worker heartbeat, app-wide CSP, hosted personal BMW (implemented, pending review; ADR-026).
+- M12b: email reminders, two-factor sign-in, performance checks and the owner pilot's findings.
 - M13: invite-only manual friends beta; connected friends require a separate BMW/provider/legal/privacy gate.
 
 Dependencies flow from canonical records: Overview consumes existing data; maintenance/history establishes events/expenses/attachments; tires and fuel add their canonical records; statistics derives only from adequately covered records; media/storage precedes broader attachments/sharing; deployment follows backup/restore and security verification.

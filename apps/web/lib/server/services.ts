@@ -35,6 +35,7 @@ import {
   MaintenanceRepository,
   ModificationRepository,
   OdometerRepository,
+  OperationsStatusRepository,
   OverviewReadRepository,
   TelemetryRepository,
   TireRepository,
@@ -161,3 +162,4 @@ export const guestViews = new GuestViewRepository(database.db);
 
 /** Milestone 11a: operational metadata; only `administration.ts` may use it. */
 export const administrationRepository = new AdministrationRepository(database.db);
+export const operationsStatusRepository = new OperationsStatusRepository(database.db);

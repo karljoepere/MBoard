@@ -1,7 +1,12 @@
 import { pathToFileURL } from "node:url";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
-import { BmwConnectionRepository, TelemetryRepository, createDatabase } from "@mboard/db";
+import {
+  BmwConnectionRepository,
+  OperationsStatusRepository,
+  TelemetryRepository,
+  createDatabase
+} from "@mboard/db";
 import {
   BmwMqttStream,
   BmwProviderError,
@@ -19,7 +24,38 @@ import {
 } from "@mboard/integrations";
 import { z } from "zod";
 
-export const environmentSchema = z
+import {
+  LOOP_HEALTHY_WITHIN_MS,
+  sendHealthcheckPing,
+  startHeartbeat,
+  webHealthCheck
+} from "./heartbeat";
+
+/**
+ * The database and role each environment's worker must connect to. Production uses the same
+ * role names as development (so the owner's development dump restores with its grants) and its
+ * own database `mboard`.
+ */
+export function expectedWorkerDatabase(appEnv: "development" | "test" | "production"): {
+  database: string;
+  role: string;
+} {
+  if (appEnv === "test") return { database: "mboard_test", role: "mboard_test_worker" };
+  return { database: appEnv === "production" ? "mboard" : "mboard_dev", role: "mboard_worker" };
+}
+
+const optionalUrl = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().url().optional()
+);
+
+/** A variable that is set but empty counts as unset (compose passes `${NAME:-}` as ""). */
+function withoutEmptyValues(source: unknown): unknown {
+  if (typeof source !== "object" || source === null) return source;
+  return Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
+}
+
+const workerEnvironmentObject = z
   .object({
     APP_ENV: z.enum(["development", "test", "production"]),
     DATABASE_WORKER_URL: z.string().url(),
@@ -35,15 +71,26 @@ export const environmentSchema = z
       .transform((value) => value.toLowerCase())
       .optional(),
     BMW_ENCRYPTION_ACTIVE_VERSION: z.coerce.number().int().positive().optional(),
-    BMW_ENCRYPTION_KEYS: z.string().min(1).optional()
+    BMW_ENCRYPTION_KEYS: z.string().min(1).optional(),
+    /** Shown in Administration → Health; set by the image build. */
+    MBOARD_VERSION: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z
+        .string()
+        .regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/)
+        .default("dev")
+    ),
+    /** Healthchecks.io check for "worker alive and site up"; no request at all when unset. */
+    HEALTHCHECKS_WORKER_URL: optionalUrl,
+    /** The web's internal health route (e.g. http://web:3000/api/health). */
+    MBOARD_WEB_HEALTH_URL: optionalUrl
   })
   .superRefine((value, context) => {
     const databaseUrl = new URL(value.DATABASE_WORKER_URL);
-    const expectedDatabase = value.APP_ENV === "test" ? "mboard_test" : "mboard_dev";
-    const expectedRole = value.APP_ENV === "test" ? "mboard_test_worker" : "mboard_worker";
+    const expected = expectedWorkerDatabase(value.APP_ENV);
     if (
-      databaseUrl.pathname.slice(1) !== expectedDatabase ||
-      databaseUrl.username !== expectedRole
+      databaseUrl.pathname.slice(1) !== expected.database ||
+      databaseUrl.username !== expected.role
     ) {
       context.addIssue({
         code: "custom",
@@ -51,11 +98,28 @@ export const environmentSchema = z
         path: ["DATABASE_WORKER_URL"]
       });
     }
+    if (value.HEALTHCHECKS_WORKER_URL) {
+      if (!value.HEALTHCHECKS_WORKER_URL.startsWith("https://"))
+        context.addIssue({
+          code: "custom",
+          message: "The Healthchecks URL must use HTTPS.",
+          path: ["HEALTHCHECKS_WORKER_URL"]
+        });
+      if (!value.MBOARD_WEB_HEALTH_URL)
+        context.addIssue({
+          code: "custom",
+          message: "The Healthchecks ping also needs the web's internal health URL.",
+          path: ["MBOARD_WEB_HEALTH_URL"]
+        });
+    }
     if (!value.BMW_PERSONAL_ENABLED) return;
-    if (value.APP_ENV !== "development" || value.BMW_PROVIDER !== "personal") {
+    // ADR-026: the owner's personal BMW connection runs in local development or on the owner's
+    // production server, never in tests; it always needs the explicit provider choice.
+    if (value.APP_ENV === "test" || value.BMW_PROVIDER !== "personal") {
       context.addIssue({
         code: "custom",
-        message: "Personal BMW worker access is local-development only and must be explicit.",
+        message:
+          "Personal BMW worker access needs APP_ENV=development or production and BMW_PROVIDER=personal.",
         path: ["BMW_PERSONAL_ENABLED"]
       });
     }
@@ -73,6 +137,8 @@ export const environmentSchema = z
         });
     }
   });
+
+export const environmentSchema = z.preprocess(withoutEmptyValues, workerEnvironmentObject);
 
 type WorkerEnvironment = z.infer<typeof environmentSchema>;
 type WorkerDependencies = {
@@ -731,8 +797,9 @@ export async function startWorker(
         )
       : null;
   const database = createDatabase(environment.DATABASE_WORKER_URL);
-  const expectedDatabase = environment.APP_ENV === "test" ? "mboard_test" : "mboard_dev";
-  const expectedRole = environment.APP_ENV === "test" ? "mboard_test_worker" : "mboard_worker";
+  const { database: expectedDatabase, role: expectedRole } = expectedWorkerDatabase(
+    environment.APP_ENV
+  );
   let identity: { rows: Array<{ current_user: string; current_database: string }> };
   try {
     identity = await database.pool.query<{ current_user: string; current_database: string }>(
@@ -770,8 +837,29 @@ export async function startWorker(
   if (options.signal?.aborted) abort.abort();
   else options.signal?.addEventListener("abort", stopFromExternalSignal, { once: true });
   log("info", "worker_started", { provider: environment.BMW_PROVIDER });
+  const operations = new OperationsStatusRepository(database.db);
+  let lastLoopAt = Date.now();
+  const healthchecksUrl = environment.HEALTHCHECKS_WORKER_URL;
+  const webHealthUrl = environment.MBOARD_WEB_HEALTH_URL;
+  const heartbeat = startHeartbeat(
+    {
+      isLoopHealthy: () => Date.now() - lastLoopAt < LOOP_HEALTHY_WITHIN_MS,
+      recordHeartbeat: () => operations.recordWorkerHeartbeat(environment.MBOARD_VERSION),
+      ...(healthchecksUrl && webHealthUrl
+        ? {
+            ping: {
+              webHealthy: () => webHealthCheck(webHealthUrl),
+              send: () => sendHealthcheckPing(healthchecksUrl)
+            }
+          }
+        : {}),
+      log
+    },
+    abort.signal
+  );
   try {
     while (!abort.signal.aborted) {
+      lastLoopAt = Date.now();
       if (Date.now() >= nextCleanupAt) {
         try {
           const cleaned = await dependencies.telemetry.cleanup();
@@ -837,6 +925,7 @@ export async function startWorker(
       })
     ]);
     if (shutdownTimer) clearTimeout(shutdownTimer);
+    await heartbeat;
     await database.pool.end();
     log("info", "worker_stopped");
   }

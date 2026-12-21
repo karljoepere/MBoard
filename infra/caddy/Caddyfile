@@ -1,0 +1,60 @@
+# MBoard reverse proxy (Milestone 12a, ADR-026). Values come from the caddy service's environment:
+#   MBOARD_DOMAIN        the site address, e.g. mboard.ee (automatic HTTPS via Let's Encrypt)
+#   MBOARD_WWW_REDIRECT  on = also serve www.<domain> as a redirect (needs its DNS record first)
+#   MBOARD_HSTS          on = send Strict-Transport-Security (only after HTTPS works; runbook)
+#
+# There is no access log: request lines would record guest-link secrets (/share/<secret>). Errors
+# are logged without the request URI and without request headers (cookies carry sessions and the
+# guest cookie).
+{
+	admin localhost:2019
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 15s
+			read_body 5m
+			idle 2m
+		}
+	}
+	log default {
+		output stderr
+		format json
+		level WARN
+		exclude http.log.error
+	}
+	log errors {
+		output stderr
+		include http.log.error
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>tls delete
+			}
+		}
+		level ERROR
+	}
+}
+
+{$MBOARD_DOMAIN} {
+	import hsts-{$MBOARD_HSTS}.caddy
+
+	header -Server
+
+	# Uploads are at most 20 MB (attachments, gallery photos, history import); 25 MB leaves room for
+	# the multipart envelope. The application enforces its own limits as well.
+	request_body {
+		max_size 25MB
+	}
+
+	# No compression and no buffering: the export (GET /api/v1/export) streams a ZIP, which must reach
+	# the browser as it is written. There is no response timeout. Caddy replaces any client-supplied
+	# X-Forwarded-For with the client's address (no trusted_proxies here); the web trusts that header
+	# only from this container's fixed address (TRUSTED_PROXY_CIDRS).
+	reverse_proxy web:3000 {
+		flush_interval -1
+	}
+}
+
+import www-{$MBOARD_WWW_REDIRECT}.caddy

@@ -1,0 +1,224 @@
+/**
+ * Milestone 12a operations commands, run by the shell scripts of the tools image
+ * (`infra/ops/mboard-ops.sh`). Every command connects with `MBOARD_OPS_DATABASE_URL` (the
+ * migration owner on one named database) and prints only counts, checksums, timestamps, bounded
+ * codes and random storage keys: never owner content, names, e-mail addresses or secrets.
+ *
+ *   dump <file> <report>          pg_dump (custom format) and the database report of the same
+ *                                 snapshot, so a restore can be compared with exactly what was saved
+ *   report                        database report (JSON) for comparing a database with a restore
+ *   compare <expected> <actual>   compares two reports; exit 1 on any difference
+ *   storage-verify                compares the file rows with MBOARD_STORAGE_DIR; exit 1 if not
+ *   transfer-check                exit 3 when the target already has an account
+ *   purge-after-transfer          signs everyone out and drops unconsumed tokens (one transaction)
+ *   record-backup <ok|failed> <bytes|code>   the backup row of Administration → Health
+ */
+import { spawn } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+
+import {
+  databaseReport,
+  formatStorageVerification,
+  purgeAfterTransfer,
+  transferTargetUserCount,
+  verifyStorage,
+  createDatabase,
+  type DatabaseReport
+} from "@mboard/db";
+import { LocalFileStorage, resolveStorageDirectory } from "@mboard/integrations";
+
+import { compareReports, formatCounts } from "./reports";
+
+const FAILURE_CODE = /^[a-z][a-z0-9_]{0,47}$/;
+
+function databaseUrl(): string {
+  const value = process.env.MBOARD_OPS_DATABASE_URL;
+  if (!value) throw new OpsError("MBOARD_OPS_DATABASE_URL is required.");
+  const url = new URL(value);
+  if (!["postgres:", "postgresql:"].includes(url.protocol))
+    throw new OpsError("MBOARD_OPS_DATABASE_URL must be a PostgreSQL URL.");
+  return value;
+}
+
+class OpsError extends Error {}
+
+/** One checked-out connection; the helpers of `@mboard/db` run their transactions on it. */
+type Client = Parameters<typeof databaseReport>[0];
+
+async function withClient<T>(work: (client: Client) => Promise<T>): Promise<T> {
+  const database = createDatabase(databaseUrl());
+  const client = await database.pool.connect();
+  try {
+    return await work(client);
+  } finally {
+    client.release();
+    await database.pool.end();
+  }
+}
+
+async function readReport(path: string): Promise<DatabaseReport> {
+  return JSON.parse(await readFile(path, "utf8")) as DatabaseReport;
+}
+
+/** pg_dump of one exported snapshot, plus the report of that same snapshot. */
+async function dumpWithReport(dumpFile: string, reportFile: string): Promise<void> {
+  const url = new URL(databaseUrl());
+  const database = createDatabase(url.href);
+  const holder = await database.pool.connect();
+  const reader = await database.pool.connect();
+  try {
+    await holder.query("begin isolation level repeatable read read only");
+    const exported = await holder.query<{ snapshot: string }>(
+      "select pg_export_snapshot() as snapshot"
+    );
+    const snapshot = exported.rows[0]?.snapshot;
+    if (!snapshot) throw new OpsError("The database did not export a snapshot.");
+    const code = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn(
+        "pg_dump",
+        ["--format=custom", "--no-password", `--snapshot=${snapshot}`, `--file=${dumpFile}`],
+        {
+          stdio: ["ignore", "inherit", "inherit"],
+          env: {
+            ...process.env,
+            PGHOST: url.hostname,
+            PGPORT: url.port || "5432",
+            PGUSER: decodeURIComponent(url.username),
+            PGPASSWORD: decodeURIComponent(url.password),
+            PGDATABASE: url.pathname.slice(1)
+          }
+        }
+      );
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    if (code !== 0) throw new OpsError("pg_dump failed.");
+    const report = await databaseReport(reader, { snapshot });
+    await writeFile(reportFile, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+    await holder.query("commit");
+  } finally {
+    holder.release();
+    reader.release();
+    await database.pool.end();
+  }
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+  switch (command) {
+    case "dump": {
+      const [dumpFile, reportFile] = rest;
+      if (!dumpFile || !reportFile) throw new OpsError("dump needs a dump file and a report file.");
+      await dumpWithReport(dumpFile, reportFile);
+      process.stdout.write("Database dumped with its report.\n");
+      return 0;
+    }
+    case "report": {
+      const report = await withClient((client) => databaseReport(client));
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      return 0;
+    }
+    case "counts": {
+      const report = await withClient((client) => databaseReport(client));
+      process.stdout.write(formatCounts(report));
+      return report.latestMigration ? 0 : 1;
+    }
+    case "compare": {
+      const [expectedPath, actualPath] = rest;
+      if (!expectedPath || !actualPath) throw new OpsError("compare needs two report files.");
+      const differences = compareReports(
+        await readReport(expectedPath),
+        await readReport(actualPath)
+      );
+      if (differences.length === 0) {
+        process.stdout.write("Row counts and checksums match.\n");
+        return 0;
+      }
+      process.stdout.write("Differences between the source and the restore:\n");
+      for (const difference of differences)
+        process.stdout.write(
+          `  ${difference.table}: expected ${difference.expected}, found ${difference.actual}\n`
+        );
+      return 1;
+    }
+    case "storage-verify": {
+      const directory = resolveStorageDirectory({
+        APP_ENV: "production",
+        MBOARD_STORAGE_DIR: process.env.MBOARD_STORAGE_DIR
+      });
+      const database = createDatabase(databaseUrl());
+      try {
+        const result = await verifyStorage(database.db, new LocalFileStorage(directory));
+        process.stdout.write(formatStorageVerification(result));
+        return result.consistent ? 0 : 1;
+      } finally {
+        await database.pool.end();
+      }
+    }
+    case "transfer-check": {
+      const count = await withClient((client) => transferTargetUserCount(client));
+      if (count > 0) {
+        process.stdout.write(
+          `The target database already has ${count} account(s); the transfer refuses to overwrite it.\n`
+        );
+        return 3;
+      }
+      process.stdout.write("The target database has no account.\n");
+      return 0;
+    }
+    case "purge-after-transfer": {
+      const result = await withClient((client) => purgeAfterTransfer(client));
+      process.stdout.write(
+        `Removed ${result.sessions} session(s), ${result.developmentEmails} captured development email(s), ` +
+          `${result.verifications} verification or reset token(s) and ${result.invitations} unconsumed invitation(s).\n`
+      );
+      return 0;
+    }
+    case "record-backup": {
+      const [outcome, value] = rest;
+      if (outcome === "ok") {
+        const bytes = Number(value);
+        if (!Number.isSafeInteger(bytes) || bytes < 0) throw new OpsError("Invalid byte count.");
+        await withClient((client) =>
+          client.query(
+            "update public.operations_status set last_success_at = now(), backup_bytes = $1, failure_code = null, updated_at = now() where component = 'backup'",
+            [bytes]
+          )
+        );
+        return 0;
+      }
+      if (outcome === "failed") {
+        const code = value && FAILURE_CODE.test(value) ? value : "backup_failed";
+        await withClient((client) =>
+          client.query(
+            "update public.operations_status set last_failure_at = now(), failure_code = $1, updated_at = now() where component = 'backup'",
+            [code]
+          )
+        );
+        return 0;
+      }
+      throw new OpsError("record-backup needs ok <bytes> or failed <code>.");
+    }
+    default:
+      throw new OpsError(`Unknown command ${command ?? "(none)"}.`);
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error: unknown) => {
+    // Only our own messages are printed; database errors could contain values, so only their
+    // SQLSTATE code is shown.
+    if (error instanceof OpsError) process.stderr.write(`${error.message}\n`);
+    else {
+      const code =
+        typeof error === "object" && error !== null && "code" in error
+          ? String((error as { code: unknown }).code)
+          : "unknown";
+      process.stderr.write(`The operation stopped with an unexpected error (code ${code}).\n`);
+    }
+    process.exitCode = 2;
+  }
+);

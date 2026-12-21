@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 11a
+# Internal HTTP API — through Milestone 12a
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -229,3 +229,9 @@ Guest routes (no session; never under `/api/v1`):
 - `GET /share/{secret}` — valid: counts one view, sets the HttpOnly cookie `mboard_share` and answers `303` to `/share`. Anything else: the neutral page, `404` (`429` after 20 failed lookups per minute from one client). `HEAD` answers the same without counting a view.
 - `GET /share` — the server-rendered guest page for the cookie's link; no or an invalid cookie → the neutral page (`404`).
 - `GET /share/files/{image|photo|document}/{id}[?size=thumb|full]` — a file the cookie's link includes (SECURITY "Milestone 11b"); anything else the neutral `404`.
+
+## Health (Milestone 12a)
+
+### `GET /api/health`
+
+Public by design (no session, no Origin check) for Docker's health check, the worker's heartbeat and Healthchecks. Runs `select 1` as the runtime role with a 3 s limit. `200 {"status":"ok"}` or `503 {"status":"unavailable"}`; nothing else, `Cache-Control: no-store`, `X-Robots-Tag: noindex`. Outside `/api/v1` because it is an operational endpoint, not part of the application API.

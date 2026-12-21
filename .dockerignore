@@ -1,0 +1,20 @@
+# Allowlist: only what the images need enters the build context. Secrets, owner data, local
+# storage, environment files and build output never do.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps/web
+!apps/worker
+!packages
+!infra/ops
+**/node_modules
+**/.next
+**/.env*
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo
+**/*.log
+apps/web/e2e
+apps/web/next-env.d.ts
