@@ -218,7 +218,7 @@ export function ExpenseLauncher({
       {...(size ? { size } : {})}
       {...(className ? { className } : {})}
       title={initial?.id ? "Edit expense" : "Add expense"}
-      description="One payment. Leave the amount empty if it is unknown; estimates are never expenses."
+      description="One cost. Leave the amount empty if you don't know it."
     >
       {(onSaved) => (
         <ExpenseForm

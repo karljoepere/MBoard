@@ -8,10 +8,13 @@ import {
 } from "./navigation";
 
 describe("approved navigation contract", () => {
-  it("contains exactly the eleven approved routes and no Diagnostics route", () => {
-    expect(navigationItems).toHaveLength(11);
-    expect(new Set(navigationItems.map(({ href }) => href)).size).toBe(11);
+  it("contains the ten built routes, no Diagnostics and no Track Days (M12c)", () => {
+    expect(navigationItems).toHaveLength(10);
+    expect(new Set(navigationItems.map(({ href }) => href)).size).toBe(10);
     expect(navigationItems.map(({ label }) => label)).not.toContain("Diagnostics");
+    // Hidden until the Track Days milestone builds the page (owner's site sweep, 26 Dec 2026).
+    expect(navigationItems.map(({ label }) => label)).not.toContain("Track Days");
+    expect(navigationItems.map(({ href }) => href)).not.toContain("/track-days");
   });
 
   it("labels the fuel route Fuel (M7) without changing its path", () => {
@@ -30,7 +33,7 @@ describe("approved navigation contract", () => {
       "Maintenance",
       "History"
     ]);
-    expect(moreMobileItems).toHaveLength(8);
+    expect(moreMobileItems).toHaveLength(7);
   });
 
   it.each([

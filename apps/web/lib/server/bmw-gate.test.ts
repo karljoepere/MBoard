@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { personalBmwAccessAllowedForEnvironment } from "./bmw-gate";
+import {
+  mockBmwConnectionAllowedForEnvironment,
+  personalBmwAccessAllowedForEnvironment
+} from "./bmw-gate";
 
 const owner = {
   userId: "00000000-0000-4000-8000-000000000001",
@@ -40,5 +43,13 @@ describe("personal BMW owner gate", () => {
         }
       )
     ).toBe(false);
+  });
+});
+
+describe("synthetic mock connection (M12c)", () => {
+  it("is offered in development and test and not in production", () => {
+    expect(mockBmwConnectionAllowedForEnvironment({ APP_ENV: "development" })).toBe(true);
+    expect(mockBmwConnectionAllowedForEnvironment({ APP_ENV: "test" })).toBe(true);
+    expect(mockBmwConnectionAllowedForEnvironment({ APP_ENV: "production" })).toBe(false);
   });
 });

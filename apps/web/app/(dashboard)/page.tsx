@@ -21,8 +21,7 @@ import {
   connectionStatusLine,
   formatQuantity,
   fuelCardPresentation,
-  modeBadgeLabel,
-  overviewSubtitle,
+  heroModeLabel,
   primaryGridClassName,
   shouldAutoRefresh,
   stampedDetail
@@ -81,8 +80,8 @@ function BatteryCard({ model, now }: { model: OverviewVehicleModel; now: Date })
   );
 }
 
-function ConnectionStatus({ model }: { model: OverviewVehicleModel }) {
-  const line = connectionStatusLine(model);
+function ConnectionStatus({ model, now }: { model: OverviewVehicleModel; now: Date }) {
+  const line = connectionStatusLine(model, now);
   if (!line) return null;
   return (
     <p
@@ -104,10 +103,7 @@ export default async function OverviewPage() {
   if (model.kind === "empty") {
     return (
       <>
-        <PageHeader
-          title="Overview"
-          description="Your selected vehicle and its latest recorded measurements."
-        />
+        <PageHeader title="Overview" />
         <Card>
           <CardHeader>
             <div>
@@ -145,7 +141,7 @@ export default async function OverviewPage() {
     <>
       <PageHeader
         title="Overview"
-        description={overviewSubtitle()}
+
         actions={
           <>
             <Link
@@ -169,7 +165,7 @@ export default async function OverviewPage() {
       <OverviewAutoRefresh enabled={shouldAutoRefresh(model.health)} />
       <OverviewHero
         vehicle={model.vehicle}
-        modeLabel={modeBadgeLabel(model.mode)}
+        mockLabel={heroModeLabel(model.mode)}
         image={
           factory.imageAttachmentId
             ? {
@@ -179,7 +175,7 @@ export default async function OverviewPage() {
             : null
         }
       />
-      <ConnectionStatus model={model} />
+      <ConnectionStatus model={model} now={now} />
       {/*
        * Primary cards (M6 follow-up): Odometer, Fuel (fuel and range merged), Current tire setup
        * and 12 V battery, each only when it has data (manual vehicles: Odometer and tires). One

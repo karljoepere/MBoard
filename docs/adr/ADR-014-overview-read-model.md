@@ -53,3 +53,13 @@ The Milestone 3 Overview page imported repositories and `@mboard/integrations` d
 - Wording: "Live · last data received 21 Dec 2026, 19:24", "Connected · not streaming · last data received …", "Synthetic mock · snapshots only · last data received …", "Disconnected <time> · last data received <time> · showing last received values". Without any data: "no data received yet", said once (no "no values were received" after it). When data arrived but none of the Overview's fuel, range or battery fields has a value, the values clause is left out rather than claimed.
 - Settings › BMW CarData keeps the REST time, now labelled "Last full sync"; "latest measurement" is unchanged. The cards' own measurement ages are unchanged.
 - Tests: `overview-read.integration.test.ts` (a stream message after a REST sync moves the time and leaves the REST time; a late older measurement and a snapshot without anything new don't; another owner's vehicle and the mock partition don't affect it; a newer REST measurement moves it), `overview-presentation.test.ts` (wording), `overview.spec.ts` (E2E wording).
+
+## Amendment — 26 Dec 2026: relative times and the hero (M12c)
+
+**Reason (owner's iPhone sweep, 22–26 Dec 2026).** "Live · last data received 26 Dec 2026, 19:24" repeats a date the owner already knows on the day it matters most, and the hero's "Personal CarData" chip said nothing the status line didn't.
+
+**Decision.**
+
+- The status line's times (also the disconnected and "link inactive" variants) use `formatRecentTime`: "today, 19:24" and "yesterday, 23:25" by the Europe/Tallinn calendar day (calendar-date arithmetic, so DST changes don't move the boundary), the absolute date and time otherwise. The cards' own ages are unchanged.
+- The hero shows no provider chip; "Factory specification ›" takes its place at the left of the link row. A mock vehicle keeps a visible "Synthetic mock" label in the hero (`heroModeLabel`), so synthetic data can't be mistaken for the car's.
+- Next service unchanged; no read-model or migration change.

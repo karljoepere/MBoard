@@ -7,7 +7,8 @@ export const navigationItems = [
   // M8 (ADR-020): the page title and the navigation label are "Expenses" (route unchanged).
   { href: "/statistics-expenses", icon: "ChartNoAxesCombined", label: "Expenses" },
   { href: "/modifications", icon: "Layers3", label: "Modifications" },
-  { href: "/track-days", icon: "Flag", label: "Track Days" },
+  // M12c (owner's site sweep, 26 Dec 2026): Track Days is hidden and `/track-days` is a 404
+  // until its own milestone builds the page.
   { href: "/factory-specification", icon: "FileSliders", label: "Factory Specification" },
   { href: "/gallery", icon: "Images", label: "Gallery" },
   { href: "/settings", icon: "Settings", label: "Settings" }

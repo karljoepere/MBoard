@@ -32,3 +32,13 @@ UI_SPECIFICATION §06 planned a "Statistics & Expenses" page with four tabs (Ove
 - Every figure on the page is reproducible from canonical expense rows and the vehicle's acquisition fields; nothing is stored.
 - The page is read-only and adds no write path, so no new authorization surface beyond the owner-scoped read.
 - When mileage statistics are approved later, they need their own coverage rules (BUSINESS_LOGIC "Mileage and history") and can add sections or tabs to this page without changing these rules.
+
+## Amendment — 26 Dec 2026: "Add expense" on the page and Cost per km (M12c)
+
+**Reason (owner's finding, 26 Dec 2026, iPhone sweep).** On the Expenses page the owner looked for a way to add the cost they were thinking about and had to leave for History or Quick actions. The page was read-only by design (above), but nothing in that decision needed the page to be without an entry point: the write path already exists and is owner-scoped. The owner also asked for one running-cost figure that needs no daily odometer coverage.
+
+**Decision.**
+
+- **"Add expense"** sits in the page-action row (the History layout), also in the empty state. It opens the existing `ExpenseLauncher` with the vehicle's own service events, tire sets and modifications, and posts to the existing `POST /api/v1/vehicles/{vehicleId}/expenses`; after saving, `router.refresh()` re-renders the statistics on the server. No new route, no authorization change; Fuel stays out of the category list (refuels are added on the Fuel page). The page itself still derives every figure from canonical rows and stores nothing.
+- **Cost per km** — a fourth summary card in **All time only** (hidden in year views, where a distance for the year would need the daily coverage still deferred above): the same expenses as All-time Total spent ÷ (latest accepted odometer reading − `vehicles.acquisition_km`). Sub-line "Recorded costs ÷ 35,555 km since 8 Jul 2024" (or "since purchase" without a purchase date). "≈" when the latest reading is approximate or the total includes an approximate amount; the odometer at purchase has no precision field, so it counts as exact (adding one would need a migration). "Unknown" with a short reason when the odometer at purchase or a reading is missing, the distance is zero or negative, or no amount is known — never €0; a positive value below half a cent reads "Less than €0.01". Pure domain function `costPerKm` in `expense-statistics.ts`; `ExpenseStatisticsService` reads the latest reading through the odometer port for All time only.
+- The deferred list above stays deferred (monthly/yearly mileage, heatmap, fuel/km and per-period cost/km).

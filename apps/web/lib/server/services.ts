@@ -99,7 +99,8 @@ export const modificationService = new ModificationService(
 /** Milestone 8: read-only expense statistics over every canonical expense, refuels included. */
 export const expenseStatisticsService = new ExpenseStatisticsService(
   garageRepository,
-  new ExpenseStatisticsRepository(database.db)
+  new ExpenseStatisticsRepository(database.db),
+  odometerRepository
 );
 
 const attachmentQuotaBytes =

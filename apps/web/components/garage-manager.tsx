@@ -348,6 +348,71 @@ function AddVehicleSection({
   );
 }
 
+/** Readings shown before "Show all (n)" (M12c: BMW adds one after every drive). */
+const ODOMETER_HISTORY_SHOWN = 10;
+
+const readingTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Europe/Tallinn"
+});
+
+/**
+ * The newest readings first (the server's order), the first ten with the rest one press away; the
+ * full list stays on the page (M12c, owner's site sweep).
+ */
+function OdometerHistory({ readings }: { readings: Reading[] }) {
+  const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  if (readings.length === 0)
+    return <p className="mt-2 text-sm text-muted">No readings recorded.</p>;
+  const shown = all ? readings : readings.slice(0, ODOMETER_HISTORY_SHOWN);
+  return (
+    <>
+      <ul
+        ref={list}
+        className="mt-2 divide-y divide-border rounded-xl border border-border"
+        data-testid="odometer-history"
+      >
+        {shown.map((reading, index) => (
+          <li
+            key={reading.id}
+            tabIndex={index === ODOMETER_HISTORY_SHOWN ? -1 : undefined}
+            data-first-revealed={index === ODOMETER_HISTORY_SHOWN ? "true" : undefined}
+            className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span>{new Intl.NumberFormat("en-GB").format(reading.km)} km</span>
+            <span className="text-muted">
+              {readingTimeFormatter.format(new Date(reading.measuredAt))}
+            </span>
+            <span className="text-muted">{odometerProvenanceLabel(reading.provenance)}</span>
+            {reading.reviewStatus === "needs_review" ? (
+              <span className="text-warning">Needs chronological review</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {!all && readings.length > ODOMETER_HISTORY_SHOWN ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          onClick={() => {
+            setAll(true);
+            // The button disappears, so the keyboard goes on from the first revealed reading.
+            requestAnimationFrame(() =>
+              list.current?.querySelector<HTMLElement>('[data-first-revealed="true"]')?.focus()
+            );
+          }}
+        >
+          Show all ({readings.length})
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 export function GarageManager({
   vehicles,
   selectedId,
@@ -504,7 +569,7 @@ export function GarageManager({
             <section>
               <h4 className="font-semibold">Manual odometer</h4>
               <form
-                className="mt-3 grid gap-3 @xl:grid-cols-[1fr_1fr_auto]"
+                className="mt-3 grid grid-cols-1 gap-3 @xl:grid-cols-[1fr_1fr_auto]"
                 onSubmit={async (event) => {
                   event.preventDefault();
                   const formElement = event.currentTarget;
@@ -524,7 +589,7 @@ export function GarageManager({
                     formElement.reset();
                 }}
               >
-                <label className="text-sm font-medium">
+                <label className="min-w-0 text-sm font-medium">
                   Kilometres
                   <input
                     className={fieldClassName}
@@ -535,7 +600,7 @@ export function GarageManager({
                     required
                   />
                 </label>
-                <label className="text-sm font-medium">
+                <label className="min-w-0 text-sm font-medium">
                   Measured at
                   <input
                     className={fieldClassName}
@@ -552,33 +617,7 @@ export function GarageManager({
           ) : null}
           <section>
             <h4 className="font-semibold">Odometer history</h4>
-            {(readings[vehicle.id] ?? []).length === 0 ? (
-              <p className="mt-2 text-sm text-muted">No readings recorded.</p>
-            ) : (
-              <ul className="mt-2 divide-y divide-border rounded-xl border border-border">
-                {(readings[vehicle.id] ?? []).map((reading) => (
-                  <li
-                    key={reading.id}
-                    className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"
-                  >
-                    <span>{new Intl.NumberFormat("en-GB").format(reading.km)} km</span>
-                    <span className="text-muted">
-                      {new Intl.DateTimeFormat("en-GB", {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                        timeZone: "Europe/Tallinn"
-                      }).format(new Date(reading.measuredAt))}
-                    </span>
-                    <span className="text-muted">
-                      {odometerProvenanceLabel(reading.provenance)}
-                    </span>
-                    {reading.reviewStatus === "needs_review" ? (
-                      <span className="text-warning">Needs chronological review</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
+            <OdometerHistory readings={readings[vehicle.id] ?? []} />
           </section>
         </CardContent>
       </Card>

@@ -4,6 +4,7 @@ import {
   RELATIVE_AGE_WINDOW_MS,
   accessibleStamp,
   formatAbsoluteTime,
+  formatRecentTime,
   formatAge,
   formatCalendarDay,
   formatMeasurementAge,
@@ -108,5 +109,69 @@ describe("measurement age (M5d)", () => {
     if (!old) throw new Error("stamp");
     expect(accessibleStamp(old)).toBe("at 1 Nov 2026, 10:15 Tallinn time");
     expect(measurementStamp("invalid", now)).toBeNull();
+  });
+});
+
+describe("status line time: today and yesterday in Tallinn (M12c)", () => {
+  it("names today and yesterday and falls back to the date before that", () => {
+    const now = new Date("2026-12-26T18:00:00Z"); // 20:00 in Tallinn (UTC+2)
+    expect(formatRecentTime(new Date("2026-12-26T17:24:00Z"), now)).toBe("today, 19:24");
+    expect(formatRecentTime(new Date("2026-12-25T21:25:00Z"), now)).toBe("yesterday, 23:25");
+    expect(formatRecentTime(new Date("2026-12-24T21:25:00Z"), now)).toBe("24 Dec 2026, 23:25");
+    expect(formatRecentTime("garbage", now)).toBe("Invalid time");
+  });
+
+  it("uses the Tallinn calendar day around midnight, not the UTC day or 24 hours", () => {
+    // 00:05 in Tallinn on 27 Dec is still 26 Dec in UTC.
+    const justAfterMidnight = new Date("2026-12-26T22:05:00Z");
+    expect(formatRecentTime(new Date("2026-12-26T22:01:00Z"), justAfterMidnight)).toBe(
+      "today, 00:01"
+    );
+    // Four minutes earlier, 23:59 in Tallinn, is yesterday although less than an hour ago.
+    expect(formatRecentTime(new Date("2026-12-26T21:59:00Z"), justAfterMidnight)).toBe(
+      "yesterday, 23:59"
+    );
+    // At 23:59, 00:01 the day before is still yesterday although almost 48 hours ago, and
+    // 23:59 two evenings before is a date.
+    const lateEvening = new Date("2026-12-26T21:59:00Z");
+    expect(formatRecentTime(new Date("2026-12-24T22:01:00Z"), lateEvening)).toBe(
+      "yesterday, 00:01"
+    );
+    expect(formatRecentTime(new Date("2026-12-24T21:59:00Z"), lateEvening)).toBe(
+      "24 Dec 2026, 23:59"
+    );
+    expect(formatRecentTime(new Date("2026-12-25T21:59:00Z"), lateEvening)).toBe(
+      "yesterday, 23:59"
+    );
+  });
+
+  it("holds across the spring daylight-saving change (a 23-hour day)", () => {
+    // 29 Mar 2026: Tallinn moves from 03:00 EET to 04:00 EEST.
+    const now = new Date("2026-03-29T21:30:00Z"); // 00:30 on 30 Mar (UTC+3)
+    expect(formatRecentTime(new Date("2026-03-29T00:59:00Z"), now)).toBe("yesterday, 02:59");
+    expect(formatRecentTime(new Date("2026-03-29T01:00:00Z"), now)).toBe("yesterday, 04:00");
+    expect(formatRecentTime(new Date("2026-03-28T21:59:00Z"), now)).toBe("28 Mar 2026, 23:59");
+    expect(formatRecentTime(new Date("2026-03-29T21:00:00Z"), now)).toBe("today, 00:00");
+  });
+
+  it("holds across the autumn daylight-saving change (a 25-hour day)", () => {
+    // 25 Oct 2026: Tallinn moves from 04:00 EEST back to 03:00 EET.
+    const now = new Date("2026-10-25T21:30:00Z"); // 23:30 on 25 Oct (UTC+2)
+    expect(formatRecentTime(new Date("2026-10-24T21:00:00Z"), now)).toBe("today, 00:00");
+    expect(formatRecentTime(new Date("2026-10-25T00:30:00Z"), now)).toBe("today, 03:30");
+    expect(formatRecentTime(new Date("2026-10-25T01:30:00Z"), now)).toBe("today, 03:30");
+    expect(formatRecentTime(new Date("2026-10-24T20:59:00Z"), now)).toBe("yesterday, 23:59");
+    // The next day just after midnight: 25 Oct is yesterday, 24 Oct is a date.
+    const nextDay = new Date("2026-10-25T22:10:00Z");
+    expect(formatRecentTime(new Date("2026-10-24T21:00:00Z"), nextDay)).toBe("yesterday, 00:00");
+    expect(formatRecentTime(new Date("2026-10-24T20:59:00Z"), nextDay)).toBe("24 Oct 2026, 23:59");
+  });
+
+  it("calls a slightly future time on today's date today and crosses month and year ends", () => {
+    const now = new Date("2027-01-01T10:00:00Z");
+    expect(formatRecentTime(new Date("2027-01-01T10:02:00Z"), now)).toBe("today, 12:02");
+    expect(formatRecentTime(new Date("2026-12-31T20:00:00Z"), now)).toBe("yesterday, 22:00");
+    const march = new Date("2026-03-01T10:00:00Z");
+    expect(formatRecentTime(new Date("2026-02-28T10:00:00Z"), march)).toBe("yesterday, 12:00");
   });
 });

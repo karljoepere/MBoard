@@ -38,7 +38,7 @@ const statisticsRepository = new ExpenseStatisticsRepository(runtime.db);
 const clock = () => new Date("2026-12-06T10:00:00Z");
 const maintenance = new MaintenanceService(garage, odometer, maintenanceRepository, clock);
 const fuel = new FuelService(garage, new FuelRepository(runtime.db), clock);
-const statistics = new ExpenseStatisticsService(garage, statisticsRepository, clock);
+const statistics = new ExpenseStatisticsService(garage, statisticsRepository, odometer, clock);
 
 const ownerA = randomUUID();
 const ownerB = randomUUID();

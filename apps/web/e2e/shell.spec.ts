@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 
-import { accountEmail, signIn } from "./helpers";
+import { accountEmail, openPage, signIn } from "./helpers";
 
 const routes = [
   ["/", "Overview"],
@@ -12,7 +12,6 @@ const routes = [
   // M8: the page title and the navigation label are "Expenses" (route unchanged).
   ["/statistics-expenses", "Expenses"],
   ["/modifications", "Modifications"],
-  ["/track-days", "Track Days"],
   ["/factory-specification", "Factory Specification"],
   ["/gallery", "Gallery"],
   ["/settings", "Settings"]
@@ -44,19 +43,41 @@ test.describe("sign-in form before hydration", () => {
   });
 });
 
-test("all eleven approved routes render after login", async ({ page }, testInfo) => {
+test("all ten built routes render after login", async ({ page }, testInfo) => {
   await signIn(page, accountEmail("shell", testInfo));
   for (const [path, title] of routes) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    // M12c (owner's site sweep): no grey description line under any page title.
+    const header = page.getByRole("main").locator("header").first();
+    await expect(header.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    await expect(header.locator("p"), path).toHaveCount(0);
   }
   await expect(page.getByRole("link", { name: "Diagnostics", exact: true })).toHaveCount(0);
+  // M12c: Track Days is hidden until its milestone builds the page.
+  await expect(page.getByRole("link", { name: "Track Days", exact: true })).toHaveCount(0);
 });
 
 test("the Diagnostics route does not exist", async ({ page }) => {
   const response = await page.goto("/diagnostics");
   expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading", { level: 1, name: "Route not found" })).toBeVisible();
+});
+
+test("Track Days is a 404 and not in the navigation until its milestone (M12c)", async ({
+  page
+}, testInfo) => {
+  await signIn(page, accountEmail("shell", testInfo));
+  const response = await page.goto("/track-days");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1, name: "Route not found" })).toBeVisible();
+  await openPage(page, "/");
+  await expect(page.getByRole("link", { name: "Track Days" })).toHaveCount(0);
+  if (testInfo.project.name === "mobile") {
+    await page.getByRole("button", { name: "Open more navigation" }).click();
+    await expect(page.getByRole("dialog").getByRole("link", { name: "Gallery" })).toBeVisible();
+    await expect(page.getByRole("dialog").getByRole("link", { name: "Track Days" })).toHaveCount(0);
+  }
 });
 
 test("mobile navigation changes routes and closes dialogs", async ({ page }, testInfo) => {

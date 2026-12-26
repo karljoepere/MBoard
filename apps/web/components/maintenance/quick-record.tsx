@@ -113,8 +113,7 @@ const TITLES: Record<QuickRecordKind, { title: string; description: string }> = 
   },
   expense: {
     title: "Add expense",
-    description:
-      "One payment. Leave the amount empty if it is unknown; estimates are never expenses."
+    description: "One cost. Leave the amount empty if you don't know it."
   },
   action: {
     title: "Add action item",

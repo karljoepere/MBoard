@@ -298,8 +298,8 @@ function expectHeroCoverage(testInfo: TestInfo, placements: readonly string[]) {
 
 /** Opens the import dialog, chooses the synthetic archive and waits for the preview. */
 async function previewImport(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "Import CarData archive" }).click();
-  const importDialog = dialog(page, "Import CarData archive");
+  await page.getByRole("button", { name: "Import BMW archive (XML)" }).click();
+  const importDialog = dialog(page, "Import BMW archive (XML)");
   await expect(importDialog).toBeVisible();
   await importDialog.getByLabel(/CarData archive \(XML\)/).setInputFiles(await archiveFile());
   await expect(importDialog.getByTestId("import-preview")).toBeVisible({
@@ -330,20 +330,21 @@ function optionRow(page: Page, code: string): Locator {
 
 test("empty state with both header buttons; dialogs return focus", async ({ page }, testInfo) => {
   await gotoFactory(page);
-  await expect(page.getByText("How your car left the factory.")).toBeVisible();
+  // M12c: no description under the title.
+  await expect(page.getByText("How your car left the factory.")).toHaveCount(0);
   const empty = page.getByTestId("factory-empty");
   await expect(empty).toContainText("No factory data yet.");
   await expect(empty).toContainText(
     "Import your BMW CarData archive (MyBMW portal → BMW CarData) or enter the details yourself."
   );
   await expect(empty.getByRole("button")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Import CarData archive" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Import BMW archive (XML)" })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(1);
   await expect(page.getByTestId("factory-hero")).toHaveCount(0);
   await expect(page.getByTestId("option-codes")).toContainText("Option codes (0)");
   await checkWidths(page, testInfo, "empty");
 
-  for (const name of ["Import CarData archive", "Edit"]) {
+  for (const name of ["Import BMW archive (XML)", "Edit"]) {
     const trigger = page.getByTestId("page-actions").getByRole("button", { name, exact: true });
     await trigger.click();
     const opened = page.getByRole("dialog");
@@ -601,7 +602,7 @@ test("the Overview hero shows the mirrored image and the link, without a paint l
   await expect(page.getByTestId("vehicle-paint")).toHaveCount(0);
   await expect(page.getByTestId("overview-hero")).not.toContainText("Long Beach Blue");
   await expect(page.getByTestId("vehicle-identity")).toHaveText("F87 · 2020 · S55");
-  await expect(page.getByTestId("mode-badge")).toBeVisible();
+  await expect(page.getByTestId("factory-link")).toBeVisible();
   const overviewIds = {
     card: "overview-hero",
     text: "hero-text",

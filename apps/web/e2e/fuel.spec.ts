@@ -222,7 +222,10 @@ test("chips, statistics, top stations, charts and the year filter follow the ref
   const summary = page.getByTestId("fuel-summary");
   await expect(summary.getByRole("region", { name: "Total spent" })).toContainText("€241.58");
   await expect(summary.getByRole("region", { name: "Litres" })).toContainText("135.32 L");
-  await expect(summary.getByRole("region", { name: "Refuels" })).toContainText("3");
+  // M12c: the count is a sub-line of Total spent; there is no card holding one number.
+  await expect(summary.getByRole("region", { name: "Total spent" })).toContainText("3 refuels");
+  await expect(summary.getByRole("region", { name: "Refuels" })).toHaveCount(0);
+  await expect(summary).not.toContainText("Weighted by litres");
   // Weighted: €241.58 / 135.32 L.
   await expect(summary.getByRole("region", { name: "Average price" })).toContainText("€1.785/L");
 

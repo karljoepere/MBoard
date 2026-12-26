@@ -8,7 +8,8 @@ import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
 // Milestone 8: the Expenses page (ADR-020). One synthetic account per project (`e2e-m8-<project>`,
 // desktop and mobile) owns a car acquired on 1 Jan two years ago for €20,000.00 with expenses in
 // the current and the previous Europe/Tallinn year (see `seedExpenseFixtures`); a second account
-// (`e2e-m8-empty-<project>`) has a car without expenses. The tests only read.
+// (`e2e-m8-empty-<project>`) has a car without expenses. The tests only read (adding an expense
+// from this page is tested in polish.spec.ts with its own account).
 
 const storageState = join(
   tmpdir(),
@@ -138,6 +139,10 @@ test.describe("without expenses", () => {
     await signIn(page, accountEmail("m8-empty", testInfo));
     await gotoExpenses(page);
     await expect(page.getByTestId("expenses-empty")).toHaveText("No expenses yet.");
+    // M12c: an expense can be added from the page itself.
+    await expect(
+      page.getByTestId("page-actions").getByRole("button", { name: "Add expense", exact: true })
+    ).toBeVisible();
     await expect(page.getByTestId("expenses-summary")).toHaveCount(0);
     await expect(page.getByTestId("expenses-year-filter")).toHaveCount(0);
     await checkWidths(page, testInfo, "empty");
@@ -188,6 +193,11 @@ test.describe("with expenses", () => {
     await expect(total).not.toContainText("than by");
     await expect(page.getByTestId("expenses-average")).toContainText(/≈€[\d,]+\.\d{2}/);
     await expect(page.getByTestId("expenses-count")).toContainText("7");
+    // M12c: the car has no odometer at purchase, so Cost per km is unknown with the reason.
+    const perKm = page.getByTestId("expenses-cost-per-km");
+    await expect(perKm).toContainText("Unknown");
+    await expect(perKm).toContainText("Add the odometer at purchase in My Garage");
+    await expect(perKm).not.toContainText("€0");
 
     const categories = page.getByTestId("expense-category");
     await expect(categories).toHaveCount(6);
@@ -253,6 +263,8 @@ test.describe("with expenses", () => {
     await expect(page.getByTestId("expenses-count")).toContainText("4");
     await expect(page.getByTestId("yearly-chart")).toHaveCount(0);
     await expect(page.getByTestId("cost-of-ownership")).toHaveCount(0);
+    // M12c: Cost per km is All time only.
+    await expect(page.getByTestId("expenses-cost-per-km")).toHaveCount(0);
     await reviewScreenshot(page, `m8-this-year-${testInfo.project.name}`);
 
     await gotoExpenses(page, `/statistics-expenses?year=${lastYear}`);

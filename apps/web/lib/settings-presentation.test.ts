@@ -30,7 +30,8 @@ describe("the section list", () => {
       "My Garage",
       "BMW CarData",
       "Data & storage",
-      "Sharing"
+      "Sharing",
+      "Help"
     ]);
     expect(labels("administrator")).toEqual([
       "Account",
@@ -38,6 +39,7 @@ describe("the section list", () => {
       "BMW CarData",
       "Data & storage",
       "Sharing",
+      "Help",
       "Administration"
     ]);
   });

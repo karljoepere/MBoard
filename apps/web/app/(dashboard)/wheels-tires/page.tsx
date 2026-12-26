@@ -36,9 +36,6 @@ import {
 } from "@/lib/tire-presentation";
 import { cn } from "@/lib/utils";
 
-const DESCRIPTION =
-  "The tires on the car, your stored and archived sets, and the wheels they are mounted on. Distance follows the tires.";
-
 function TireSetRow({ view }: { view: TireSetView }) {
   const name = tireSetName(view.set);
   const note = distanceNote(view.breakdown.distance);
@@ -307,7 +304,7 @@ export default async function WheelsTiresPage({
   if (!vehicle)
     return (
       <>
-        <PageHeader title="Wheels & Tires" description={DESCRIPTION} icon={TireIcon} />
+        <PageHeader title="Wheels & Tires" icon={TireIcon} />
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
@@ -334,7 +331,7 @@ export default async function WheelsTiresPage({
   if (selected)
     return (
       <>
-        <PageHeader title="Wheels & Tires" description={DESCRIPTION} icon={TireIcon} />
+        <PageHeader title="Wheels & Tires" icon={TireIcon} />
         <TireSetDetail
           view={selected}
           wheelSets={view.wheelSets.map((entry) => entry.wheels)}
@@ -351,7 +348,7 @@ export default async function WheelsTiresPage({
     : null;
   return (
     <>
-      <PageHeader title="Wheels & Tires" description={DESCRIPTION} icon={TireIcon} />
+      <PageHeader title="Wheels & Tires" icon={TireIcon} />
       <HeaderActions context={context} openAdd={params.add === "tire-set"} />
       {/*
        * M6 follow-up: from 1280 px Current setup and Tire sets sit side by side with equal heights

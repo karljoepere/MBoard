@@ -15,6 +15,7 @@ import {
   removeFromAlbum
 } from "@/lib/client/gallery-client";
 import {
+  GALLERY_ALBUMS_SHOWN,
   GALLERY_SELECTION_MAX,
   deleteAlbumQuestion,
   deletePhotosQuestion,
@@ -65,10 +66,20 @@ function focusElement(element: Element | null | undefined) {
   if (element instanceof HTMLElement && element.isConnected) element.focus();
 }
 
-function AlbumTile({ album }: { album: GalleryAlbumItem }) {
+function AlbumTile({
+  album,
+  hidden = false,
+  first = false
+}: {
+  album: GalleryAlbumItem;
+  hidden?: boolean;
+  /** The first tile "Show all albums" revealed; focus moves to it. */
+  first?: boolean;
+}) {
   return (
-    <li>
+    <li hidden={hidden}>
       <Link
+        {...(first ? { "data-first-revealed": "true" } : {})}
         href={galleryHref({ album: album.id })}
         className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         data-testid="album-tile"
@@ -125,6 +136,9 @@ export function GalleryBrowser({ data }: { data: GalleryData }) {
     }
   }
 
+  // M12c: the first GALLERY_ALBUMS_SHOWN albums in their current order, then "Show all".
+  const [allAlbums, setAllAlbums] = useState(false);
+  const albumList = useRef<HTMLUListElement>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -400,11 +414,40 @@ export function GalleryBrowser({ data }: { data: GalleryData }) {
           {albums.length === 0 ? (
             <p className="text-sm text-muted">No albums yet.</p>
           ) : (
-            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
-              {albums.map((entry) => (
-                <AlbumTile key={entry.id} album={entry} />
-              ))}
-            </ul>
+            <>
+              <ul
+                ref={albumList}
+                className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6"
+              >
+                {albums.map((entry, index) => (
+                  <AlbumTile
+                    key={entry.id}
+                    album={entry}
+                    hidden={!allAlbums && index >= GALLERY_ALBUMS_SHOWN}
+                    first={index === GALLERY_ALBUMS_SHOWN}
+                  />
+                ))}
+              </ul>
+              {!allAlbums && albums.length > GALLERY_ALBUMS_SHOWN ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => {
+                    setAllAlbums(true);
+                    // The button disappears, so the keyboard goes on from the first new album.
+                    requestAnimationFrame(() =>
+                      albumList.current
+                        ?.querySelector<HTMLElement>('[data-first-revealed="true"]')
+                        ?.focus()
+                    );
+                  }}
+                >
+                  Show all albums ({albums.length})
+                </Button>
+              ) : null}
+            </>
           )}
         </Card>
       ) : null}

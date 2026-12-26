@@ -83,7 +83,7 @@ export function classifyBmwLinkError(
         code: "bmw_container_required",
         message: options.allowCreateContainer
           ? "BMW could not provide a compatible container. Review the container limit before retrying."
-          : "No compatible active BMW container is available. Select the explicit container-creation option only if you approve creating one, then retry.",
+          : "No compatible BMW container is available. Tick the option to create one only if you approve it, then try again.",
         category: "container_required",
         providerCode,
         ...(error.containerDiagnostics ? { containerDiagnostics: error.containerDiagnostics } : {})

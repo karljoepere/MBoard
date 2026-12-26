@@ -296,3 +296,106 @@ Production-mode findings, for M12 (none is a defect that only appears in product
 - **Follow-up (21 Dec 2026):** `apps/web/e2e/sign-in-navigation.spec.ts` (desktop and mobile, `e2e-m12b-nav-<project>`) holds back every request for the next page by 2.5 s and checks that password-only, app-code and backup-code sign-in reach the Overview and that sign-out (sidebar on desktop, "Sign out this device" on phones) reaches the sign-in page by themselves, in a new document (a page-side mark is gone), with "Signing in…", "Checking…" or "Signing out…" still on the disabled button when the old page is left (recorded on `pagehide` into `sessionStorage`, because Playwright waits for a navigation before it looks); that Back after signing out shows the sign-in page and no private page; that a refused sign-out says so and stays (desktop); and, with every script blocked, that "Sign in" stays disabled and "Still loading. If the button stays grey, reload the page." appears after 8 s. `overview-read.integration.test.ts` covers the status line's data time (stream after REST moves it, a late older measurement and a snapshot with nothing new don't, the REST time is untouched, other vehicles, owners and the mock partition don't affect it); `overview-presentation.test.ts` and `overview.spec.ts` the wording.
 - **Production stack smoke test:** a member turns two-factor on and signs in with a code through Caddy (`__Secure-` challenge cookie, 401 before and 200 after the code, `no-store`, `get-totp-uri` 404, the stored secret is not the setup key), no log line holds the setup key or a backup code, the restore drill passes while the account has two-factor on, then `reset-two-factor` (exit 0 with counts only, then 4, an unknown address 3) and a password-only sign-in.
 - **Not covered automatically:** the iPhone Passwords app or another real authenticator app scanning the QR code or opening the `otpauth:` link (also from the home-screen app), iOS one-time-code autofill, the real production server.
+
+## Milestone 12c polish, help and performance tests
+
+- **Unit:** `formatRecentTime` — "today, HH:MM" and "yesterday, HH:MM" by the Europe/Tallinn calendar day around midnight, across the spring and autumn DST changes and at month and year ends, an absolute date otherwise (`apps/web/lib/time-format.test.ts`); the Overview status line and inactive label with today/yesterday and the hero's "Synthetic mock" label for mock vehicles only (`overview-presentation.test.ts`); the Maintenance odometer line and its unknown wording (`maintenance-presentation.test.ts`); `costPerKm` — exact, approximate (a reading or any amount approximate), unknown without acquisition odometer, reading or known amounts, zero and negative distance, one-day ownership, never €0 (`packages/domain/src/expense-statistics.test.ts`) and its presentation "€0.35", "≈€0.35", "Less than €0.01", "Unknown" with the reasons (`expense-presentation.test.ts`); BMW connection titles and states (`bmw-presentation.test.ts`); the mock connection allowed outside `APP_ENV=production` only, also through the parsed environment (`bmw-gate.test.ts`, `env.test.ts`); the Help section in Settings and every guide's ending and word count (`settings-presentation.test.ts`, `help-content.test.ts`); navigation without Track Days (`navigation.test.ts`).
+- **Integration:** `gallery.integration.test.ts` — pages of 30 (53 photos → 30 + 23) and deep links to the 30th and 31st photos loading one or two whole pages; `expenses.integration.test.ts` — the statistics service with the odometer port (Cost per km only in All time).
+- **E2E:** `apps/web/e2e/polish.spec.ts` (desktop and mobile, synthetic `e2e-m12c-<project>`, `e2e-m12c-admin-<project>` and `e2e-m12c-shots-<project>` — the review screenshots use their own owner with the same records, because the spec already signs `e2e-m12c` in five times, the 5-per-minute sign-in limit): Cost per km "€0.28" with "Recorded costs ÷ 35,555 km since 8 Jul 2024" in All time and not in a year view, four summary cards; "Add expense" on the Expenses page (€555.50 detailing → Total spent €10,635.50, Cost per km €0.30, count 4); the Maintenance odometer line on one line at 390 px; My Garage odometer history 10 rows then "Show all (12)" with focus on the first revealed row, the date field inside the form at 390 px, also in the Quick actions odometer dialog; Gallery 6 albums then "Show all albums (8)" with focus; Settings › Help for a member and an administrator, every guide opens and closes with Enter. `shell.spec.ts`: no description under any app page title, `/track-days` is a 404 and absent from the navigation. Text assertions moved in `overview`, `fuel`, `expenses`, `maintenance`, `factory-specification`, `gallery`, `settings` and `vehicle-workflow` specs.
+- **Not covered automatically:** WebKit (Playwright's WebKit is not installed here; the iOS date-field fix is verified only in Chromium at 390 px), a real iPhone, the production server.
+
+## Performance baseline
+
+M12c (26 Dec 2026). Measured locally on the owner's Windows PC against the production build (`pnpm build`, `next start` on `127.0.0.1:3100`) and the isolated `mboard_test` database, with a synthetic owner about ten times the owner's real history: `apps/web/e2e/perf-seed.ts` writes, through the repositories, one car with 2,000 manual odometer readings, 300 service events (each with an expense), 200 refuels, 500 more expenses (≈1,000 expense rows), 20,000 mock telemetry samples through the worker role's ingest, 12 albums and 600 photo rows (no files). No real data.
+
+How to repeat:
+
+```powershell
+pnpm.cmd e2e:prepare                          # guarded reset of mboard_test + synthetic seed
+pnpm.cmd --filter @mboard/web e2e:perf-seed   # the 10× owner
+pnpm.cmd build
+$env:MBOARD_PERF = "1"; $env:MBOARD_E2E_SERVER = "production"; $env:PLAYWRIGHT_CHANNEL = "chrome"
+pnpm.cmd --filter @mboard/web exec playwright test performance.spec.ts --project desktop
+pnpm.cmd --filter @mboard/web e2e:perf-explain  # the query plans below
+```
+
+The spec signs in as the synthetic owner, sends two warm-up and 20 measured requests to every app page and the heaviest API reads, and writes medians and 95th percentiles to `apps/web/test-results/performance.json`.
+
+### JavaScript per page (first load, from the build manifests)
+
+Every chunk a page's client reference manifest lists plus the framework's root chunks, raw and gzip (level 6). Before and after marking `packages/domain` as `"sideEffects": false`: the package's barrel (`index.ts`) re-exports every domain module, so any client component that imported one helper pulled in all of them, including `history-import.ts` with its Zod schemas (Zod alone was a 133 KB / 39 KB gzip chunk on every dashboard page). No domain module runs code at import, so the flag only lets the bundler drop modules nobody imports.
+
+| Page | Before (KB raw / gzip) | After (KB raw / gzip) |
+|---|---|---|
+| Fuel | 1,379 / 418 | 1,238 / 377 |
+| Expenses | 1,357 / 411 | 1,217 / 370 |
+| Gallery | 970 / 300 | 830 / 259 |
+| Factory specification | 967 / 299 | 835 / 261 |
+| Wheels & Tires | 962 / 297 | 822 / 256 |
+| History | 953 / 296 | 813 / 254 |
+| Maintenance | 952 / 295 | 811 / 254 |
+| Settings › My Garage | 944 / 292 | 803 / 251 |
+| Overview | 931 / 288 | 791 / 247 |
+| Settings › Help | 930 / 288 | 790 / 246 |
+| Guest page `/share` | 799 / 249 | 656 / 206 |
+| Sign-in `/login` | 630 / 196 | 615 / 191 |
+
+The largest client chunks after the change: Recharts 433 KB / 124 KB gzip (Fuel and Expenses only), React DOM and the Next.js runtime (root chunks, 559 KB / 172 KB gzip on every page), the dashboard's Quick actions and record forms (≈55 KB / 16 KB each), Radix Dialog (40 KB / 13 KB). Loading the charts only when they scroll into view would save about a third of the Fuel and Expenses pages; not done (they are near the top on desktop, and it would add a loading state).
+
+### Server response times
+
+Signed in as the synthetic owner, from the same PC (no network), 20 requests each after two warm-ups; "Body" is the decoded size, "gzip" the same body gzipped (level 6). Every response except the ZIP export came with `content-encoding: gzip` from Next.js itself (`compress` is on by default; Caddy has no `encode` directive and passes it through).
+
+| Target | Median ms | p95 ms | Body KB | gzip KB |
+|---|---|---|---|---|
+| Overview `/` | 49 | 57 | 59 | 9 |
+| Maintenance | 33 | 39 | 71 | 16 |
+| History | 45 | 56 | 88 | 20 |
+| Wheels & Tires | 24 | 26 | 39 | 6 |
+| Fuel | 44 | 61 | 211 | 23 |
+| Expenses (All time) | 30 | 40 | 113 | 21 |
+| Expenses (2020) | 28 | 33 | 101 | 19 |
+| Modifications | 21 | 26 | 33 | 6 |
+| Factory specification | 22 | 25 | 38 | 7 |
+| Gallery | 32 | 41 | 94 | 12 |
+| Settings | 22 | 24 | 55 | 8 |
+| Settings › My Garage | 33 | 37 | 377 | 67 |
+| Settings › BMW CarData | 14 | 16 | 44 | 7 |
+| Settings › Data & storage | 16 | 18 | 48 | 8 |
+| Settings › Help | 13 | 15 | 61 | 10 |
+| `GET …/history` (first 20) | 24 | 29 | 17 | 2 |
+| `GET …/expenses` (all) | 20 | 25 | 379 | 40 |
+| `GET …/fuel` | 32 | 35 | 46 | 9 |
+| `GET …/telemetry` | 12 | 13 | 1 | 0.3 |
+| `GET …/odometer-readings` (all) | 24 | 30 | 705 | 65 |
+| `GET …/service-events` (all) | 25 | 30 | 368 | 43 |
+| `GET …/action-items` | 11 | 15 | 0 | 0 |
+| `GET …/gallery` | 20 | 25 | 27 | 2 |
+| `GET …/gallery/photos` (first 30) | 13 | 16 | 23 | 2 |
+| `GET /api/v1/export` (ZIP, no files) | 122 | 128 | 255 | — |
+
+### Queries that grow with history
+
+`apps/web/e2e/perf-explain.ts` (`pnpm --filter @mboard/web e2e:perf-explain`) runs `EXPLAIN (ANALYZE, BUFFERS)` as the web role with the owner's RLS context, read-only and rolled back, for the reads that load a vehicle's whole history. All are below 1 ms on the 10× owner, every buffer a cache hit:
+
+| Read | Rows | Execution |
+|---|---|---|
+| Expenses page: every expense with refuel and event | 1,000 | 0.73 ms |
+| History/Maintenance: service events | 300 | 0.13 ms |
+| History: work items | 600 | 0.31 ms |
+| History: expenses without refuels | 800 | 0.46 ms |
+| My Garage: odometer history | 2,000 | 0.59 ms |
+| Latest accepted odometer (every page) | 1 | 0.02 ms (index scan backward on `odometer_owner_vehicle_measured_idx`) |
+| Fuel: refuels with stations | 200 | 0.12 ms |
+| Gallery: first 30 photos | 31 of 600 | 0.26 ms (top-N heapsort over the owner's photos) |
+| Overview: latest telemetry | 4 | 0.03 ms (projection table; independent of the 20,000 samples) |
+
+The planner reads whole tables sequentially here because this owner holds nearly every row of the test database; the owner-and-vehicle indexes exist for the multi-owner case. Gallery ordering sorts the vehicle's photos by an expression (`coalesce(taken_local, created_at in Tallinn)`); an expression index would avoid the sort, but at 600 photos the sort costs about 0.2 ms, and an index would need a migration — not added.
+
+**Findings.** The database is not where the time goes: a page's 13–50 ms is mostly rendering, the session lookup and several short transactions. Reads that grow with history — History, Maintenance and Expenses load every event and expense and paginate or aggregate in memory; My Garage sends every odometer reading to the browser (377 KB, 67 KB gzip at 2,000 readings, of which 10 are shown first); `GET …/odometer-readings`, `…/expenses` and `…/service-events` return everything — stay fast at 10× the owner's history. Changing them now would add complexity for no measurable gain; the first candidate when it matters is My Garage, sending the newest readings and loading the rest on "Show all".
+
+**Fixed in M12c:** the JavaScript bundles (above). Nothing else was clearly worthwhile; no index was added.
+
+### Files and caching
+
+Gallery thumbnails, full photos and attachments are served by `GET …/content` with `private, no-store`; each request is authorized against the signed-in owner and the file is streamed from storage. The URL contains the photo's random id and a photo's bytes never change, so the URL is already versioned. Allowing the browser to keep thumbnails (`private, max-age, immutable`) would serve them without asking the server: after a sign-out on a shared device, or after a deletion or a revoked guest link, the cached file would still appear for anyone who opens that URL in that browser. That fails both conditions of the M12c prompt (never across owners, deleted files stop being served), so it is not done. `private, no-cache` with an `ETag` (the stored SHA-256) would keep every request authorized and answer `304` without the bytes; it does, however, leave private photos in the browser's disk cache after a sign-out, which `no-store` avoids today. Left as an owner decision (DECISIONS "M12c").

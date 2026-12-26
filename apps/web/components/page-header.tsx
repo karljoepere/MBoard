@@ -1,17 +1,17 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+/**
+ * An app page's title with its icon. Since M12c (owner's site sweep, 26 Dec 2026) app pages carry
+ * no description line under the title; explanations live in Settings › Help.
+ */
 export function PageHeader({
   actions,
-  description,
-  eyebrow,
   icon: Icon,
   title
 }: {
-  /** Optional page-level actions: below the description, beside the title from the `lg` breakpoint. */
+  /** Optional page-level actions: below the title, beside it from the `lg` breakpoint. */
   actions?: ReactNode;
-  description?: string;
-  eyebrow?: string;
   icon?: LucideIcon;
   title: string;
 }) {
@@ -22,21 +22,11 @@ export function PageHeader({
           <Icon className="size-5 text-accent" aria-hidden="true" />
         </span>
       )}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{title}</h1>
-        {description ? (
-          <p className="mt-1 max-w-3xl text-sm leading-6 text-muted sm:text-base">{description}</p>
-        ) : null}
-      </div>
+      <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{title}</h1>
     </div>
   );
   return (
     <header className="mb-6">
-      {eyebrow && (
-        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-          {eyebrow}
-        </p>
-      )}
       {actions ? (
         <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between lg:gap-4">
           <div className="min-w-0">{heading}</div>

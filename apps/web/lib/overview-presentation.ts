@@ -9,6 +9,7 @@ import type {
 import {
   accessibleStamp,
   formatAbsoluteTime,
+  formatRecentTime,
   measurementStamp,
   type MeasurementStamp
 } from "./time-format";
@@ -19,10 +20,13 @@ export function telemetryProvenanceLabel(
   return provenance === "mock" ? "Synthetic mock" : "BMW";
 }
 
-export function modeBadgeLabel(mode: OverviewVehicleModel["mode"]): string {
-  if (mode === "mock") return "Synthetic mock";
-  if (mode === "personal") return "Personal CarData";
-  return "Manual";
+/**
+ * The hero's mode label (M12c, owner's site sweep): only mock vehicles keep one, "Synthetic mock",
+ * because synthetic data must never look real. The status line below the hero already states a
+ * personal connection, and manual vehicles need no label.
+ */
+export function heroModeLabel(mode: OverviewVehicleModel["mode"]): string | null {
+  return mode === "mock" ? "Synthetic mock" : null;
 }
 
 export function connectionHealthLabel(
@@ -44,15 +48,6 @@ export function connectionHealthLabel(
 }
 
 /**
- * The Overview subtitle (M6 follow-up): the same short line in every mode. Provenance stays on the
- * mode badge and on each value ("BMW", "Synthetic mock", "Manual"), and the single status line
- * carries any disconnected state, so the subtitle never repeats either.
- */
-export function overviewSubtitle(): string {
-  return "Your car at a glance";
-}
-
-/**
  * The vehicle card's model metadata on one line, only the known parts: "F87 · 2020 · S55". The
  * dots are allowed here (M6 follow-up): it is a dense metadata line, not a card fact list.
  */
@@ -67,9 +62,11 @@ export function vehicleMetaLine(vehicle: {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function inactiveLabel(model: OverviewVehicleModel): string {
+function inactiveLabel(model: OverviewVehicleModel, now: Date): string {
   const connection = model.connection;
-  const since = connection?.historicalSince ? formatAbsoluteTime(connection.historicalSince) : null;
+  const since = connection?.historicalSince
+    ? formatRecentTime(connection.historicalSince, now)
+    : null;
   if (connection?.inactiveReason === "link_inactive") {
     const subject = model.mode === "mock" ? "Synthetic mock link inactive" : "BMW link inactive";
     return since ? `${subject} since ${since}` : subject;
@@ -91,20 +88,22 @@ export function hasAnyTelemetryValue(model: OverviewVehicleModel): boolean {
 
 /**
  * Health (or the inactive state) and when new data last arrived, in one compact line, for example
- * "Live · last data received 21 Dec 2026, 19:24" or "Disconnected 28 Nov 2026, 14:56 · last data
+ * "Live · last data received today, 19:24" or "Disconnected 28 Nov 2026, 14:56 · last data
  * received 28 Nov 2026, 13:45 · showing last received values". The time is the newest arrival
  * through the stream or a REST snapshot (M12b follow-up, ADR-014 amendment); a snapshot that
- * brings nothing new doesn't move it. Without data: "no data received yet", said once.
+ * brings nothing new doesn't move it. Without data: "no data received yet", said once. Every time
+ * in the line reads "today, 19:24" or "yesterday, 23:25" on those Europe/Tallinn days and the date
+ * otherwise (M12c).
  */
-export function connectionStatusLine(model: OverviewVehicleModel): string | null {
+export function connectionStatusLine(model: OverviewVehicleModel, now: Date): string | null {
   if (!model.connection) return null;
   const receivedAt = model.connection.lastDataReceivedAt;
   const received = receivedAt
-    ? `last data received ${formatAbsoluteTime(receivedAt)}`
+    ? `last data received ${formatRecentTime(receivedAt, now)}`
     : "no data received yet";
   if (model.health !== "disconnected")
     return `${connectionHealthLabel(model.health, model.mode)} · ${received}`;
-  const parts = [inactiveLabel(model), received];
+  const parts = [inactiveLabel(model, now), received];
   if (receivedAt && hasAnyTelemetryValue(model)) parts.push("showing last received values");
   return parts.join(" · ");
 }

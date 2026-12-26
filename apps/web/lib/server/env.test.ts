@@ -12,6 +12,7 @@ import {
   twoFactorRateLimits,
   verifyEmailRateLimitMax
 } from "./env";
+import { mockBmwConnectionAllowedForEnvironment } from "./bmw-gate";
 
 const baseEnvironment = {
   APP_ENV: "development",
@@ -232,6 +233,15 @@ describe("production environment (M12a)", () => {
     const parsed = readServerEnvironment(production);
     expect(parsed.TRUST_PROXY_HEADERS).toBe(true);
     expect(parsed.BMW_PERSONAL_ENABLED).toBe(false);
+    // M12c: a validated production environment never offers the synthetic mock connection,
+    // with or without personal BMW, while development and test keep it.
+    expect(mockBmwConnectionAllowedForEnvironment(parsed)).toBe(false);
+    expect(
+      mockBmwConnectionAllowedForEnvironment(readServerEnvironment({ ...production, ...personal }))
+    ).toBe(false);
+    expect(mockBmwConnectionAllowedForEnvironment(readServerEnvironment(baseEnvironment))).toBe(
+      true
+    );
   });
 
   it("treats empty optional values from compose as unset", () => {

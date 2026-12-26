@@ -4,6 +4,7 @@ import {
   apiError,
   invalidRequest
 } from "@/lib/server/api";
+import { mockBmwConnectionAllowed } from "@/lib/server/bmw-gate";
 import { currentPrincipal } from "@/lib/server/session";
 import { bmwService } from "@/lib/server/services";
 import { z } from "zod";
@@ -22,6 +23,9 @@ export async function POST(request: Request): Promise<Response> {
   const originRejection = rejectUntrustedMutationOrigin(request);
   if (originRejection) return originRejection;
   try {
+    // M12c: the synthetic mock is not offered in production (development and test keep it).
+    if (!mockBmwConnectionAllowed())
+      return apiError(403, "mock_unavailable", "The synthetic mock is not available here.");
     const { vehicleId } = mockConnectionSchema.parse(await request.json());
     const connection = await bmwService.connectMock(principal, vehicleId);
     if (!connection) return apiError(404, "not_found", "Vehicle not found.");

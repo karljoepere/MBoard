@@ -1,5 +1,12 @@
 /** Presentation helpers for the Gallery (M10b; pure, shared by the server page and the client). */
-import { GALLERY_BULK_MAX, MEGABYTE, formatGalleryPlace } from "@mboard/domain";
+import {
+  GALLERY_ALBUMS_SHOWN,
+  GALLERY_BULK_MAX,
+  MEGABYTE,
+  formatGalleryPlace
+} from "@mboard/domain";
+
+export { GALLERY_ALBUMS_SHOWN };
 
 /** The browser-facing photo (the shape of `galleryPhotoView` in `server/gallery-http.ts`). */
 export type GalleryPhotoItem = {

@@ -15,7 +15,7 @@ import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { attachmentPanel } from "@/lib/attachment-context";
-import { FACTORY_DESCRIPTION, FACTORY_EMPTY_LINE } from "@/lib/factory-presentation";
+import { FACTORY_EMPTY_LINE } from "@/lib/factory-presentation";
 import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { vehicleImageUrl } from "@/lib/server/factory-routes";
 import { requirePrincipal } from "@/lib/server/session";
@@ -120,7 +120,7 @@ export default async function FactorySpecificationPage() {
   if (!vehicle)
     return (
       <>
-        <PageHeader title={TITLE} description={FACTORY_DESCRIPTION} icon={FileSliders} />
+        <PageHeader title={TITLE} icon={FileSliders} />
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
@@ -149,7 +149,7 @@ export default async function FactorySpecificationPage() {
 
   return (
     <>
-      <PageHeader title={TITLE} description={FACTORY_DESCRIPTION} icon={FileSliders} />
+      <PageHeader title={TITLE} icon={FileSliders} />
       <div data-testid="page-actions" className={pageActionRowClassName}>
         <ImportArchiveLauncher
           vehicleId={vehicle.id}

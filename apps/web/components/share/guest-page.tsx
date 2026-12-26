@@ -27,6 +27,7 @@ import { ClampedText } from "@/components/share/clamped-text";
 import { GuestAlbumPhotos } from "@/components/share/guest-album";
 import { ShowAll } from "@/components/share/show-all";
 import { Card } from "@/components/ui/card";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ACTION_ITEM_KIND_LABEL } from "@/lib/action-item-presentation";
 import { photoAccessibleName, photoCountLabel, photoDateLabel } from "@/lib/gallery-presentation";
 import {
@@ -152,12 +153,9 @@ function Documents({ documents }: { documents: GuestDocument[] | undefined }) {
 /** A collapsed group; works without JavaScript. */
 function Group({ heading, children }: { heading: string; children: ReactNode }) {
   return (
-    <details className="mt-4 rounded-2xl border border-border">
-      <summary className={`min-h-11 px-4 py-3 text-sm font-semibold ${focusRing}`}>
-        {heading}
-      </summary>
-      <div className="px-4 pb-4">{children}</div>
-    </details>
+    <Disclosure heading={heading} className="mt-4">
+      {children}
+    </Disclosure>
   );
 }
 

@@ -9,6 +9,8 @@ export const SETTINGS_SECTIONS = [
   { key: "bmw", href: "/settings/bmw", label: "BMW CarData" },
   { key: "data", href: "/settings/data", label: "Data & storage" },
   { key: "sharing", href: "/settings/sharing", label: "Sharing" },
+  // M12c: short guides written from the real UI (static content, `lib/help-content.ts`).
+  { key: "help", href: "/settings/help", label: "Help" },
   { key: "admin", href: "/settings/admin", label: "Administration" }
 ] as const;
 
@@ -27,6 +29,7 @@ export function roleLabel(role: "member" | "administrator"): string {
 // Phone list subtitles
 
 export const ACCOUNT_SUBTITLE = "Password, sessions";
+export const HELP_SUBTITLE = "How MBoard works";
 export const ADMINISTRATION_SUBTITLE = "Users, invitations, health";
 
 /** Active (not archived) vehicles: "No vehicles", "1 vehicle", "3 vehicles". */

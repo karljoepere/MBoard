@@ -9,7 +9,12 @@ import {
   type StatisticsExpense
 } from "./expense-statistics";
 import { localCalendarDate } from "./maintenance";
-import type { ApplicationPrincipal, GarageRepositoryPort, VehicleRecord } from "./vehicle-service";
+import type {
+  ApplicationPrincipal,
+  GarageRepositoryPort,
+  OdometerRepositoryPort,
+  VehicleRecord
+} from "./vehicle-service";
 
 /**
  * Owner-scoped read of every expense of one vehicle (refuel-owned ones too), with the owning
@@ -30,6 +35,8 @@ export class ExpenseStatisticsService {
   constructor(
     private readonly garage: GarageRepositoryPort,
     private readonly repository: ExpenseStatisticsRepositoryPort,
+    /** M12c: the latest accepted reading for Cost per km (All time only). */
+    private readonly odometer: Pick<OdometerRepositoryPort, "latestApplicable">,
     private readonly clock: () => Date = () => new Date()
   ) {}
 
@@ -41,7 +48,12 @@ export class ExpenseStatisticsService {
   ): Promise<ExpensesPageView | null> {
     const vehicle = await this.garage.find(principal.userId, vehicleId);
     if (!vehicle || vehicle.ownerId !== principal.userId) return null;
-    const rows = await this.repository.listStatisticsExpenses(principal.userId, vehicle.id);
+    const [rows, latest] = await Promise.all([
+      this.repository.listStatisticsExpenses(principal.userId, vehicle.id),
+      year === null
+        ? this.odometer.latestApplicable(principal.userId, vehicle.id)
+        : Promise.resolve(null)
+    ]);
     const today = localCalendarDate(this.clock());
     return {
       ...buildExpenseStatistics({
@@ -49,7 +61,9 @@ export class ExpenseStatisticsService {
         year,
         today,
         acquiredOn: vehicle.acquiredOn,
-        acquisitionPriceCents: vehicle.acquisitionPriceEurCents
+        acquisitionPriceCents: vehicle.acquisitionPriceEurCents,
+        acquisitionKm: vehicle.acquisitionKm,
+        latestReading: latest ? { km: latest.km, precision: latest.precision } : null
       }),
       vehicle: {
         id: vehicle.id,

@@ -3,8 +3,6 @@
  */
 import type { ImportImageChange, ImportPlan, PlannedFactValue } from "@mboard/domain";
 
-export const FACTORY_DESCRIPTION = "How your car left the factory.";
-
 export const FACTORY_EMPTY_LINE =
   "Import your BMW CarData archive (MyBMW portal → BMW CarData) or enter the details yourself.";
 

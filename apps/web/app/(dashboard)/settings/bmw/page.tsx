@@ -1,6 +1,6 @@
 import { BmwCarDataSettings } from "@/components/bmw-cardata-settings";
 import { SettingsSectionPage } from "@/components/settings/settings-shell";
-import { personalBmwAccessAllowed } from "@/lib/server/bmw-gate";
+import { mockBmwConnectionAllowed, personalBmwAccessAllowed } from "@/lib/server/bmw-gate";
 import { requirePrincipal } from "@/lib/server/session";
 import { bmwService, vehicleService } from "@/lib/server/services";
 
@@ -20,6 +20,7 @@ export default async function BmwSettingsPage() {
         }))}
         vehicles={vehicles.map(({ id, model, vin }) => ({ id, model, vin }))}
         personalAllowed={personalBmwAccessAllowed(principal)}
+        mockAllowed={mockBmwConnectionAllowed()}
       />
     </SettingsSectionPage>
   );
