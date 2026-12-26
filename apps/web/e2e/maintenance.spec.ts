@@ -258,6 +258,13 @@ test("History filters collapse behind a keyboard-operable Filters toggle below t
   await openPage(page, "/history?type=expenses&category=insurance");
   const form = page.getByRole("form", { name: "History filters" });
   await expectPageActionRow(page, testInfo, ["Log maintenance", "Add expense"]);
+  // M12c follow-up: History's "Add expense" has the Plus icon of the Expenses page's button.
+  await expect(
+    page
+      .getByTestId("page-actions")
+      .getByRole("button", { name: "Add expense", exact: true })
+      .locator("svg")
+  ).toHaveCount(1);
   if (testInfo.project.name === "desktop") {
     // The desktop filter row is unchanged: no toggle, every field and Apply on one row.
     await expect(page.getByRole("button", { name: /^Filters/ })).toBeHidden();

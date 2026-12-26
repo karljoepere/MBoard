@@ -26,6 +26,7 @@ import {
 } from "@/lib/fuel-presentation";
 import { parseYear } from "@/lib/server/fuel-validation";
 import { requirePrincipal } from "@/lib/server/session";
+import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { fuelService, vehicleService } from "@/lib/server/services";
 import { cn } from "@/lib/utils";
 
@@ -179,18 +180,20 @@ export default async function FuelPage({
 
   return (
     <>
-      <PageHeader
-        title={TITLE}
-
-        icon={Fuel}
-        actions={
-          supported ? (
-            <div className="grid grid-cols-1 lg:flex" data-testid="fuel-actions">
-              <AddRefuelLauncher context={context} className="w-full lg:w-auto" />
-            </div>
-          ) : null
-        }
-      />
+      <PageHeader title={TITLE} icon={Fuel} />
+      {/*
+       * M12c follow-up: the page's add button sits in the shared page-action row below the title,
+       * as on Expenses (full width on phones, content width and left-aligned from `lg`). No button
+       * when the car can't take refuels.
+       */}
+      {supported ? (
+        <div data-testid="fuel-actions" className={pageActionRowClassName}>
+          <AddRefuelLauncher
+            context={context}
+            className={`col-span-2 ${pageActionButtonClassName}`}
+          />
+        </div>
+      ) : null}
       {view.options.supported ? null : (
         <Card className="mb-4" data-testid="refuels-unsupported">
           <CardContent className="p-5 text-sm text-muted">
@@ -204,7 +207,7 @@ export default async function FuelPage({
       {!anyRefuels ? (
         supported ? (
           <Card data-testid="fuel-empty">
-            {/* One line only; the page header's "Add refuel" is the single add action. */}
+            {/* One line only; the page action "Add refuel" is the single add action. */}
             <CardContent className="p-5 text-sm text-muted">No refuels yet.</CardContent>
           </Card>
         ) : null

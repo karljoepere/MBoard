@@ -310,3 +310,28 @@ export async function expectFlowingColumns(cards: Locator, columns: number): Pro
     }
   }
 }
+
+/**
+ * M12c follow-up: a page's single add button in the shared page-action row (Fuel, Expenses). It
+ * sits below the title, carries an icon, fills the row on phones and tablets, and from the
+ * desktop breakpoint keeps its content width at the row's left edge.
+ */
+export async function expectSingleAddAction(
+  page: Page,
+  testInfo: TestInfo,
+  rowTestId: string,
+  name: string
+) {
+  const row = page.getByTestId(rowTestId);
+  const button = row.getByRole("button", { name, exact: true });
+  await expect(button).toBeVisible();
+  await expect(button.locator("svg")).toHaveCount(1);
+  const title = await page.getByRole("heading", { level: 1 }).first().boundingBox();
+  const rowBox = await row.boundingBox();
+  const box = await button.boundingBox();
+  expect(box?.y ?? 0).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0) - 1);
+  expect(Math.abs((box?.x ?? -10) - (rowBox?.x ?? 0))).toBeLessThanOrEqual(1);
+  if (testInfo.project.name === "desktop")
+    expect(box?.width ?? 0).toBeLessThan((rowBox?.width ?? 0) / 4);
+  else expect(Math.abs((box?.width ?? 0) - (rowBox?.width ?? -10))).toBeLessThanOrEqual(1);
+}

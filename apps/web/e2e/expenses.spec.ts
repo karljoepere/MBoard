@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures";
 
-import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
+import { accountEmail, expectSingleAddAction, openPage, reviewScreenshot, signIn } from "./helpers";
 
 // Milestone 8: the Expenses page (ADR-020). One synthetic account per project (`e2e-m8-<project>`,
 // desktop and mobile) owns a car acquired on 1 Jan two years ago for €20,000.00 with expenses in
@@ -140,9 +140,8 @@ test.describe("without expenses", () => {
     await gotoExpenses(page);
     await expect(page.getByTestId("expenses-empty")).toHaveText("No expenses yet.");
     // M12c: an expense can be added from the page itself.
-    await expect(
-      page.getByTestId("page-actions").getByRole("button", { name: "Add expense", exact: true })
-    ).toBeVisible();
+    // M12c follow-up: the same place and look (Plus icon) as Fuel's "Add refuel".
+    await expectSingleAddAction(page, testInfo, "page-actions", "Add expense");
     await expect(page.getByTestId("expenses-summary")).toHaveCount(0);
     await expect(page.getByTestId("expenses-year-filter")).toHaveCount(0);
     await checkWidths(page, testInfo, "empty");

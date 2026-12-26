@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures";
 
-import { accountEmail, openPage, reviewScreenshot, signIn } from "./helpers";
+import { accountEmail, expectSingleAddAction, openPage, reviewScreenshot, signIn } from "./helpers";
 
 // Milestone 7: the Fuel page, the Add refuel quick action and the History exclusion. One synthetic
 // account per project (`e2e-m7-<project>`, desktop and mobile) owns a petrol car (selected, no
@@ -135,12 +135,11 @@ test("the empty Fuel page offers Add refuel without charts or statistics", async
   await gotoFuel(page);
   const empty = page.getByTestId("fuel-empty");
   await expect(empty).toContainText("No refuels yet.");
-  // The page header's "Add refuel" is the only add action (no inline button in the empty state).
+  // The page action "Add refuel" is the only add action (no inline button in the empty state).
   await expect(empty.getByRole("button")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add refuel" })).toHaveCount(1);
-  await expect(
-    page.getByTestId("fuel-actions").getByRole("button", { name: "Add refuel" })
-  ).toBeVisible();
+  // M12c follow-up: in the page-action row below the title, as on Expenses.
+  await expectSingleAddAction(page, testInfo, "fuel-actions", "Add refuel");
   await expect(page.getByTestId("fuel-summary")).toHaveCount(0);
   await expect(page.getByTestId("fuel-charts")).toHaveCount(0);
   await expect(page.getByTestId("fuel-year-filter")).toHaveCount(0);
