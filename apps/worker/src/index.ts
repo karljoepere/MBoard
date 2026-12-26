@@ -3,7 +3,9 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
 import {
   BmwConnectionRepository,
+  DevelopmentEmailRepository,
   OperationsStatusRepository,
+  ReminderRunRepository,
   TelemetryRepository,
   createDatabase
 } from "@mboard/db";
@@ -22,6 +24,11 @@ import {
   type CredentialKeyring,
   type NormalizedMeasurement
 } from "@mboard/integrations";
+import {
+  createEmailDelivery,
+  emailSettingsIssues,
+  type EmailSettings
+} from "@mboard/integrations/email";
 import { z } from "zod";
 
 import {
@@ -30,6 +37,7 @@ import {
   startHeartbeat,
   webHealthCheck
 } from "./heartbeat";
+import { startReminders } from "./reminders";
 
 /**
  * The database and role each environment's worker must connect to. Production uses the same
@@ -53,6 +61,24 @@ const optionalUrl = z.preprocess(
 function withoutEmptyValues(source: unknown): unknown {
   if (typeof source !== "object" || source === null) return source;
   return Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
+}
+
+/** The complete email settings, or `null` when any is missing (reminders can't run then). */
+function workerEmailSettings(value: {
+  APP_ENV: EmailSettings["APP_ENV"];
+  APP_BASE_URL?: string | undefined;
+  EMAIL_DELIVERY_MODE?: EmailSettings["EMAIL_DELIVERY_MODE"] | undefined;
+  EMAIL_FROM?: string | undefined;
+  EMAIL_PROVIDER_API_KEY?: string | undefined;
+}): EmailSettings | null {
+  if (!value.APP_BASE_URL || !value.EMAIL_DELIVERY_MODE || !value.EMAIL_FROM) return null;
+  return {
+    APP_ENV: value.APP_ENV,
+    APP_BASE_URL: value.APP_BASE_URL,
+    EMAIL_DELIVERY_MODE: value.EMAIL_DELIVERY_MODE,
+    EMAIL_FROM: value.EMAIL_FROM,
+    EMAIL_PROVIDER_API_KEY: value.EMAIL_PROVIDER_API_KEY
+  };
 }
 
 const workerEnvironmentObject = z
@@ -83,7 +109,16 @@ const workerEnvironmentObject = z
     /** Healthchecks.io check for "worker alive and site up"; no request at all when unset. */
     HEALTHCHECKS_WORKER_URL: optionalUrl,
     /** The web's internal health route (e.g. http://web:3000/api/health). */
-    MBOARD_WEB_HEALTH_URL: optionalUrl
+    MBOARD_WEB_HEALTH_URL: optionalUrl,
+    /**
+     * M12d: the daily reminder email. The email settings are the web's own values and required in
+     * production; without them in development or tests no reminder runs. `off` stops the job.
+     */
+    MBOARD_REMINDERS: z.enum(["on", "off"]).default("on"),
+    APP_BASE_URL: z.string().url().optional(),
+    EMAIL_DELIVERY_MODE: z.enum(["capture", "external"]).optional(),
+    EMAIL_FROM: z.string().min(3).optional(),
+    EMAIL_PROVIDER_API_KEY: z.string().min(1).optional()
   })
   .superRefine((value, context) => {
     const databaseUrl = new URL(value.DATABASE_WORKER_URL);
@@ -112,6 +147,18 @@ const workerEnvironmentObject = z
           path: ["MBOARD_WEB_HEALTH_URL"]
         });
     }
+    const email = workerEmailSettings(value);
+    if (email)
+      for (const { path, message } of emailSettingsIssues(email))
+        context.addIssue({ code: "custom", message, path: [path] });
+    else if (value.APP_ENV === "production")
+      for (const field of ["APP_BASE_URL", "EMAIL_DELIVERY_MODE", "EMAIL_FROM"] as const)
+        if (value[field] === undefined)
+          context.addIssue({
+            code: "custom",
+            message: "Production reminder emails need the web's email settings.",
+            path: [field]
+          });
     if (!value.BMW_PERSONAL_ENABLED) return;
     // ADR-026: the owner's personal BMW connection runs in local development or on the owner's
     // production server, never in tests; it always needs the explicit provider choice.
@@ -786,7 +833,7 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
 
 export async function startWorker(
   source: Record<string, string | undefined> = process.env,
-  options: { signal?: AbortSignal; idlePollMs?: number } = {}
+  options: { signal?: AbortSignal; idlePollMs?: number; now?: () => Date } = {}
 ) {
   const environment = environmentSchema.parse(source);
   const keyring =
@@ -857,6 +904,27 @@ export async function startWorker(
     },
     abort.signal
   );
+  const emailSettings =
+    environment.MBOARD_REMINDERS === "on" ? workerEmailSettings(environment) : null;
+  let reminders: Promise<void> = Promise.resolve();
+  if (emailSettings) {
+    const captured = new DevelopmentEmailRepository(database.db);
+    reminders = startReminders({
+      repository: new ReminderRunRepository(database.db),
+      deliver: createEmailDelivery({
+        settings: emailSettings,
+        capture: (email) => captured.capture(email),
+        log: (event, details) => log(event === "email_delivered" ? "info" : "error", event, details)
+      }),
+      appBaseUrl: emailSettings.APP_BASE_URL,
+      signal: abort.signal,
+      ...(options.now ? { now: options.now } : {}),
+      log
+    });
+  } else
+    log("info", "reminders_disabled", {
+      reason: environment.MBOARD_REMINDERS === "off" ? "switched_off" : "email_not_configured"
+    });
   try {
     while (!abort.signal.aborted) {
       lastLoopAt = Date.now();
@@ -925,7 +993,7 @@ export async function startWorker(
       })
     ]);
     if (shutdownTimer) clearTimeout(shutdownTimer);
-    await heartbeat;
+    await Promise.all([heartbeat, reminders]);
     await database.pool.end();
     log("info", "worker_stopped");
   }

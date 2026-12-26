@@ -37,6 +37,7 @@ import {
   OdometerRepository,
   OperationsStatusRepository,
   OverviewReadRepository,
+  ReminderSettingsRepository,
   TelemetryRepository,
   TireRepository,
   VehicleDeletionRepository
@@ -164,3 +165,6 @@ export const guestViews = new GuestViewRepository(database.db);
 /** Milestone 11a: operational metadata; only `administration.ts` may use it. */
 export const administrationRepository = new AdministrationRepository(database.db);
 export const operationsStatusRepository = new OperationsStatusRepository(database.db);
+
+/** Milestone 12d: the signed-in user's own email reminder switches and preview facts. */
+export const reminderSettingsRepository = new ReminderSettingsRepository(database.db);

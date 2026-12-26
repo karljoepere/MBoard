@@ -6,6 +6,7 @@ import {
   attachmentService,
   galleryService,
   guestLinkService,
+  reminderSettingsRepository,
   overviewService,
   vehicleService
 } from "@/lib/server/services";
@@ -22,13 +23,14 @@ import {
 
 export default async function SettingsPage() {
   const principal = await requirePrincipal();
-  const [vehicles, overview, documents, gallery, links, twoFactor] = await Promise.all([
+  const [vehicles, overview, documents, gallery, links, twoFactor, reminders] = await Promise.all([
     vehicleService.list(principal),
     overviewService.selected(principal),
     attachmentService.usage(principal),
     galleryService.usage(principal),
     guestLinkService.list(principal),
-    twoFactorStatus(principal.userId)
+    twoFactorStatus(principal.userId),
+    reminderSettingsRepository.preferences(principal.userId)
   ]);
   return (
     <SettingsIndexPage
@@ -47,6 +49,7 @@ export default async function SettingsPage() {
         email={principal.email}
         role={roleLabel(principal.role)}
         twoFactor={twoFactor}
+        reminders={reminders}
       />
     </SettingsIndexPage>
   );

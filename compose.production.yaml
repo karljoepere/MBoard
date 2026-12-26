@@ -118,6 +118,13 @@ services:
       DATABASE_WORKER_URL: postgres://mboard_worker:${MBOARD_DB_WORKER_PASSWORD:?Generate .env.production first}@postgres:5432/mboard
       MBOARD_WEB_HEALTH_URL: http://web:3000/api/health
       HEALTHCHECKS_WORKER_URL: ${HEALTHCHECKS_WORKER_URL:-}
+      # M12d: the daily reminder email (ADR-028), with the web's own email settings. Setting
+      # MBOARD_REMINDERS=off in .env.production stops the job (docs/DEPLOYMENT.md).
+      MBOARD_REMINDERS: ${MBOARD_REMINDERS:-on}
+      APP_BASE_URL: https://${MBOARD_DOMAIN}
+      EMAIL_DELIVERY_MODE: external
+      EMAIL_FROM: ${EMAIL_FROM:-MBoard <no-reply@mboard.ee>}
+      EMAIL_PROVIDER_API_KEY: ${RESEND_API_KEY:?Generate .env.production first}
       BMW_PROVIDER: ${BMW_PROVIDER:-mock}
       BMW_PERSONAL_ENABLED: ${BMW_PERSONAL_ENABLED:-false}
       BMW_ALLOWED_OWNER_EMAIL: ${BMW_ALLOWED_OWNER_EMAIL:-}

@@ -206,7 +206,7 @@ test("Help: every guide opens, for a member and for an administrator", async ({
     await expect(target).toHaveURL(/\/settings\/help$/);
     await expect(target.getByRole("heading", { level: 1, name: "Help" })).toBeVisible();
     const guides = target.getByTestId("help-guides").locator(":scope > details");
-    await expect(guides).toHaveCount(10);
+    await expect(guides).toHaveCount(11);
     for (const guide of await guides.all()) {
       await expect(guide).not.toHaveAttribute("open", "");
       await guide.locator("summary").click();

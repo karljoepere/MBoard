@@ -34,7 +34,8 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M11b — Guest links | Merged through [PR #20](https://github.com/karljoepere/MBoard/pull/20) (feature `7aa3711`, owner follow-up `0ef1a3c`); the owner applied `0020` to `mboard_dev` | `main` `c5f675d` |
 | M12a — Go live for the owner | Merged through [PR #21](https://github.com/karljoepere/MBoard/pull/21) (feature `39ed507`), tagged `v0.12.0`, live at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5 (ADR-026 amendment); applying `0021` to `mboard_dev` is the owner's step (not verified by the agent) | `main` `6afe89f` |
 | M12b — Two-factor sign-in | Merged through [PR #22](https://github.com/karljoepere/MBoard/pull/22) (feature `c59c986`, follow-up `89e1e8d`), tagged `v0.13.0` and live; the owner applied `0022` to `mboard_dev` | `main` `5c52754` |
-| M12c — Polish, help and performance | Implemented on `feat/m12c-polish` from `5c52754` (`17a28c6` approved, owner UI test passed, follow-up `fix: M12c add buttons`); no migration; nothing deployed or tagged | Branch `feat/m12c-polish` |
+| M12c — Polish, help and performance | Merged through [PR #23](https://github.com/karljoepere/MBoard/pull/23) (feature `17a28c6`, follow-up `4716d66`), tagged `v0.14.0` and live; no migration | `main` `be661c5` |
+| M12d — Email reminders | Implemented on `feat/m12d-reminders` from `be661c5`; migration `0023` not applied to `mboard_dev`; nothing deployed or tagged | Branch `feat/m12d-reminders` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
@@ -270,6 +271,14 @@ M12c is implemented on `feat/m12c-polish` (from `5c52754`) as `feat: M12c polish
 
 Changes: `PageHeader` has no description; `formatRecentTime` in `lib/time-format.ts` ("today, 19:24"/"yesterday, 23:25") for the Overview status line; the hero without a provider chip (`heroModeLabel`, "Synthetic mock" for mock only; ADR-014 amendment); `maintenanceOdometerLine`; Fuel summary of three cards; Expenses "Add expense" (`ExpenseLauncher`) and the All-time Cost per km (`costPerKm` in `packages/domain/src/expense-statistics.ts`, `ExpenseStatisticsService` takes the odometer port; ADR-020 amendment); `GALLERY_PAGE_SIZE = 30` and `GALLERY_ALBUMS_SHOWN = 6`; My Garage `OdometerHistory` (10, then "Show all (n)"); iOS date-field CSS in `globals.css`; `mockBmwConnectionAllowed()` in `lib/server/bmw-gate.ts` (hidden in the UI and `403 mock_unavailable` when `APP_ENV=production`), `lib/bmw-presentation.ts`; "Import BMW archive (XML)"; Track Days out of `lib/navigation.ts`, its page and `placeholder-page.tsx` deleted (`/track-days` 404); `/settings/help` with `lib/help-content.ts` and `components/ui/disclosure.tsx`; `packages/domain` `"sideEffects": false`. Tests: `e2e/polish.spec.ts` (seed `e2e-m12c-<project>`, `e2e-m12c-admin-<project>`), the opt-in `e2e/performance.spec.ts` (`MBOARD_PERF=1`) with `e2e/perf-seed.ts` (`pnpm --filter @mboard/web e2e:perf-seed`, the synthetic 10× owner); TESTING "Performance baseline".
 
+## J17. Milestone 12d — Email reminders
+
+M12d is implemented on `feat/m12d-reminders` (from `be661c5`). ADR-028 has the rules, the claim, the handling of uncertain deliveries and the known limits; `docs/DEPLOYMENT.md`, "Email reminders (M12d)", has the owner's checks and the emergency stop. `docs/PROGRESS.md` has the current verification state.
+
+Map: `packages/domain/src/reminders.ts` (rules and wording, pure), `packages/db/src/reminder-repository.ts` (preferences, claims) and migration `0023`, `packages/integrations/src/email` (the shared Resend adapter and the reminder email), `apps/worker/src/reminders.ts` (the daily pass), `apps/web/lib/server/reminder-preview.ts`, `apps/web/app/api/v1/reminder-preferences`, `apps/web/components/settings/reminders-card.tsx`.
+
+`mboard_dev` is not migrated: the local app needs `0023` before Settings › Account works on this branch. Unverified: real delivery from the worker, rendering in Gmail, production.
+
 ## K. Remaining roadmap
 
 - M4: real/mock Overview and freshness presentation (merged).
@@ -288,8 +297,8 @@ Changes: `PageHeader` has no description; `formatRecentTime` in `lib/time-format
 - M11b: read-only guest links for a buyer with per-link choices, expiry, revocation and view counts (merged).
 - M12a: go live for the owner — production images and compose, Caddy/HTTPS, backups and restore tooling, the data move, the worker heartbeat, app-wide CSP, hosted personal BMW (merged, live since 21 Dec 2026; ADR-026).
 - M12b: two-factor sign-in (merged through PR #22, tagged `v0.13.0`, live; ADR-027).
-- M12c: polish from the owner's iPhone sweep, Settings › Help and a performance baseline (implemented, pending review).
-- M12d: reminder emails (maintenance approaching and due, task deadlines, BMW re-sign-in; one morning email a day; no tire-season email).
+- M12c: polish from the owner's iPhone sweep, Settings › Help and a performance baseline (merged through PR #23, tagged `v0.14.0`, live).
+- M12d: email reminders from the worker, one a day at 08:00 (implemented, pending review; ADR-028).
 - Track Days: its own milestone after M12d (route hidden and 404 since M12c).
 - M13: invite-only manual friends beta; connected friends require a separate BMW/provider/legal/privacy gate.
 

@@ -77,10 +77,20 @@ describe("worker environments (M12a)", () => {
     production: "postgres://mboard_worker:synthetic@postgres:5432/mboard"
   } as const;
 
+  /** M12d: production always needs the web's email settings for the reminders. */
+  const email = {
+    APP_BASE_URL: "https://mboard.example.invalid",
+    EMAIL_DELIVERY_MODE: "external",
+    EMAIL_FROM: "MBoard <no-reply@mboard.example.invalid>",
+    EMAIL_PROVIDER_API_KEY: "re_synthetic_key"
+  };
+
   it("treats empty optional values from compose as unset", () => {
     const parsed = environmentSchema.parse({
       APP_ENV: "production",
       DATABASE_WORKER_URL: urls.production,
+      ...email,
+      MBOARD_REMINDERS: "",
       BMW_PERSONAL_CLIENT_ID: "",
       BMW_ALLOWED_OWNER_EMAIL: "",
       BMW_ENCRYPTION_ACTIVE_VERSION: "",
@@ -94,6 +104,7 @@ describe("worker environments (M12a)", () => {
       environmentSchema.safeParse({
         APP_ENV: "production",
         DATABASE_WORKER_URL: urls.production,
+        ...email,
         ...personal,
         BMW_ENCRYPTION_KEYS: ""
       }).success
@@ -115,18 +126,50 @@ describe("worker environments (M12a)", () => {
     });
     for (const appEnv of ["development", "test", "production"] as const)
       expect(
-        environmentSchema.safeParse({ APP_ENV: appEnv, DATABASE_WORKER_URL: urls[appEnv] }).success
+        environmentSchema.safeParse({
+          APP_ENV: appEnv,
+          DATABASE_WORKER_URL: urls[appEnv],
+          ...(appEnv === "production" ? email : {})
+        }).success
       ).toBe(true);
     expect(
-      environmentSchema.safeParse({ APP_ENV: "production", DATABASE_WORKER_URL: urls.development })
-        .success
+      environmentSchema.safeParse({
+        APP_ENV: "production",
+        DATABASE_WORKER_URL: urls.development,
+        ...email
+      }).success
     ).toBe(false);
     expect(
       environmentSchema.safeParse({
         APP_ENV: "production",
-        DATABASE_WORKER_URL: "postgres://mboard_migrator:synthetic@postgres:5432/mboard"
+        DATABASE_WORKER_URL: "postgres://mboard_migrator:synthetic@postgres:5432/mboard",
+        ...email
       }).success
     ).toBe(false);
+  });
+
+  it("fails closed in production without the complete email settings (M12d)", () => {
+    const production = {
+      APP_ENV: "production",
+      DATABASE_WORKER_URL: urls.production,
+      ...email
+    };
+    const failing = (change: Record<string, string | undefined>) => {
+      const parsed = environmentSchema.safeParse({ ...production, ...change });
+      return parsed.success ? [] : parsed.error.issues.map(({ path }) => String(path[0]));
+    };
+    expect(failing({})).toEqual([]);
+    expect(environmentSchema.parse(production).MBOARD_REMINDERS).toBe("on");
+    for (const field of Object.keys(email))
+      expect(failing({ [field]: undefined }), field).toEqual([field]);
+    expect(failing({ EMAIL_DELIVERY_MODE: "capture" })).toContain("EMAIL_DELIVERY_MODE");
+    expect(failing({ APP_BASE_URL: "http://mboard.example.invalid" })).toEqual(["APP_BASE_URL"]);
+    expect(failing({ EMAIL_FROM: "MBoard" })).toEqual(["EMAIL_FROM"]);
+    expect(failing({ MBOARD_REMINDERS: "off" })).toEqual([]);
+    expect(failing({ MBOARD_REMINDERS: "sometimes" })).toEqual(["MBOARD_REMINDERS"]);
+    // The key itself is never part of the error.
+    const refused = environmentSchema.safeParse({ ...production, EMAIL_FROM: "MBoard" });
+    expect(JSON.stringify(refused.error)).not.toContain(email.EMAIL_PROVIDER_API_KEY);
   });
 
   it("allows personal BMW in development and production, never in tests", () => {
@@ -135,6 +178,7 @@ describe("worker environments (M12a)", () => {
         environmentSchema.safeParse({
           APP_ENV: appEnv,
           DATABASE_WORKER_URL: urls[appEnv],
+          ...email,
           ...personal
         }).success
       ).toBe(true);
@@ -163,6 +207,7 @@ describe("worker environments (M12a)", () => {
         const incomplete: Record<string, string> = {
           APP_ENV: appEnv,
           DATABASE_WORKER_URL: urls[appEnv],
+          ...email,
           ...personal
         };
         delete incomplete[field];
@@ -175,7 +220,8 @@ describe("worker environments (M12a)", () => {
     for (const appEnv of ["development", "test", "production"] as const) {
       const parsed = environmentSchema.parse({
         APP_ENV: appEnv,
-        DATABASE_WORKER_URL: urls[appEnv]
+        DATABASE_WORKER_URL: urls[appEnv],
+        ...(appEnv === "production" ? email : {})
       });
       expect(parsed.BMW_PERSONAL_ENABLED).toBe(false);
       expect(parsed.BMW_PROVIDER).toBe("mock");
@@ -185,7 +231,7 @@ describe("worker environments (M12a)", () => {
   });
 
   it("needs HTTPS and the web health URL for a Healthchecks ping, and a bounded version", () => {
-    const base = { APP_ENV: "production", DATABASE_WORKER_URL: urls.production };
+    const base = { APP_ENV: "production", DATABASE_WORKER_URL: urls.production, ...email };
     expect(
       environmentSchema.safeParse({
         ...base,

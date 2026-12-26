@@ -115,6 +115,8 @@ export type ExportSnapshot = {
   galleryAlbums: ExportRow[];
   /** Share links (M11b): their choices and dates, never the secret or its hash. */
   guestLinks: ExportRow[];
+  /** The email reminder switches (M12d); one row, also when nothing was changed. */
+  reminderPreferences: ExportRow[];
   bmwConnections: ExportRow[];
   bmwVehicleLinks: ExportRow[];
   telemetryLatest: ExportRow[];
@@ -473,6 +475,7 @@ export function buildExportPlan(
     })),
     "gallery-albums": snapshot.galleryAlbums,
     "guest-links": snapshot.guestLinks,
+    "reminder-preferences": snapshot.reminderPreferences,
     "bmw-connections": snapshot.bmwConnections,
     "bmw-vehicle-links": snapshot.bmwVehicleLinks,
     "telemetry-latest": snapshot.telemetryLatest

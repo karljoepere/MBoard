@@ -255,6 +255,38 @@ section "Worker heartbeat"
 seen=$(sql "select last_seen_at is not null and version = '$VERSION' from operations_status where component = 'worker'")
 check "the worker recorded its heartbeat with version $VERSION" test "$seen" = t
 
+section "Reminder emails"
+check "the worker's reminder job is on" bash -c "! grep -q reminders_disabled \"\$0\"" "$WORK/all.log"
+sql "insert into action_items (owner_id, vehicle_id, kind, title, status, priority, deadline_on, idempotency_key) values ('$owner', '$vehicle', 'task', 'Smoke reminder', 'open', 'medium', '2031-01-01', gen_random_uuid())" >/dev/null
+# One pass in the real worker container and role, with the clock at 08:00 on a future day and the
+# sender replaced by a counter: nothing leaves the stack (Resend also resolves to nowhere).
+reminder_pass() {
+  compose exec -T worker node --import tsx --input-type=module -e '
+    import { ReminderRunRepository, createDatabase } from "@mboard/db";
+    import { runReminderPass } from "./src/reminders.ts";
+    const { db, pool } = createDatabase(process.env.DATABASE_WORKER_URL);
+    const messages = [];
+    const pass = await runReminderPass({
+      repository: new ReminderRunRepository(db),
+      deliver: async (message) => void messages.push(message),
+      appBaseUrl: process.env.APP_BASE_URL,
+      now: () => new Date("2031-01-01T06:00:00Z"),
+      log: () => undefined
+    });
+    await pool.end();
+    const text = messages[0]?.email.text ?? "";
+    console.log(pass.sent, pass.failed, messages[0]?.to ?? "-", text.includes("Smoke reminder") && text.includes("/maintenance?item="));'
+}
+first=$(reminder_pass | tail -n 1)
+check "a reminder pass writes the owner's one email (got: $first)" test "$first" = "1 0 smoke-owner@example.invalid true"
+second=$(reminder_pass | tail -n 1)
+check "a second pass on the same day sends nothing (got: $second)" test "$second" = "0 0 - false"
+check "the day is recorded as sent, with one reminder" \
+  test "$(sql "select d.status, count(r.id) from reminder_digests d join reminder_records r on r.digest_id = d.id where d.digest_on = '2031-01-01' group by d.status")" = "sent|1"
+compose logs --no-color worker >"$WORK/worker.log" 2>&1
+check "no worker log line has an address, the API key or a reminder's text" \
+  bash -c "! grep -q -e 'example.invalid' -e 're_smoke' -e 'Smoke reminder' \"\$0\"" "$WORK/worker.log"
+
 section "Backup and restore drill"
 compose run --rm tools init-repository | tail -n 1
 compose run --rm tools backup | tail -n 1

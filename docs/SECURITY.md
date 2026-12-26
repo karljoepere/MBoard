@@ -137,3 +137,12 @@ ADR-025 records the decisions. Guest links are the only way into MBoard without 
 - **Recovery** without signing in: `mboard-ops reset-two-factor <email>` in the tools image, as the migration owner, one transaction for exactly one account: secret removed, flag off, every session, remembered device and pending code step removed, audit row `account.two_factor_reset`. Unknown address or no two-factor: nothing changes (exit 3/4). Output: counts only.
 - **Audit:** `account.two_factor_enabled`, `account.two_factor_disabled`, `account.two_factor_backup_codes_created`, `account.two_factor_backup_code_used`, `account.two_factor_reset` — never a code, secret or URI.
 - **Accepted limits:** a TOTP code can be reused within its validity window (about 90 s; Better Auth records no used steps); a half-finished confirmation (flag written, `verified` not) is not one transaction in the library and is repaired with the recovery command; an administrator's reset button is M13.
+
+## Milestone 12d email reminders (ADR-028)
+
+- **Content:** a reminder email holds the vehicle's model name, the names of schedules, the titles of the user's own issues and tasks, and dates or distances. It has no VIN, registration number, cost, file or token, and no images or tracking. Task titles are the user's own text, are escaped in the HTML, and pass through Resend.
+- **Links** go to app pages that need a sign-in. There is no unsubscribe token; the switches need a session.
+- **Recipient:** always the account's own verified address, read on the server. Neither the preferences nor the preview route accepts an address or an owner id. Previews are limited to 3 a day per user. Both routes check session, admission and origin.
+- **Worker email access:** the worker now holds the Resend key, with the same fail-closed production checks as the web and the same adapter. The key, recipients, links and message text are never logged; only event names and status codes are.
+- **Database:** the worker role can't read the reminder tables. It calls narrow `SECURITY DEFINER` functions that work only for the claim it holds. Row-level security is forced on all three tables.
+- **Audit:** `account.reminders_changed` for each change of a switch.

@@ -20,7 +20,19 @@ export type BackupStatus = {
   failureCode: string | null;
   backupBytes: number | null;
 };
-export type OperationsStatus = { worker: WorkerStatus; backup: BackupStatus };
+export type RemindersStatus = {
+  lastRunAt: Date | null;
+  lastSuccessAt: Date | null;
+  lastFailureAt: Date | null;
+  failureCode: string | null;
+  /** Emails sent on the day of the last run. */
+  emailsSent: number | null;
+};
+export type OperationsStatus = {
+  worker: WorkerStatus;
+  backup: BackupStatus;
+  reminders: RemindersStatus;
+};
 
 /** A worker version is shown in Administration; anything else is stored as `null`. */
 export const WORKER_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
@@ -33,6 +45,7 @@ export class OperationsStatusRepository {
     const rows = await this.db.select().from(operationsStatus);
     const worker = rows.find((row) => row.component === "worker");
     const backup = rows.find((row) => row.component === "backup");
+    const reminders = rows.find((row) => row.component === "reminders");
     return {
       worker: { lastSeenAt: worker?.lastSeenAt ?? null, version: worker?.version ?? null },
       backup: {
@@ -40,6 +53,13 @@ export class OperationsStatusRepository {
         lastFailureAt: backup?.lastFailureAt ?? null,
         failureCode: backup?.failureCode ?? null,
         backupBytes: backup?.backupBytes ?? null
+      },
+      reminders: {
+        lastRunAt: reminders?.lastSeenAt ?? null,
+        lastSuccessAt: reminders?.lastSuccessAt ?? null,
+        lastFailureAt: reminders?.lastFailureAt ?? null,
+        failureCode: reminders?.failureCode ?? null,
+        emailsSent: reminders?.emailsSent ?? null
       }
     };
   }

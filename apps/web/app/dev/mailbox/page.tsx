@@ -30,8 +30,8 @@ export default async function DevelopmentMailboxPage({
           <div>
             <h1 className="text-2xl font-bold">Local email capture</h1>
             <p className="mt-2 text-sm text-muted">
-              Development-only verification and password-reset links. These links contain secrets;
-              do not share them.
+              Development-only copies of the emails MBoard would send. Verification and
+              password-reset links contain secrets; do not share them.
             </p>
           </div>
         </CardHeader>
@@ -45,11 +45,16 @@ export default async function DevelopmentMailboxPage({
               <article key={email.id} className="rounded-xl border border-border p-4">
                 <p className="font-semibold">{email.subject}</p>
                 <p className="mt-1 text-sm text-muted">To: {email.recipient}</p>
+                {email.purpose.startsWith("reminder") && email.bodyText ? (
+                  <pre className="mt-3 whitespace-pre-wrap break-words font-sans text-sm">
+                    {email.bodyText}
+                  </pre>
+                ) : null}
                 <a
                   className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-accent underline"
                   href={email.actionUrl}
                 >
-                  Open secure action
+                  {email.purpose.startsWith("reminder") ? "Open settings" : "Open secure action"}
                 </a>
               </article>
             ))

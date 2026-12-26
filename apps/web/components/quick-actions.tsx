@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  Camera,
-  CircleDollarSign,
-  ClipboardPlus,
-  Fuel,
-  Gauge,
-  ListTodo,
-  Repeat2
-} from "lucide-react";
+import { Camera, CircleDollarSign, Fuel, Gauge, ListTodo, Repeat2, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -33,7 +25,7 @@ import {
 
 const recordActions = [
   {
-    icon: ClipboardPlus,
+    icon: Wrench,
     kind: "maintenance",
     label: "Log maintenance",
     detail: "Completed work, schedules and cost"

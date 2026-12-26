@@ -1,6 +1,6 @@
 # Development progress
 
-Last status update: 2026-12-26. M0–M12b are merged (M12b through PR #22, `5c52754`, tagged `v0.13.0` and live); MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5. M12c — Polish, help and performance (the owner's iPhone sweep of 22–26 Dec 2026): in progress on `feat/m12c-polish`, no migration. M12d (reminder emails) and Track Days follow.
+Last status update: 2026-12-26. M0–M12c are merged (M12c through PR #23, `be661c5`, tagged `v0.14.0` and live); MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5. M12d — Email reminders is implemented on `feat/m12d-reminders` with migration `0023` (not applied to `mboard_dev` until it is reviewed) and awaits review. Track Days, the code and security review and M13 follow.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -25,10 +25,18 @@ Last status update: 2026-12-26. M0–M12b are merged (M12b through PR #22, `5c52
 - [x] 11b Guest links (ADR-025) — merged through PR #20 (`c5f675d`); `0020` applied to `mboard_dev` by the owner.
 - [x] 12a Go live for the owner (ADR-026) — merged through PR #21 (`6afe89f`), tagged `v0.12.0`, live since 21 Dec 2026 (netcup VPS 500 G12.5; ADR-026 amendment). Owner-verified: HTTPS certificate, `www` redirect, Resend (password reset), restic backups to B2, a restore drill on the PC from a production backup, both Healthchecks, the iPhone home-screen app, BMW re-authorization in production (REST snapshot and stream subscribed). Open: live values after a real drive, HSTS (from 24 Dec 2026).
 - [x] 12b Two-factor sign-in (ADR-027) — merged through PR #22 (`5c52754`), tagged `v0.13.0`, live.
-- [ ] 12c Polish, help and performance (the owner's iPhone sweep) — in progress on `feat/m12c-polish`.
-- [ ] 12d Reminder emails.
+- [x] 12c Polish, help and performance (the owner's iPhone sweep) — merged through PR #23 (`be661c5`), tagged `v0.14.0`, live.
+- [ ] 12d Email reminders (ADR-028) — implemented on `feat/m12d-reminders`, pending review; migration `0023` not applied to `mboard_dev`.
 - [ ] Track Days (separate milestone, after 12d).
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-26 / Milestone 12d — Email reminders (branch `feat/m12d-reminders`)
+
+- Baseline checkpoint: `main` at `be661c5` (merge of PR #23, M12c, tag `v0.14.0`, live) with a clean tree; created `feat/m12d-reminders`. Scope: the owner's M12d prompt (decisions of 21 and 26 Dec 2026): one reminder email per user and day at 08:00 Europe/Tallinn from the worker, Settings › Account "Email reminders" with a preview, migration `0023`, an Administration › Health row and the icon tidy-up. Not in scope: push, SMS, BMW CBS or factory service data, tire-season emails, Track Days, any change to how due status is calculated. `mboard_dev` is not migrated; production, Resend and BMW are never contacted.
+- Design checkpoint: Resend's public documentation confirms that a repeated request with the same idempotency key within 24 hours is not sent again, and that a changed body with a used key answers `409 invalid_idempotent_request`. An uncertain delivery is therefore retried only on the same day with the same key (ADR-028).
+- Application checkpoint: migration `0023_m12d_reminders` (generated and reviewed by hand, applied only to `mboard_test`), the reminder rules in `packages/domain`, the claim functions and repositories, the shared email package, the worker's daily pass, the preferences and preview routes, the Settings card, the Health row, the icons, the Help guide, compose and smoke configuration, tests and docs (ADR-028).
+- Verification checkpoint (2026-12-26, mains power, no dev server): `pnpm format:check`, `pnpm lint` (zero warnings), `pnpm typecheck`, `git diff --check` and `pnpm build` clean; `pnpm test:unit` 91 files, 919 tests; `pnpm test:integration` 21 files, 289 tests with every upgrade check up to 0022 → 0023; `pnpm test:e2e` against the production build 240 passed, 11 skipped by project; the production stack smoke test with locally built images 73 checks (5 for reminders). Corrected on the way, all in tests: fixtures without required columns (integration and smoke), older expectations of migration `0022`, ten Help guides and the card order in Settings, and a mailbox count that included the sign-up email. `scripts/deploy.test.ts` failed once while lint, typecheck and the unit suite ran at the same time; it passed alone and in the next full run.
+- Not verified: real Resend delivery from the worker, rendering in Gmail, production. `mboard_dev` is not migrated.
 
 ## Session log — 2026-12-26 / Milestone 12c — Polish, help and performance (branch `feat/m12c-polish`)
 

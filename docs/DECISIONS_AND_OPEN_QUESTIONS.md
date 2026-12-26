@@ -129,6 +129,21 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 12d decisions (owner-approved, 21 and 26 Dec 2026; ADR-028)
+
+- One reminder email per user and day at 08:00 Europe/Tallinn, only when there is something to say, grouped by vehicle.
+- Maintenance: once when coming up (the app's 1,000 km or 30 days), once when due. Issues and tasks: 7 days before and on the day. BMW: when it needs a sign-in, and once more after 3 days.
+- Three switches in Settings › Account, on by default; what was missed while off isn't sent later. Own, active vehicles only.
+- Every page-level "Add …" button has the plus icon and "Log maintenance" the wrench.
+
+### Implementation interpretations (agent, pending review)
+
+- An uncertain delivery is repeated only the same day with the same idempotency key, and never on another day. A reminder can therefore be lost in a rare double failure, rather than sent twice.
+- Tasks in progress count as open for deadline reminders.
+- A deadline that passed without its "due" email gets it once, worded in the past.
+- Turning a type off and on again before the next 08:00 changes nothing.
+- `MBOARD_REMINDERS=off` was added as an optional emergency stop.
+
 ## Milestone 12c decisions (owner-approved, 26 Dec 2026; the owner's iPhone sweep of 22–26 Dec 2026)
 
 - M12c is polish, help and performance; email reminders move to M12d, and Track Days follows as its own milestone. No migration, no new dependency, no data-model change.

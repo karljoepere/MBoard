@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { administrationOverview } from "@/lib/server/administration";
 import { database } from "@/lib/server/database";
 import { requirePrincipal } from "@/lib/server/session";
+import { remindersStatusLine } from "@/lib/reminders-presentation";
 import {
   backupStatusLine,
   formatDiskSpace,
@@ -39,6 +40,9 @@ export default async function AdministrationPage() {
   const worker = health.worker
     ? workerStatusLine(health.worker.lastSeenAt, new Date())
     : { text: "Status unavailable", tone: "danger" as const };
+  const reminders = health.reminders
+    ? remindersStatusLine(health.reminders, new Date())
+    : { text: "Status unavailable", tone: "danger" as const };
   const healthRows: Array<{
     label: string;
     value: string;
@@ -65,7 +69,8 @@ export default async function AdministrationPage() {
       value: worker.text,
       detail: health.worker?.version ? `Version ${health.worker.version}` : null,
       tone: worker.tone
-    }
+    },
+    { label: "Reminder emails", value: reminders.text, tone: reminders.tone }
   ];
   return (
     <SettingsSectionPage current="admin" role={principal.role}>

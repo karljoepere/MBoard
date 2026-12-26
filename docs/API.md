@@ -250,3 +250,12 @@ ADR-027. Better Auth's `twoFactor` plugin under `/api/auth/two-factor/*` (not `/
 - A password change (`/change-password`) or reset (`/reset-password`) also forgets every remembered device.
 
 Settings › Account receives only `{ enabled, backupCodesRemaining }`, computed on the server (`lib/server/two-factor-status.ts`); no route returns existing backup codes.
+
+## Email reminders (Milestone 12d)
+
+Signed-in and admitted users only, own settings only; `Cache-Control: private, no-store`. Mutations check the origin.
+
+- `GET /api/v1/reminder-preferences` → `{ data: { maintenance, deadlines, bmw } }` (booleans; all `true` when never changed).
+- `PATCH /api/v1/reminder-preferences` with one or more of the three booleans → the saved preferences. Unknown fields are refused with `400`.
+- `POST /api/v1/reminder-preferences/preview` (no body) → `{ data: { empty } }` after sending today's digest to the user's own address; `empty` is true when there is nothing to remind about. `429 preview_limit` after 3 in one Tallinn day, `502 delivery_failed` when the email could not be sent.
+- `GET /api/v1/admin/overview`: `health.reminders` has `lastRunAt`, `lastSuccessAt`, `lastFailureAt` and `emailsSent`.

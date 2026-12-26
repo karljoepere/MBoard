@@ -245,3 +245,16 @@ Additive; changes no existing row. Reviewed on the pushed SHA before the owner a
 - `users` is a checksum table of the backup report, so a backup taken on `0021` and restored compares its own report before migrating; `0022` then only adds the column (false) and the empty table.
 - `purge-after-transfer` also deletes every `two_factors` row and sets every flag to false; `mboard-ops reset-two-factor <email>` does the same for one account (with its sessions and plugin `verifications` rows).
 - Guarded upgrade check `0021 → current`: existing rows (users, accounts, sessions, a vehicle), tables, columns, policies and grants unchanged; every account off with no secret; the column NOT NULL DEFAULT false; `two_factors` without RLS, web-only grants, worker unable to read; one row per user; negative counts refused; cascade on user delete. The M12a check now verifies `0020 → 0021` only.
+
+## Milestone 12d physical additions (migration `0023_m12d_reminders`)
+
+Additive; changes no existing row, policy or grant. Reviewed on the pushed SHA before the owner applies it to `mboard_dev` (production gets it from `scripts/deploy.sh`, after the deploy's backup). Design: ADR-028.
+
+- **`reminder_preferences`** — one row per user who changed a switch: `owner_id` PK, `maintenance`, `deadlines`, `bmw` (boolean NOT NULL DEFAULT true), each with a `*_changed_at`. No row means all on.
+- **`reminder_digests`** — one row per user and day: `digest_on` (Tallinn date), `status` (`claimed`, `sent`, `failed`, `uncertain`, `nothing`), `attempts` (1–6), `claim_token`, `claim_expires_at`, `delivery_key`, `next_attempt_at`, a bounded `failure_code`. UNIQUE (`owner_id`, `digest_on`). No recipient and no message text.
+- **`reminder_records`** — what was sent: kind, subject id, cycle key, vehicle and day. UNIQUE on owner, kind, subject and cycle key. A record without `digest_id` was never emailed: it marks what was triggered while its type was off.
+- **`operations_status`** accepts the component `reminders` and has `emails_sent` (last run).
+- **`development_emails.body_text`** (nullable) — the plain text of a captured email, development and test only.
+- **RLS** enabled and forced on the three reminder tables, with the owner policy. Web: SELECT, INSERT and UPDATE on preferences; SELECT on records and INSERT without `digest_id`; EXECUTE on `reminder_facts()`. Worker: EXECUTE on `claim_reminder_digest`, `record_reminder_digest`, `finish_reminder_digest` and `record_reminder_run` (`SECURITY DEFINER`, hardened as in `0019`), and INSERT on `development_emails`. PUBLIC: nothing.
+- **`delete_archived_vehicle`** also deletes the vehicle's reminder records.
+- Export: preferences yes (`data/reminder-preferences.json`); digests and records no.

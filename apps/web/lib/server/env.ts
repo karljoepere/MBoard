@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 
 import { resolveStorageDirectory } from "@mboard/integrations";
+import { emailSettingsIssues, isLoopbackUrl } from "@mboard/integrations/email";
 import { z } from "zod";
 
 /** `true` for an IPv4/IPv6 address with an optional prefix length within its family. */
@@ -23,15 +24,6 @@ export function trustedProxyList(value: string | undefined): string[] {
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean);
-}
-
-/** `Name <address>` or a bare address, as Resend accepts it. */
-const SENDER_PATTERN =
-  /^(?:[^<>\r\n]{1,64} <[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)$/;
-
-function isLoopbackUrl(value: string): boolean {
-  const hostname = new URL(value).hostname;
-  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
 }
 
 const serverEnvironmentSchema = z
@@ -87,16 +79,15 @@ const serverEnvironmentSchema = z
     MBOARD_TEST_TWO_FACTOR_RATE_LIMIT_MAX: z.string().trim().optional()
   })
   .superRefine((value, context) => {
-    if (value.EMAIL_DELIVERY_MODE === "capture") {
-      for (const field of ["APP_BASE_URL", "BETTER_AUTH_URL"] as const) {
-        if (!isLoopbackUrl(value[field])) {
-          context.addIssue({
-            code: "custom",
-            message: "Captured authentication links require a loopback-only URL.",
-            path: [field]
-          });
-        }
-      }
+    // Shared with the worker (M12d): delivery mode, provider key, sender and APP_BASE_URL.
+    for (const { path, message } of emailSettingsIssues(value))
+      context.addIssue({ code: "custom", message, path: [path] });
+    if (value.EMAIL_DELIVERY_MODE === "capture" && !isLoopbackUrl(value.BETTER_AUTH_URL)) {
+      context.addIssue({
+        code: "custom",
+        message: "Captured authentication links require a loopback-only URL.",
+        path: ["BETTER_AUTH_URL"]
+      });
     }
     if (value.MBOARD_TEST_ATTACHMENT_QUOTA_BYTES !== undefined && value.APP_ENV !== "test") {
       context.addIssue({
@@ -191,39 +182,11 @@ const serverEnvironmentSchema = z
       }
     }
     if (value.APP_ENV === "production") {
-      if (value.EMAIL_DELIVERY_MODE !== "external") {
-        context.addIssue({
-          code: "custom",
-          message: "Production cannot use local email capture.",
-          path: ["EMAIL_DELIVERY_MODE"]
-        });
-      }
-      if (!value.EMAIL_PROVIDER_API_KEY) {
-        context.addIssue({
-          code: "custom",
-          message: "Production requires an external email provider credential.",
-          path: ["EMAIL_PROVIDER_API_KEY"]
-        });
-      }
-      if (!value.APP_BASE_URL.startsWith("https://")) {
-        context.addIssue({
-          code: "custom",
-          message: "Production APP_BASE_URL must use HTTPS.",
-          path: ["APP_BASE_URL"]
-        });
-      }
       if (!value.BETTER_AUTH_URL.startsWith("https://")) {
         context.addIssue({
           code: "custom",
           message: "Production BETTER_AUTH_URL must use HTTPS.",
           path: ["BETTER_AUTH_URL"]
-        });
-      }
-      if (!SENDER_PATTERN.test(value.EMAIL_FROM)) {
-        context.addIssue({
-          code: "custom",
-          message: 'Production EMAIL_FROM must be "Name <address>" or an address.',
-          path: ["EMAIL_FROM"]
         });
       }
       // M12a: the only way in is the reverse proxy, so the client IP comes from it (rate limits).

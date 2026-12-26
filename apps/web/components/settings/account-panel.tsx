@@ -1,25 +1,29 @@
 "use client";
 
+import type { ReminderPreferences } from "@mboard/domain";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { SessionManager } from "@/components/session-manager";
 import { ChangePasswordDialog } from "@/components/settings/change-password-dialog";
+import { RemindersCard } from "@/components/settings/reminders-card";
 import { TwoFactorCard, type TwoFactorCardStatus } from "@/components/settings/two-factor-card";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 
 /**
- * Settings › Account: who is signed in, the password, two-factor sign-in (M12b) and the active
- * sessions.
+ * Settings › Account: who is signed in, the password, two-factor sign-in (M12b), the email
+ * reminders (M12d) and the active sessions.
  */
 export function AccountPanel({
   email,
   role,
-  twoFactor
+  twoFactor,
+  reminders
 }: {
   email: string;
   role: string;
   twoFactor: TwoFactorCardStatus;
+  reminders: ReminderPreferences;
 }) {
   const router = useRouter();
   // Remounting the list after a password or two-factor change reloads it with the new current
@@ -63,6 +67,7 @@ export function AccountPanel({
         status={twoFactor}
         onSessionsChanged={() => setSessionListVersion((version) => version + 1)}
       />
+      <RemindersCard initial={reminders} />
       <Card aria-labelledby="sessions-heading">
         <CardHeader className="pb-3">
           <h2 id="sessions-heading" className="text-lg font-semibold">

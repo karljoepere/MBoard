@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { Plus, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -127,6 +127,21 @@ export function Launcher({
   );
 }
 
+/**
+ * The label of an "Add …" trigger. A page's own add button (default size, no draft) carries the
+ * Plus icon (M12c follow-up, M12d); edit buttons and small in-record adds stay plain text.
+ */
+export function AddLabel({ label, pageLevel }: { label: string; pageLevel: boolean }) {
+  if (!pageLevel) return label;
+  return (
+    <>
+      <Plus className="size-4" aria-hidden="true" />
+      {label}
+    </>
+  );
+}
+
+/** "Log maintenance" has the Maintenance navigation item's wrench (M12d). */
 export function LogMaintenanceLauncher({
   context,
   label = "Log maintenance",
@@ -140,7 +155,12 @@ export function LogMaintenanceLauncher({
 }) {
   return (
     <Launcher
-      label={label}
+      label={
+        <>
+          <Wrench className="size-4" aria-hidden="true" />
+          {label}
+        </>
+      }
       {...(variant ? { variant } : {})}
       {...(className ? { className } : {})}
       title="Log maintenance"
@@ -212,21 +232,9 @@ export function ExpenseLauncher({
   size?: "sm" | "default";
   className?: string;
 }) {
-  // M12c follow-up: the page-level add button (History, Expenses) carries the Plus icon like
-  // "Add refuel"; edit buttons and the in-record adds (which start from a draft) keep plain text.
-  const pageLevelAdd = !initial && size !== "sm";
   return (
     <Launcher
-      label={
-        pageLevelAdd ? (
-          <>
-            <Plus className="size-4" aria-hidden="true" />
-            {label}
-          </>
-        ) : (
-          label
-        )
-      }
+      label={<AddLabel label={label} pageLevel={!initial && size !== "sm"} />}
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
       {...(className ? { className } : {})}
@@ -265,7 +273,7 @@ export function ActionItemLauncher({
 }) {
   return (
     <Launcher
-      label={label}
+      label={<AddLabel label={label} pageLevel={!initial && size !== "sm"} />}
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
       title={initial ? "Edit action item" : "Add action item"}
@@ -304,7 +312,7 @@ export function ScheduleLauncher({
 }) {
   return (
     <Launcher
-      label={label}
+      label={<AddLabel label={label} pageLevel={!existing && size !== "sm"} />}
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
       {...(className ? { className } : {})}

@@ -1,7 +1,6 @@
 "use client";
 
 import { FUEL_CHAINS, type FuelChain } from "@mboard/domain";
-import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
@@ -14,7 +13,7 @@ import {
   MutationStatus,
   type MutationState
 } from "@/components/maintenance/form-dialog";
-import { Launcher } from "@/components/maintenance/launchers";
+import { AddLabel, Launcher } from "@/components/maintenance/launchers";
 import { Button } from "@/components/ui/button";
 import type { RefuelDraft, StationOption } from "@/lib/client/fuel-forms";
 import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
@@ -35,12 +34,7 @@ export function AddRefuelLauncher({
 }) {
   return (
     <Launcher
-      label={
-        <>
-          <Plus className="size-4" aria-hidden="true" />
-          Add refuel
-        </>
-      }
+      label={<AddLabel label="Add refuel" pageLevel />}
       {...(className ? { className } : {})}
       title="Add refuel"
       description={ADD_DESCRIPTION}

@@ -153,10 +153,11 @@ test("turn on, sign in with a code, a backup code and a remembered device, then 
   await signIn(page, email);
   await openPage(page, "/settings/account");
 
-  // Between Profile and Active sessions.
+  // After Profile, before Email reminders (M12d) and Active sessions.
   const headings = await page.getByRole("heading", { level: 2 }).allTextContents();
   expect(headings.indexOf("Two-factor sign-in")).toBe(headings.indexOf("Profile") + 1);
-  expect(headings.indexOf("Active sessions")).toBe(headings.indexOf("Two-factor sign-in") + 1);
+  expect(headings.indexOf("Email reminders")).toBe(headings.indexOf("Two-factor sign-in") + 1);
+  expect(headings.indexOf("Active sessions")).toBe(headings.indexOf("Email reminders") + 1);
   const card = page.locator('[aria-labelledby="two-factor-heading"]');
   await expect(card.getByText("Ask for a code from your phone when you sign in.")).toBeVisible();
 

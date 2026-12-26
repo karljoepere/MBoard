@@ -28,6 +28,7 @@ export function accountEmail(
     | "m10a"
     | "m10b"
     | "m10b-other"
+    | "m12d"
     | "m11a"
     | "m11a-admin"
     | "m11a-idle"
@@ -308,6 +309,22 @@ export async function expectFlowingColumns(cards: Locator, columns: number): Pro
       expect(space, "space above a card").toBeGreaterThanOrEqual(-1);
       expect(space, "space above a card").toBeLessThanOrEqual(gap + 1);
     }
+  }
+}
+
+/**
+ * M12d §8: every page-level "Add …" button carries the Plus icon, Log maintenance the wrench of
+ * the Maintenance navigation item. One icon each, hidden from assistive technology.
+ */
+export async function expectActionIcons(
+  page: Page,
+  icons: Readonly<Record<string, "plus" | "wrench">>
+) {
+  const row = page.getByTestId("page-actions");
+  for (const [name, icon] of Object.entries(icons)) {
+    const button = row.getByRole("button", { name, exact: true });
+    await expect(button.locator("svg"), name).toHaveCount(1);
+    await expect(button.locator(`svg.lucide-${icon}`), name).toHaveAttribute("aria-hidden", "true");
   }
 }
 

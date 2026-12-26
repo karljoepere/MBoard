@@ -198,8 +198,8 @@ describe("restore checks and the initial transfer (M12a)", () => {
       const second = await databaseReport(client);
       expect(second).toEqual(first);
       expect(first.latestMigration).toBe(newestShippedMigration());
-      expect(first.expectedMigration).toBe("0022_m12b_two_factor");
-      expect(first.tables.operations_status).toBe(2);
+      expect(first.expectedMigration).toBe("0023_m12d_reminders");
+      expect(first.tables.operations_status).toBe(3);
       expect(first.tables.users).toBeGreaterThanOrEqual(2);
       expect(Object.keys(first.checksums)).toContain("vehicles");
       for (const checksum of Object.values(first.checksums))

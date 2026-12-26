@@ -20,6 +20,7 @@ import {
   modifications,
   odometerReadings,
   refuels,
+  reminderRecords,
   selectedVehiclePreferences,
   serviceEventAttachments,
   serviceEvents,
@@ -300,6 +301,13 @@ export async function createFullVehicle(
     createdByUserId: ownerId
   });
   await db.insert(guestLinkAlbums).values({ ...scope, guestLinkId, albumId });
+  await db.insert(reminderRecords).values({
+    ...scope,
+    kind: "deadline_due",
+    subjectId: randomUUID(),
+    cycleKey: "on:2026-02-04",
+    recordedOn: "2026-02-04"
+  });
   if (input.selected)
     await db.insert(selectedVehiclePreferences).values({ ownerId, vehicleId }).onConflictDoUpdate({
       target: selectedVehiclePreferences.ownerId,

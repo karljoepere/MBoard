@@ -162,6 +162,13 @@
       "when": 1797867855791,
       "tag": "0022_m12b_two_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798312801210,
+      "tag": "0023_m12d_reminders",
+      "breakpoints": true
     }
   ]
 }
