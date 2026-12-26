@@ -100,6 +100,31 @@ a {
   summary {
     cursor: pointer;
   }
+
+  /*
+   * M12c (owner's iPhone sweep): iOS Safari gives date and time inputs an intrinsic minimum width
+   * and centres their value, so a full-width field overflowed a 390 px screen. Every engine may
+   * shrink them; only iOS (the one that supports -webkit-touch-callout) also drops the native
+   * appearance, which is what keeps its minimum width, and aligns the value left.
+   */
+  input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"]) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  @supports (-webkit-touch-callout: none) {
+    input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"]) {
+      -webkit-appearance: none;
+      appearance: none;
+    }
+    input:is(
+        [type="date"],
+        [type="datetime-local"],
+        [type="time"],
+        [type="month"]
+      )::-webkit-date-and-time-value {
+      text-align: left;
+    }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

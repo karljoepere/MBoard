@@ -129,6 +129,40 @@ Recorded during the M4 review; not implemented and not scheduled. Each needs its
 - **Fuel page.** Route `/fuel-consumption` and nav item kept, title "Fuel"; year filter, summary, top 3 stations, monthly spending and price-per-refuel charts only when meaningful, list with "Show more", station rename.
 - **Owner review decisions (5 Dec 2026):** the navigation label is "Fuel" (route unchanged); Recharts is approved (it is in the AGENTS.md stack); the monthly chart keeps a continuous time axis, but months without refuels get no bar and no €0 value and are omitted from "Show as table"; each refuel row's Delete (and Edit) button has a unique accessible name (the shared confirm dialog gained `triggerAccessibleName`).
 
+## Milestone 12c decisions (owner-approved, 26 Dec 2026; the owner's iPhone sweep of 22–26 Dec 2026)
+
+- M12c is polish, help and performance; email reminders move to M12d, and Track Days follows as its own milestone. No migration, no new dependency, no data-model change.
+- App pages lose the description line under the title; sign-in, reset and invitation pages keep theirs.
+- Overview: "today, HH:MM"/"yesterday, HH:MM" in the status line; no provider chip in the hero; "Synthetic mock" stays visible for mock vehicles (ADR-014 amendment).
+- Expenses gets "Add expense" (reusing the existing dialog and API) and the All-time Cost per km; ADR-020 amended (owner's finding, 26 Dec 2026).
+- Gallery shows 6 albums, then "Show all albums (n)"; 30 photos a page. My Garage shows 10 odometer readings, then "Show all (n)".
+- The mock BMW connection is hidden in production; Track Days is hidden and `/track-days` is a 404; Settings › Help with ten static guides.
+- A new database index needs a migration: the performance work stops and reports instead of adding one.
+
+### Implementation interpretations (agent, pending review)
+
+- **Fuel summary:** the Refuels card is removed and its count becomes Total spent's sub-line ("3 refuels"); three cards, Total spent spanning both columns on phones. A lone count was the weakest card and made the phone grid end with a single tile.
+- **Cost per km precision:** the odometer at purchase (`vehicles.acquisition_km`) has no precision column, so it counts as exact; "≈" comes from the latest reading or an approximate amount. Marking the purchase odometer approximate would need a migration (not done).
+- **Mock connection in production:** besides hiding the button, `POST /api/v1/bmw/connections` with `mode: "mock"` answers `403 mock_unavailable` when `APP_ENV=production`, so the hidden action can't be reached by hand. Existing mock connections can still be disconnected.
+- **Track Days route:** the page file and the unused placeholder component are deleted rather than kept behind a flag, so `/track-days` falls to the app's normal not-found page (like `/diagnostics`). The milestone adds its route back.
+- **Help disclosure:** native `<details>/<summary>` in a small shared `Disclosure` component (also used by the guest page's groups) instead of a new widget.
+- **Bundle size:** `packages/domain` is marked `"sideEffects": false` (no module runs code at import), cutting about 41 KB gzip from every dashboard page (TESTING "Performance baseline").
+- **Wording sweep:** developer words ("deterministic", "honest", "explicit", internal state names) were replaced in user-facing text; the list is in the M12c report and PROGRESS.
+
+### Open (owner decision)
+
+- **Caching private files:** gallery thumbnails stay `private, no-store`. `private, no-cache` with an `ETag` would keep every request authorized and save the bytes with `304`, but leaves private photos in the browser's disk cache after sign-out. A long `max-age` is ruled out (a cached file would outlive deletion, revocation and sign-out). See TESTING "Performance baseline".
+
+### Future ideas (recorded from the sweep; not requirements, not scheduled)
+
+- A light theme.
+- Estonian as a second language.
+- Kilometres per month and per year.
+- "At your pace" due dates for distance schedules (a date estimated from the owner's own driving).
+- Tire cost per 1,000 km.
+- A 12 V battery voltage trend.
+- Fuel consumption (needs full-tank and odometer fields; ADR-019 deferred list).
+
 ## Milestone 12b decisions (owner-approved, 21 Dec 2026; ADR-027)
 
 - **Split:** 12b = two-factor sign-in only; **12c** = email reminders, performance checks and the owner pilot's findings.

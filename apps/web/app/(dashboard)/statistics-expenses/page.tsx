@@ -1,15 +1,17 @@
 import { expenseCategoryLabel, type ExpensesPageView } from "@mboard/domain";
-import { CalendarRange, ChartNoAxesCombined, ReceiptText, Wallet } from "lucide-react";
+import { CalendarRange, ChartNoAxesCombined, Gauge, ReceiptText, Wallet } from "lucide-react";
 import Link from "next/link";
 
 import { CostOfOwnershipCard } from "@/components/expenses/cost-of-ownership-card";
 import { YearlyTotalsChart, type YearBar } from "@/components/expenses/yearly-totals-chart";
+import { ExpenseLauncher } from "@/components/maintenance/launchers";
 import { MetricCard } from "@/components/metric-card";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { YearFilter } from "@/components/year-filter";
 import {
   categoryHref,
+  costPerKmPresentation,
   expenseHref,
   expenseTitle,
   expensesHref,
@@ -21,29 +23,47 @@ import {
   yearToDateLine
 } from "@/lib/expense-presentation";
 import { SPENDING_COLOUR } from "@/lib/fuel-presentation";
+import { eventChoices } from "@/lib/maintenance-context";
 import { formatDateRange } from "@/lib/maintenance-presentation";
+import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { parseYear } from "@/lib/server/fuel-validation";
 import { requirePrincipal } from "@/lib/server/session";
-import { expenseStatisticsService, vehicleService } from "@/lib/server/services";
+import {
+  expenseStatisticsService,
+  maintenanceService,
+  modificationService,
+  tireService,
+  vehicleService
+} from "@/lib/server/services";
 
 const TITLE = "Expenses";
-const DESCRIPTION =
-  "What you have recorded spending on this car, refuels included. The purchase price is not a running cost.";
-
+/**
+ * Total spent, Average per month and the count; All time adds Cost per km (M12c), so the four
+ * cards form a 2 × 2 grid on phones and one row from `lg`. A year view keeps three cards with
+ * Total spent across the phone row.
+ */
 function Summary({ view }: { view: ExpensesPageView }) {
   const { total, averagePerMonth, comparison } = view;
   const totalLines = [
     comparison ? yearToDateLine(comparison) : null,
     unknownAmountsLine(total.unknownCount)
   ].filter((line): line is string => line !== null);
+  const perKm = view.costPerKm ? costPerKmPresentation(view.costPerKm) : null;
   return (
-    <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3" data-testid="expenses-summary">
+    <div
+      className={
+        perKm
+          ? "mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4"
+          : "mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3"
+      }
+      data-testid="expenses-summary"
+    >
       <MetricCard
         icon={Wallet}
         label="Total spent"
         value={formatAmountSummary(total)}
         sublines={totalLines}
-        className="col-span-2 lg:col-span-1"
+        className={perKm ? "" : "col-span-2 lg:col-span-1"}
         testId="expenses-total"
       />
       <MetricCard
@@ -56,6 +76,15 @@ function Summary({ view }: { view: ExpensesPageView }) {
         }
         testId="expenses-average"
       />
+      {perKm ? (
+        <MetricCard
+          icon={Gauge}
+          label="Cost per km"
+          value={perKm.value}
+          sublines={[perKm.subline]}
+          testId="expenses-cost-per-km"
+        />
+      ) : null}
       <MetricCard
         icon={ReceiptText}
         label="Expenses"
@@ -172,7 +201,7 @@ export default async function ExpensesPage({
   if (!vehicle)
     return (
       <>
-        <PageHeader title={TITLE} description={DESCRIPTION} icon={ChartNoAxesCombined} />
+        <PageHeader title={TITLE} icon={ChartNoAxesCombined} />
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
@@ -187,13 +216,35 @@ export default async function ExpensesPage({
 
   // An unknown or malformed year falls back to All time.
   const year = parseYear(typeof params.year === "string" ? params.year : null) ?? null;
-  const view = await expenseStatisticsService.view(principal, vehicle.id, year);
+  const [view, events, tireSets, modifications] = await Promise.all([
+    expenseStatisticsService.view(principal, vehicle.id, year),
+    maintenanceService.events(principal, vehicle.id),
+    tireService.tireSetChoices(principal, vehicle.id),
+    modificationService.choices(principal, vehicle.id)
+  ]);
   if (!view) return null;
   const years = yearBars(view);
+  // Expenses link only to the owner's own events (previous owners' work carries no costs).
+  const choices = eventChoices(events.filter((event) => event.ownershipScope === "owner"));
 
   return (
     <>
-      <PageHeader title={TITLE} description={DESCRIPTION} icon={ChartNoAxesCombined} />
+      <PageHeader title={TITLE} icon={ChartNoAxesCombined} />
+      {/*
+       * M12c (owner's finding, 26 Dec 2026; ADR-020 amendment): the existing expense dialog and
+       * API, as on History. Saving refreshes the page, so every figure is derived again. Fuel is
+       * not offered (refuels are added on the Fuel page).
+       */}
+      <div data-testid="page-actions" className={pageActionRowClassName}>
+        <ExpenseLauncher
+          vehicleId={vehicle.id}
+          today={view.today}
+          events={choices}
+          tireSets={tireSets}
+          modifications={modifications}
+          className={`col-span-2 ${pageActionButtonClassName}`}
+        />
+      </div>
       {view.years.length === 0 ? (
         <Card data-testid="expenses-empty">
           <CardContent className="p-5 text-sm text-muted">No expenses yet.</CardContent>

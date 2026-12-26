@@ -7,10 +7,10 @@ import { LogMaintenanceLauncher, ScheduleLauncher } from "@/components/maintenan
 import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { ScheduleActions } from "@/components/maintenance/schedule-actions";
 import { DueProgress, DueStatusBadge } from "@/components/maintenance/schedule-status";
+import { StampedText } from "@/components/measurement-time";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { attachmentPanel, filesDeletedWith } from "@/lib/attachment-context";
-import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import {
   actionItemDraft,
   eventChoices,
@@ -20,13 +20,12 @@ import {
 import {
   dueDetailLines,
   eventChoiceLabel,
-  formatKm,
   intervalText,
-  lastPerformedText
+  lastPerformedText,
+  maintenanceOdometerLine
 } from "@/lib/maintenance-presentation";
 import { requirePrincipal } from "@/lib/server/session";
 import { attachmentService, maintenanceService, vehicleService } from "@/lib/server/services";
-import { formatAbsoluteTime } from "@/lib/time-format";
 
 function ScheduleCard({
   view,
@@ -85,11 +84,7 @@ export default async function MaintenancePage() {
   if (!vehicle)
     return (
       <>
-        <PageHeader
-          title="Maintenance"
-          description="Custom service intervals and action items."
-          icon={Wrench}
-        />
+        <PageHeader title="Maintenance" icon={Wrench} />
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
@@ -111,6 +106,7 @@ export default async function MaintenancePage() {
   ]);
   if (!view || !files) return null;
   const context = logContextFromView(view);
+  const odometerLine = maintenanceOdometerLine(view.odometer, new Date());
   const choices = eventChoices(events);
   // Recent service is the owner's own work; previous owners' jobs stay in History (M5c).
   const ownerEvents = events.filter((event) => event.ownershipScope === "owner");
@@ -126,11 +122,7 @@ export default async function MaintenancePage() {
 
   return (
     <>
-      <PageHeader
-        title="Maintenance"
-        description="Your own service intervals with honest unknown states, plus issues and tasks."
-        icon={Wrench}
-      />
+      <PageHeader title="Maintenance" icon={Wrench} />
       <div data-testid="page-actions" className={pageActionRowClassName}>
         <LogMaintenanceLauncher context={context} className={pageActionButtonClassName} />
         <ScheduleLauncher
@@ -143,11 +135,7 @@ export default async function MaintenancePage() {
         />
       </div>
       <p data-testid="maintenance-odometer" className="mb-4 text-sm text-muted">
-        {view.odometer
-          ? `Distance status uses the latest odometer: ${formatKm(view.odometer.km)} · ${odometerProvenanceLabel(
-              view.odometer.provenance
-            )} · ${formatAbsoluteTime(view.odometer.measuredAt)}.`
-          : "No odometer reading is recorded, so distance status is unknown."}
+        <StampedText {...odometerLine} />
       </p>
 
       <section aria-labelledby="schedules-heading">
@@ -160,8 +148,8 @@ export default async function MaintenancePage() {
               <div>
                 <h3 className="font-semibold">No maintenance schedules yet</h3>
                 <p className="mt-1 text-sm text-muted">
-                  Create your first schedule with your own distance and/or time interval. MBoard
-                  ships no default intervals and never guesses when work was last done.
+                  Create your first schedule with your own distance and/or time interval. MBoard has
+                  no default intervals and never guesses when work was last done.
                 </p>
               </div>
             </CardHeader>

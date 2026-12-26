@@ -1,6 +1,7 @@
 import {
   BmwConnectionRepository,
   FuelRepository,
+  GalleryRepository,
   GarageRepository,
   MaintenanceRepository,
   ModificationRepository,
@@ -1357,6 +1358,103 @@ async function seedGuestFixtures() {
   }
 }
 
+const m12cAccounts = (["desktop", "mobile"] as const).map((project) => ({
+  email: `e2e-m12c-${project}@example.invalid`,
+  adminEmail: `e2e-m12c-admin-${project}@example.invalid`,
+  // The review screenshots sign in once more; a second owner with the same records keeps the
+  // first under the 5-per-minute sign-in limit.
+  shotsEmail: `e2e-m12c-shots-${project}@example.invalid`
+}));
+
+/**
+ * M12c (polish.spec.ts): per project an owner whose car was acquired on 8 Jul 2024 at 49,000 km,
+ * with twelve manual odometer readings ending at 84,555 km half an hour before seeding, €10,080.00
+ * of recorded costs (a €6,000.00 repair this year, €4,000.00 insurance last year and an €80.00
+ * refuel), eight empty albums and no photos; and an administrator without a vehicle who opens
+ * Settings › Help. Every value is synthetic.
+ */
+async function seedPolishFixtures() {
+  const garage = new GarageRepository(database.db);
+  const odometer = new OdometerRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  const fuel = new FuelRepository(database.db);
+  const gallery = new GalleryRepository(database.db);
+  const year = Number(localCalendarDate(new Date()).slice(0, 4));
+  for (const account of m12cAccounts.flatMap((entry) => [
+    { email: entry.email, adminEmail: entry.adminEmail as string | null },
+    { email: entry.shotsEmail, adminEmail: null }
+  ])) {
+    const ownerId = await createVerifiedUser(account.email);
+    const car = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M12c car",
+      fuelType: "gasoline",
+      preferredFuelGrade: "98",
+      acquiredOn: "2024-07-08",
+      acquisitionKm: 49_000
+    });
+    // Twelve readings, one a month, the newest 30 minutes ago.
+    const newest = Date.now() - 30 * 60_000;
+    for (let index = 11; index >= 0; index -= 1) {
+      const reading = await odometer.addManual({
+        ownerId,
+        vehicleId: car.id,
+        km: 84_555 - index * 2_000,
+        measuredAt: new Date(newest - index * 30 * 24 * 60 * 60_000)
+      });
+      if (!reading?.created) throw new Error("Synthetic M12c reading could not be created.");
+    }
+    const refuel = await fuel.createRefuel(ownerId, car.id, {
+      station: { kind: "new", chain: "neste", location: "Synthetic M12c Road" },
+      refuelledAt: new Date(Date.UTC(year - 1, 5, 20, 9, 0)),
+      grade: "98",
+      litres: 40,
+      totalCents: 8_000,
+      idempotencyKey: randomUUID()
+    });
+    if (!refuel.ok) throw new Error("Synthetic M12c refuel could not be created.");
+    for (const entry of [
+      {
+        occurredOn: `${year}-01-01`,
+        category: "repairs",
+        amountCents: 600_000,
+        description: "Synthetic M12c repair"
+      },
+      {
+        occurredOn: `${year - 1}-06-15`,
+        category: "insurance",
+        amountCents: 400_000,
+        description: "Synthetic M12c insurance"
+      }
+    ] as const) {
+      const created = await maintenance.createExpense(ownerId, car.id, {
+        occurredOn: entry.occurredOn,
+        occurredOnLatest: null,
+        category: entry.category,
+        amountCents: entry.amountCents,
+        amountPrecision: "exact",
+        description: entry.description,
+        eventId: null,
+        tireSetId: null,
+        modificationId: null,
+        source: "app",
+        sourceReference: null,
+        idempotencyKey: randomUUID()
+      });
+      if (!created.ok) throw new Error("Synthetic M12c expense could not be created.");
+    }
+    for (let index = 1; index <= 8; index += 1) {
+      const album = await gallery.createAlbum(ownerId, car.id, `Synthetic album ${index}`);
+      if (!album.ok) throw new Error("Synthetic M12c album could not be created.");
+    }
+    if (!account.adminEmail) continue;
+    const administratorId = await createVerifiedUser(account.adminEmail);
+    await database.pool.query("update users set role = 'administrator' where id = $1", [
+      administratorId
+    ]);
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -1404,6 +1502,7 @@ async function main() {
     await seedGalleryFixtures();
     await seedSettingsFixtures();
     await seedGuestFixtures();
+    await seedPolishFixtures();
     // M12b (two-factor.spec.ts): one member per project who turns two-factor sign-in on and off.
     for (const project of ["desktop", "mobile"] as const)
       await createVerifiedUser(`e2e-m12b-${project}@example.invalid`);

@@ -63,8 +63,11 @@ async function openQuickActionsWithKeyboard(page: Page, testInfo: TestInfo) {
 
 async function expectQuickActionMenu(page: Page, testInfo: TestInfo) {
   const { trigger, menu } = await openQuickActionsWithKeyboard(page, testInfo);
-  await expect(menu).toContainText(
-    "Record a new entry for the selected vehicle. More actions will be added over time."
+  await expect(menu).toContainText("Record a new entry for the selected vehicle.");
+  // M12c: the "more actions over time" promise is gone, and Add expense names what it is for.
+  await expect(menu).not.toContainText("More actions will be added over time.");
+  await expect(menu.getByRole("button", { name: /Add expense/ })).toContainText(
+    "Parts, insurance, tax or any other cost"
   );
   await expect(menu).not.toContainText(/approved milestones/);
   await expect(menu.getByRole("button", { name: /Record odometer/ })).toBeEnabled();
@@ -114,7 +117,9 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
 }, testInfo) => {
   await signIn(page, accountEmail("overview-manual", testInfo));
   const main = page.getByRole("main");
-  await expect(page.getByTestId("mode-badge")).toHaveText("Manual");
+  // M12c: no mode chip in the hero for manual (or personal) vehicles.
+  await expect(page.getByTestId("mode-badge")).toHaveCount(0);
+  await expect(page.getByTestId("mock-label")).toHaveCount(0);
   // M6: the odometer and the Current tire setup card (no fuel card for a manual vehicle).
   await expect(page.getByTestId("primary-metrics").locator(":scope > section")).toHaveCount(2);
   await expect(page.getByRole("region", { name: "Current tire setup" })).toContainText(
@@ -134,7 +139,9 @@ test("manual vehicle shows only the odometer and records a reading from quick ac
   const odometerCard = page.getByRole("region", { name: "Odometer" });
   await expect(odometerCard.getByText("Manual (10 Jan 2026)", { exact: true })).toBeVisible();
   await expect(odometerCard).not.toContainText(" · ");
-  await expect(page.getByText("Your car at a glance", { exact: true })).toBeVisible();
+  // M12c: no description line under the page title.
+  await expect(main.getByText("Your car at a glance", { exact: true })).toHaveCount(0);
+  await expect(main.locator("header").first().locator("p")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Odometer" })).toContainText(
     "Manual reading, at 10 Jan 2026, 12:00 Tallinn time"
   );
@@ -213,12 +220,25 @@ test("mock connection shows synthetic labelling and four primary cards including
 }, testInfo) => {
   await signIn(page, accountEmail("overview-mock", testInfo));
   const main = page.getByRole("main");
-  await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
-  await expect(page.getByTestId("connection-status")).toContainText(
-    "Synthetic mock · snapshots only · last data received"
+  // M12c: mock vehicles keep a visible "Synthetic mock" label in the hero, beside the link to
+  // the Factory specification, which now sits on the left where the mode chip was.
+  const hero = page.getByTestId("overview-hero");
+  await expect(hero.getByTestId("mock-label")).toHaveText("Synthetic mock");
+  await expect(page.getByTestId("mode-badge")).toHaveCount(0);
+  const [linkBox, labelBox] = await Promise.all([
+    hero.getByTestId("factory-link").boundingBox(),
+    hero.getByTestId("mock-label").boundingBox()
+  ]);
+  expect((linkBox?.x ?? 0) < (labelBox?.x ?? 0) || (linkBox?.y ?? 0) < (labelBox?.y ?? 0)).toBe(
+    true
   );
-  // M6 follow-up: one neutral subtitle; the mock provenance stays on the badge and the values.
-  await expect(main.getByText("Your car at a glance", { exact: true })).toBeVisible();
+  // The synthetic snapshot's data time is fixed in the past (10 Jan 2026), so the line keeps the
+  // absolute date; "today"/"yesterday" are covered by the disconnect time below and the unit tests.
+  await expect(page.getByTestId("connection-status")).toHaveText(
+    /^Synthetic mock · snapshots only · last data received \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/
+  );
+  // M12c: no description line; the mock provenance stays on the label and the values.
+  await expect(main.getByText("Your car at a glance", { exact: true })).toHaveCount(0);
   await expect(main).not.toContainText(/These are not BMW data/);
   // Odometer, Fuel (fuel and range merged), Current tire setup and 12 V battery.
   const cards = page.getByTestId("primary-metrics").locator(":scope > section");
@@ -285,6 +305,9 @@ test("mock connection shows synthetic labelling and four primary cards including
       await expectNoHorizontalOverflow(page, `${width}px primary cards`);
       if ([1440, 1024, 390].includes(width))
         await reviewScreenshot(page, `m6f-overview-mock-${width}`);
+      // M12c: the hero with the "Synthetic mock" label and the today/yesterday status line.
+      if ([1440, 768, 390].includes(width))
+        await reviewScreenshot(page, `m12c-overview-mock-${width}`);
     }
     if (original) await page.setViewportSize(original);
   }
@@ -297,15 +320,17 @@ test("disconnected mock keeps last received values under one disconnected status
   page
 }, testInfo) => {
   await signIn(page, accountEmail("overview-disconnected", testInfo));
-  await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
+  await expect(page.getByTestId("mock-label")).toHaveText("Synthetic mock");
   const status = page.getByTestId("connection-status");
+  // Disconnected during the seed, so that time reads "today, HH:MM" (M12c; "yesterday" if the run
+  // crosses midnight); the synthetic data time is fixed in the past and keeps its date.
   await expect(status).toHaveText(
-    /^Disconnected \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · last data received \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · showing last received values$/
+    /^Disconnected (today|yesterday), \d{2}:\d{2} · last data received \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · showing last received values$/
   );
   const main = page.getByRole("main");
   await expect(main.getByText(/Disconnected/)).toHaveCount(1);
   await expect(main).not.toContainText(/Historical|values received before/);
-  await expect(main.getByText("Your car at a glance", { exact: true })).toBeVisible();
+  await expect(main.getByText("Your car at a glance", { exact: true })).toHaveCount(0);
   const fuel = page.getByRole("region", { name: "Fuel" });
   await expect(fuel).toContainText("31 L");
   await expect(fuel).toContainText("Synthetic mock");

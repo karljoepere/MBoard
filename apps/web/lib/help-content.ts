@@ -1,0 +1,159 @@
+/**
+ * Settings › Help (M12c, owner's site sweep): short guides written from the real UI. Static content
+ * in the repository (no CMS, no migration), English, at most about 120 words per guide; the unit
+ * test checks the length and that every guide is plain text. Explanations that used to sit under
+ * the page titles live here now.
+ */
+export type HelpBlock =
+  { kind: "paragraph"; text: string } | { kind: "list"; items: readonly string[] };
+
+export type HelpGuide = {
+  id: string;
+  title: string;
+  blocks: readonly HelpBlock[];
+};
+
+const p = (text: string): HelpBlock => ({ kind: "paragraph", text });
+const list = (...items: string[]): HelpBlock => ({ kind: "list", items });
+
+export const HELP_GUIDES: readonly HelpGuide[] = [
+  {
+    id: "logging-a-service",
+    title: "Logging a service",
+    blocks: [
+      p(
+        "At a workshop: open Log maintenance, add one work item per job and link each to its schedule. Tick “Record the payment for this visit as one expense” for the invoice. Review shows which schedules will be reset before you save."
+      ),
+      p(
+        "Doing it yourself with parts bought earlier: log the work the same way. Record the parts as an expense linked to that service event, or include them in the service's payment."
+      ),
+      list(
+        "Only performed work linked to a schedule resets it. Free-text work and items marked not performed don't.",
+        "An issue or task that the service fixed: open it on Maintenance, press Close and choose the event under “Resolved by service event”."
+      )
+    ]
+  },
+  {
+    id: "schedules-issues-tasks",
+    title: "Schedules versus issues and tasks",
+    blocks: [
+      p(
+        "A schedule is work that repeats by distance, time or both, such as an oil service. Maintenance shows when it is due, and logging the work resets it."
+      ),
+      p(
+        "An issue is something wrong with the car; a task is a one-off job you plan. Both have a priority and an optional deadline and estimate. The estimate is for planning and never counts as an expense."
+      ),
+      p(
+        "Don't create a task for something a schedule already tracks: the schedule tells you when it is due."
+      )
+    ]
+  },
+  {
+    id: "expenses",
+    title: "Expenses",
+    blocks: [
+      p(
+        "Add an expense from Expenses, History or Quick actions: parts, insurance, tax or any other cost, one per payment, in a category. Leave the amount empty if you don't know it; it stays unknown and is never counted as €0. Tick “Approximate amount” for an estimate of what you paid: it counts and shows ≈."
+      ),
+      p(
+        "Cost of ownership adds the purchase price to your recorded costs. Average per month and Cost per km use only what you have recorded, refuels included. Add insurance, tax and fees as expenses, approximate if needed, to make them complete. Cost per km needs the odometer at purchase in My Garage."
+      )
+    ]
+  },
+  {
+    id: "refuels",
+    title: "Refuels",
+    blocks: [
+      p(
+        "Add a refuel on the Fuel page or from Quick actions: the station, grade, litres and the total you paid. MBoard works out the price per litre."
+      ),
+      p(
+        "Each refuel is also an expense in the Fuel category, so it counts on the Expenses page. Refuels are listed only on the Fuel page, not in History, and the ordinary Add expense form doesn't offer Fuel. The average price is weighted by litres: the total paid divided by all the litres."
+      )
+    ]
+  },
+  {
+    id: "wheels-and-tires",
+    title: "Wheels and tires",
+    blocks: [
+      p(
+        "A tire set is mounted on a wheel set. Add both on Wheels & Tires, then use Switch tires (also in Quick actions) when you change sets: choose the set going on, the date and the odometer, and optionally the fitting cost as an expense."
+      ),
+      p(
+        "Distance follows the tires: each set counts the kilometres it was on the car. When a set was used before you recorded it, its distance says “Earlier use not recorded”. Change wheels moves the tires on the car to other wheels."
+      )
+    ]
+  },
+  {
+    id: "modifications",
+    title: "Modifications",
+    blocks: [
+      p(
+        "A modification is a part fitted to the car, one record per purchase. Each has one of nine categories with its own icon: Exhaust, Suspension, Brakes, Intake and engine, Wheels and hubs, Exterior, Interior, Electronics and coding, and Other."
+      ),
+      p(
+        "Add photos and PDFs and up to ten fields of your own. Its cost is the sum of the expenses linked to it: choose the modification in the expense form. When you take a part off, use Mark as removed; a modification with expenses or files can't be deleted. Wheel sets stay in Wheels & Tires."
+      )
+    ]
+  },
+  {
+    id: "factory-specification",
+    title: "Factory specification",
+    blocks: [
+      p(
+        "Sign in to the MyBMW web portal, open BMW CarData and download the CarData archive. On Factory Specification choose Import BMW archive (XML) and pick the file."
+      ),
+      p(
+        "MBoard shows what will change before anything is saved. It reads only the VIN, the basic vehicle data and the BMW image, and doesn't keep the file. The archive's VIN must match the car's VIN. You can also edit facts and option codes by hand; your own entries are not overwritten by a later import."
+      )
+    ]
+  },
+  {
+    id: "gallery-and-sharing",
+    title: "Gallery and sharing",
+    blocks: [
+      p(
+        "Upload JPEG, PNG or WebP photos (iPhone HEIC photos must be exported as JPEG first). Photos sort by the date they were taken. A photo can be in several albums; deleting an album keeps its photos."
+      ),
+      p(
+        "Settings › Sharing creates a read-only guest link to one car for 1, 7 or 30 days, for example for a buyer. By default a guest sees the summary with the VIN, history, maintenance, modifications, wheels and tires and the factory specification; costs, documents, albums and photo places only when you choose them. Revoke a link to close it at once."
+      )
+    ]
+  },
+  {
+    id: "bmw-connection",
+    title: "BMW connection",
+    blocks: [
+      p(
+        "“Last data received” on the Overview is when new values last arrived, through the live updates after a drive or a full sync. “Last full sync” in Settings › BMW CarData is the last complete snapshot MBoard asked BMW for."
+      ),
+      p(
+        "Sync now asks for a full snapshot. BMW allows 50 requests a day, counted again from midnight UTC, so use it sparingly; live updates arrive by themselves. If the connection says to sign in to BMW again, start the authorization in Settings › BMW CarData."
+      )
+    ]
+  },
+  {
+    id: "sign-in-and-two-factor",
+    title: "Sign-in and two-factor",
+    blocks: [
+      p(
+        "Turn on two-factor sign-in in Settings › Account with an authenticator app. Keep the ten backup codes somewhere safe: each works once instead of a code, and New backup codes replaces them."
+      ),
+      p(
+        "“Remember this device for 30 days” skips the code on that device. Changing your password or turning two-factor off forgets remembered devices."
+      ),
+      p(
+        "Lost your phone: sign in with a backup code, then turn two-factor off and on again with the new phone. Without a backup code, the administrator can reset two-factor."
+      )
+    ]
+  }
+];
+
+/** Words in a guide, for the length check (about 120 at most). */
+export function helpGuideWordCount(guide: HelpGuide): number {
+  return guide.blocks
+    .flatMap((block) => (block.kind === "paragraph" ? [block.text] : block.items))
+    .join(" ")
+    .split(/\s+/)
+    .filter(Boolean).length;
+}

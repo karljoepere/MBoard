@@ -5,6 +5,7 @@
 import {
   expenseCategoryLabel,
   type AmountSummary,
+  type CostPerKm,
   type ExpenseCategory,
   type StatisticsExpense,
   type YearToDateComparison
@@ -165,4 +166,40 @@ export function yearSlots(years: readonly YearBar[]): YearSlot[] {
     });
   }
   return slots;
+}
+
+const perKmEuro = new Intl.NumberFormat("en-GB", {
+  style: "currency",
+  currency: "EUR",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2
+});
+
+const UNKNOWN_COST_PER_KM_REASON: Record<
+  Extract<CostPerKm, { kind: "unknown" }>["reason"],
+  string
+> = {
+  no_acquisition_odometer: "Add the odometer at purchase in My Garage",
+  no_reading: "No odometer reading yet",
+  no_distance: "No distance recorded since purchase yet",
+  no_known_amounts: "No known amounts yet"
+};
+
+/**
+ * The Cost per km card (M12c), All time only: "€0.35" (or "≈€0.35") with "Recorded costs ÷
+ * ≈35,555 km since 8 Jul 2024", or "Unknown" with a short reason. Never €0: below one cent it
+ * reads "Less than €0.01".
+ */
+export function costPerKmPresentation(cost: CostPerKm): { value: string; subline: string } {
+  if (cost.kind === "unknown")
+    return { value: "Unknown", subline: UNKNOWN_COST_PER_KM_REASON[cost.reason] };
+  const euros = cost.centsPerKm / 100;
+  const mark = cost.approximate ? APPROXIMATE_MARK : "";
+  const value =
+    Math.round(cost.centsPerKm) < 1
+      ? `${mark}Less than €0.01`
+      : `${mark}${perKmEuro.format(euros)}`;
+  const distance = `${cost.distanceApproximate ? APPROXIMATE_MARK : ""}${integer.format(cost.distanceKm)} km`;
+  const since = cost.sinceOn ? `since ${formatCalendarDate(cost.sinceOn)}` : "since purchase";
+  return { value, subline: `Recorded costs ÷ ${distance} ${since}` };
 }

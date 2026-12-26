@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -211,14 +212,26 @@ export function ExpenseLauncher({
   size?: "sm" | "default";
   className?: string;
 }) {
+  // M12c follow-up: the page-level add button (History, Expenses) carries the Plus icon like
+  // "Add refuel"; edit buttons and the in-record adds (which start from a draft) keep plain text.
+  const pageLevelAdd = !initial && size !== "sm";
   return (
     <Launcher
-      label={label}
+      label={
+        pageLevelAdd ? (
+          <>
+            <Plus className="size-4" aria-hidden="true" />
+            {label}
+          </>
+        ) : (
+          label
+        )
+      }
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
       {...(className ? { className } : {})}
       title={initial?.id ? "Edit expense" : "Add expense"}
-      description="One payment. Leave the amount empty if it is unknown; estimates are never expenses."
+      description="One cost. Leave the amount empty if you don't know it."
     >
       {(onSaved) => (
         <ExpenseForm

@@ -1,4 +1,4 @@
-import { ChevronRight, RadioTower } from "lucide-react";
+import { ChevronRight, FlaskConical } from "lucide-react";
 import Link from "next/link";
 
 import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
@@ -21,7 +21,7 @@ const accentLinkClassName =
  */
 export function OverviewHero({
   vehicle,
-  modeLabel,
+  mockLabel = null,
   image = null
 }: {
   vehicle: {
@@ -30,7 +30,12 @@ export function OverviewHero({
     modelYear: number | null;
     engine: string | null;
   };
-  modeLabel: string;
+  /**
+   * M12c: only mock vehicles keep a label in the hero ("Synthetic mock"), because synthetic data
+   * must never look real; the "Personal CarData" and "Manual" chips are gone (the status line
+   * states the connection).
+   */
+  mockLabel?: string | null;
   /** M10a: the BMW vehicle image, shown mirrored (CSS only; the stored file is unchanged). */
   image?: { src: string; alt: string } | null;
 }) {
@@ -73,14 +78,7 @@ export function OverviewHero({
           ) : (
             <p className="mt-1.5 text-sm text-muted">Identity details not recorded</p>
           )}
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div
-              data-testid="mode-badge"
-              className="inline-flex min-h-9 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-background/60 px-3 py-1.5 text-xs font-medium text-foreground"
-            >
-              <RadioTower className="size-4 text-muted" aria-hidden="true" />
-              {modeLabel}
-            </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <Link
               href="/factory-specification"
               className={accentLinkClassName}
@@ -89,6 +87,15 @@ export function OverviewHero({
               Factory specification
               <ChevronRight className="size-4" aria-hidden="true" />
             </Link>
+            {mockLabel ? (
+              <span
+                data-testid="mock-label"
+                className="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full border border-warning/40 bg-background/60 px-3 py-1 text-xs font-medium text-foreground"
+              >
+                <FlaskConical className="size-3.5 text-warning" aria-hidden="true" />
+                {mockLabel}
+              </span>
+            ) : null}
           </div>
         </div>
         {image ? (

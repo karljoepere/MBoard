@@ -326,6 +326,61 @@ export function costOfOwnership(
   };
 }
 
+/**
+ * Cost per km (M12c, owner's request of 26 Dec 2026), All time only: the expenses that make up All
+ * time's Total spent (refuels included; the purchase price and previous owners' work excluded, as
+ * there) divided by the distance driven since the purchase, latest odometer reading − the
+ * vehicle's acquisition odometer. Only what is recorded counts.
+ *
+ * - "≈" when the latest reading is approximate or any included amount is approximate. The
+ *   acquisition odometer has no precision field (no migration in M12c), so it counts as exact.
+ * - Unknown, with a reason, when the acquisition odometer or every reading is missing, when the
+ *   distance is not positive, or when no amount is known: never €0 and never a division by a guess.
+ * - `centsPerKm` is unrounded; presentation rounds it.
+ */
+export type CostPerKm =
+  | {
+      kind: "known";
+      centsPerKm: number;
+      totalCents: number;
+      distanceKm: number;
+      /** The distance rests on an approximate reading. */
+      distanceApproximate: boolean;
+      /** The distance or an included amount is approximate. */
+      approximate: boolean;
+      /** The purchase date the distance counts from, when recorded. */
+      sinceOn: string | null;
+    }
+  | {
+      kind: "unknown";
+      reason: "no_acquisition_odometer" | "no_reading" | "no_distance" | "no_known_amounts";
+    };
+
+export type CostPerKmReading = { km: number; precision: string };
+
+export function costPerKm(input: {
+  total: AmountSummary;
+  acquisitionKm: number | null;
+  acquiredOn: string | null;
+  latestReading: CostPerKmReading | null;
+}): CostPerKm {
+  if (input.acquisitionKm === null) return { kind: "unknown", reason: "no_acquisition_odometer" };
+  if (input.latestReading === null) return { kind: "unknown", reason: "no_reading" };
+  const distanceKm = input.latestReading.km - input.acquisitionKm;
+  if (!(distanceKm > 0)) return { kind: "unknown", reason: "no_distance" };
+  if (input.total.knownCount === 0) return { kind: "unknown", reason: "no_known_amounts" };
+  const distanceApproximate = input.latestReading.precision === "approximate";
+  return {
+    kind: "known",
+    centsPerKm: input.total.cents / distanceKm,
+    totalCents: input.total.cents,
+    distanceKm,
+    distanceApproximate,
+    approximate: distanceApproximate || input.total.approximate,
+    sinceOn: input.acquiredOn
+  };
+}
+
 export type ExpenseStatistics = {
   /** `null` is All time. */
   year: number | null;
@@ -341,6 +396,8 @@ export type ExpenseStatistics = {
   yearly: YearTotal[] | null;
   /** All time only, and only with a purchase price. */
   ownership: CostOfOwnership | null;
+  /** All time only (per-year distance isn't reliable yet); `null` in a year view. */
+  costPerKm: CostPerKm | null;
 };
 
 export function buildExpenseStatistics(input: {
@@ -349,6 +406,9 @@ export function buildExpenseStatistics(input: {
   today: string;
   acquiredOn: string | null;
   acquisitionPriceCents: number | null;
+  /** M12c: the vehicle's acquisition odometer and its latest accepted reading (Cost per km). */
+  acquisitionKm?: number | null;
+  latestReading?: CostPerKmReading | null;
 }): ExpenseStatistics {
   const all = ownerPeriodExpenses(input.rows);
   const period = expensePeriod(input.year);
@@ -389,6 +449,15 @@ export function buildExpenseStatistics(input: {
     categories: categoryTotals(rows, period),
     biggest: biggestExpenses(rows),
     yearly: yearly && yearlyChartMeaningful(yearly) ? yearly : null,
-    ownership: input.year === null ? costOfOwnership(input.acquisitionPriceCents, total) : null
+    ownership: input.year === null ? costOfOwnership(input.acquisitionPriceCents, total) : null,
+    costPerKm:
+      input.year === null
+        ? costPerKm({
+            total,
+            acquisitionKm: input.acquisitionKm ?? null,
+            acquiredOn: input.acquiredOn,
+            latestReading: input.latestReading ?? null
+          })
+        : null
   };
 }

@@ -9,8 +9,6 @@ import { galleryAlbumView, galleryPhotoView, galleryUsageView } from "@/lib/serv
 import { requirePrincipal } from "@/lib/server/session";
 import { galleryService, vehicleService } from "@/lib/server/services";
 
-const DESCRIPTION = "Photos of your car, in albums.";
-
 function uuidParam(value: string | string[] | undefined): string | null {
   return typeof value === "string" && z.uuid().safeParse(value).success ? value : null;
 }
@@ -18,7 +16,7 @@ function uuidParam(value: string | string[] | undefined): string | null {
 function Notice({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <PageHeader title="Gallery" description={DESCRIPTION} icon={Images} />
+      <PageHeader title="Gallery" icon={Images} />
       <Card>
         <CardContent className="space-y-3 p-5 text-sm">{children}</CardContent>
       </Card>
@@ -96,7 +94,7 @@ export default async function GalleryPage({
 
   return (
     <>
-      <PageHeader title="Gallery" description={DESCRIPTION} icon={Images} />
+      <PageHeader title="Gallery" icon={Images} />
       {/* One list per key: moving between all photos and an album starts a fresh browser. */}
       <GalleryBrowser key={albumId ?? "all"} data={data} />
     </>

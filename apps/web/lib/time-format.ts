@@ -95,3 +95,43 @@ export function accessibleStamp(stamp: MeasurementStamp): string {
   const exact = `at ${stamp.exact} Tallinn time`;
   return stamp.relative ? `${stamp.text}, ${exact}` : exact;
 }
+
+const tallinnDateParts = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: DISPLAY_TIME_ZONE
+});
+
+const clockFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeStyle: "short",
+  timeZone: DISPLAY_TIME_ZONE
+});
+
+/** The Europe/Tallinn calendar date of an instant as "YYYY-MM-DD". */
+function tallinnDate(date: Date): string {
+  return tallinnDateParts.format(date);
+}
+
+/** The calendar date one day before a "YYYY-MM-DD" date (calendar arithmetic, never 24 h). */
+function previousCalendarDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * The Overview status line's times (M12c, owner's site sweep): "today, 19:24" and "yesterday,
+ * 23:25" when the instant falls on today's or yesterday's Europe/Tallinn calendar day, otherwise
+ * the absolute time "21 Dec 2026, 19:24". Days are calendar days in Tallinn, so the rule holds
+ * across midnight and the daylight-saving changes (a 23- or 25-hour day). A time in the future
+ * (clock skew) on today's date still reads "today".
+ */
+export function formatRecentTime(value: Date | string, now: Date): string {
+  const date = toDate(value);
+  if (!date) return "Invalid time";
+  const day = tallinnDate(date);
+  const today = tallinnDate(now);
+  if (day === today) return `today, ${clockFormatter.format(date)}`;
+  if (day === previousCalendarDate(today)) return `yesterday, ${clockFormatter.format(date)}`;
+  return absoluteFormatter.format(date);
+}

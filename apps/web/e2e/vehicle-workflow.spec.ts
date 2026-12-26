@@ -28,12 +28,16 @@ test("login, empty garage onboarding, vehicle creation, and manual odometer work
   await expect(page.getByRole("heading", { name: "M2" })).toBeVisible();
   await expect(page.getByText("12,345 km")).toBeVisible();
   await openPage(page, "/settings/bmw");
-  await page.getByRole("button", { name: "Connect deterministic mock" }).click();
-  await expect(page.getByText("Deterministic mock", { exact: true })).toBeVisible();
-  await expect(page.getByText(/ready · stream stopped/i)).toBeVisible();
+  // M12c: plain wording; the mock is offered in test (hidden in production, unit-tested).
+  await page.getByRole("button", { name: "Connect synthetic mock" }).click();
+  await expect(page.getByText("Synthetic mock", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("bmw-connection-state")).toHaveText(
+    "Connected · live updates stopped"
+  );
+  await expect(page.getByRole("main")).not.toContainText(/deterministic|ready · stream/i);
   await reviewScreenshot(page, `settings-bmw-mock-${testInfo.project.name}`);
   await openPage(page, "/");
-  await expect(page.getByTestId("mode-badge")).toHaveText("Synthetic mock");
+  await expect(page.getByTestId("mock-label")).toHaveText("Synthetic mock");
   await expect(page.getByTestId("connection-status")).toContainText(
     "Synthetic mock · snapshots only"
   );

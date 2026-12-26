@@ -14,6 +14,7 @@ import {
   intervalText,
   lastPerformedShortText,
   lastPerformedText,
+  maintenanceOdometerLine,
   previousOwnersHeading,
   primaryDueLine,
   progressText,
@@ -345,5 +346,30 @@ describe("M5c precision presentation", () => {
     expect(dueDetailLines(evaluate(21_000, "2026-06-01"))[0]).toBe(
       "Next at 26,000 km · 5,000 km remaining"
     );
+  });
+});
+
+describe("Maintenance odometer line (M12c)", () => {
+  const now = new Date("2026-12-26T12:00:00Z");
+  it("names the reading, its source and its age in one short line", () => {
+    const line = maintenanceOdometerLine(
+      { km: 84555, provenance: "bmw", measuredAt: new Date("2026-12-26T11:26:00Z") },
+      now
+    );
+    expect(line.text).toBe("Based on 84,555 km · BMW, 34 min ago");
+    expect(line.stamp?.exact).toBe("26 Dec 2026, 13:26");
+    expect(
+      maintenanceOdometerLine(
+        { km: 64000, provenance: "manual", measuredAt: new Date("2026-01-10T10:00:00Z") },
+        now
+      ).text
+    ).toBe("Based on 64,000 km · Manual, 10 Jan 2026");
+  });
+
+  it("states an unknown distance status without a reading", () => {
+    expect(maintenanceOdometerLine(null, now)).toEqual({
+      text: "No odometer reading yet, so distance status is unknown.",
+      stamp: null
+    });
   });
 });

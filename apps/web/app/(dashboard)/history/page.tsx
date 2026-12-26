@@ -269,11 +269,7 @@ export default async function HistoryPage({
   if (!vehicle)
     return (
       <>
-        <PageHeader
-          title="History"
-          description="Service events and recorded expenses."
-          icon={History}
-        />
+        <PageHeader title="History" icon={History} />
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
@@ -326,11 +322,7 @@ export default async function HistoryPage({
      * the rest (at least 28 rem, so short screens scroll the page instead of squashing them).
      */
     <div className="lg:flex lg:min-h-[calc(100dvh-4.5rem)] lg:flex-col">
-      <PageHeader
-        title="History"
-        description="Service events and recorded expenses for this vehicle, newest first."
-        icon={History}
-      />
+      <PageHeader title="History" icon={History} />
       <div data-testid="page-actions" className={pageActionRowClassName}>
         <LogMaintenanceLauncher context={context} className={pageActionButtonClassName} />
         <ExpenseLauncher

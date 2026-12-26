@@ -4,10 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   connectionHealthLabel,
   connectionStatusLine,
+  heroModeLabel,
   fuelCardPresentation,
   hasAnyTelemetryValue,
-  modeBadgeLabel,
-  overviewSubtitle,
   presentField,
   primaryGridClassName,
   batteryCardPresentation,
@@ -47,10 +46,10 @@ describe("provenance labels", () => {
     );
   });
 
-  it("names the hero mode badges", () => {
-    expect(modeBadgeLabel("manual")).toBe("Manual");
-    expect(modeBadgeLabel("mock")).toBe("Synthetic mock");
-    expect(modeBadgeLabel("personal")).toBe("Personal CarData");
+  it("labels only mock vehicles in the hero (M12c: no Personal CarData or Manual chip)", () => {
+    expect(heroModeLabel("mock")).toBe("Synthetic mock");
+    expect(heroModeLabel("personal")).toBeNull();
+    expect(heroModeLabel("manual")).toBeNull();
   });
 });
 
@@ -95,15 +94,11 @@ function vehicleModel(
 }
 
 const disconnectedAt = new Date("2026-11-28T12:56:00Z");
+/** Days after the times above, so the status line shows their dates (M12c "today" rule). */
+const lineNow = new Date("2026-12-10T12:00:00Z");
 const receivedAt = new Date("2026-11-28T11:45:00Z");
 
 describe("subtitle, vehicle metadata and connection health text", () => {
-  it("uses one neutral subtitle that never mentions manual data or a disconnect (M6 follow-up)", () => {
-    const subtitle = overviewSubtitle();
-    expect(subtitle).toBe("Your car at a glance");
-    expect(subtitle).not.toMatch(/manual|disconnect|historical/i);
-  });
-
   it("puts the known model metadata on one dotted line (M6 follow-up)", () => {
     expect(vehicleMetaLine({ chassis: "F87", modelYear: 2020, engine: "S55" })).toBe(
       "F87 · 2020 · S55"
@@ -126,22 +121,57 @@ describe("subtitle, vehicle metadata and connection health text", () => {
 
   it("combines health and when data last arrived in one line", () => {
     const model = vehicleModel();
-    expect(connectionStatusLine(model)).toBe("Live · last data received 28 Nov 2026, 14:09");
-    expect(connectionStatusLine(vehicleModel({ connection: { lastDataReceivedAt: null } }))).toBe(
-      "Live · no data received yet"
+    expect(connectionStatusLine(model, lineNow)).toBe(
+      "Live · last data received 28 Nov 2026, 14:09"
     );
     expect(
-      connectionStatusLine(vehicleModel({ mode: "mock", health: "connected_not_streaming" }))
+      connectionStatusLine(vehicleModel({ connection: { lastDataReceivedAt: null } }), lineNow)
+    ).toBe("Live · no data received yet");
+    expect(
+      connectionStatusLine(
+        vehicleModel({ mode: "mock", health: "connected_not_streaming" }),
+        lineNow
+      )
     ).toBe("Synthetic mock · snapshots only · last data received 28 Nov 2026, 14:09");
-    expect(connectionStatusLine(vehicleModel({ health: "connected_not_streaming" }))).toBe(
+    expect(connectionStatusLine(vehicleModel({ health: "connected_not_streaming" }), lineNow)).toBe(
       "Connected · not streaming · last data received 28 Nov 2026, 14:09"
     );
-    expect(connectionStatusLine(vehicleModel({ health: "action_needed" }))).toBe(
+    expect(connectionStatusLine(vehicleModel({ health: "action_needed" }), lineNow)).toBe(
       "Action needed · check BMW CarData in Settings · last data received 28 Nov 2026, 14:09"
     );
-    expect(connectionStatusLine(vehicleModel({ connection: null }))).toBeNull();
+    expect(connectionStatusLine(vehicleModel({ connection: null }), lineNow)).toBeNull();
     // The REST time is gone from the line: it names only when data arrived.
-    expect(connectionStatusLine(model)).not.toMatch(/sync/);
+    expect(connectionStatusLine(model, lineNow)).not.toMatch(/sync/);
+  });
+
+  it("says today and yesterday in Tallinn for every time in the line (M12c)", () => {
+    const evening = new Date("2026-11-28T18:00:00Z"); // 20:00 in Tallinn
+    expect(connectionStatusLine(vehicleModel(), evening)).toBe(
+      "Live · last data received today, 14:09"
+    );
+    const nextDay = new Date("2026-11-29T08:00:00Z");
+    expect(connectionStatusLine(vehicleModel(), nextDay)).toBe(
+      "Live · last data received yesterday, 14:09"
+    );
+    expect(
+      connectionStatusLine(
+        vehicleModel({
+          health: "disconnected",
+          connection: {
+            lastDataReceivedAt: receivedAt,
+            historicalSince: disconnectedAt,
+            inactiveReason: "connection_disconnected"
+          }
+        }),
+        nextDay
+      )
+    ).toBe(
+      "Disconnected yesterday, 14:56 · last data received yesterday, 13:45 · showing last received values"
+    );
+    // Two days later both are dates again.
+    expect(connectionStatusLine(vehicleModel(), new Date("2026-11-30T08:00:00Z"))).toBe(
+      "Live · last data received 28 Nov 2026, 14:09"
+    );
   });
 
   it("states a disconnect once, with its time, the last data and the retained values", () => {
@@ -153,7 +183,8 @@ describe("subtitle, vehicle metadata and connection health text", () => {
           historicalSince: disconnectedAt,
           inactiveReason: "connection_disconnected"
         }
-      })
+      }),
+      lineNow
     );
     expect(line).toBe(
       "Disconnected 28 Nov 2026, 14:56 · last data received 28 Nov 2026, 13:45 · showing last received values"
@@ -180,7 +211,8 @@ describe("subtitle, vehicle metadata and connection health text", () => {
             inactiveReason: "connection_disconnected"
           },
           telemetry: noValues
-        })
+        }),
+        lineNow
       )
     ).toBe("Disconnected · no data received yet");
     expect(
@@ -193,7 +225,8 @@ describe("subtitle, vehicle metadata and connection health text", () => {
             inactiveReason: "connection_disconnected"
           },
           telemetry: noValues
-        })
+        }),
+        lineNow
       )
     ).toBe("Disconnected 28 Nov 2026, 14:56 · no data received yet");
     // Data arrived (for example the odometer) but none of these fields has a value.
@@ -206,7 +239,8 @@ describe("subtitle, vehicle metadata and connection health text", () => {
             inactiveReason: "connection_disconnected"
           },
           telemetry: noValues
-        })
+        }),
+        lineNow
       )
     ).toBe("Disconnected 28 Nov 2026, 14:56 · last data received 28 Nov 2026, 14:09");
   });
@@ -220,7 +254,8 @@ describe("subtitle, vehicle metadata and connection health text", () => {
           historicalSince: disconnectedAt,
           inactiveReason: "link_inactive"
         }
-      })
+      }),
+      lineNow
     );
     expect(line).toBe(
       "BMW link inactive since 28 Nov 2026, 14:56 · last data received 28 Nov 2026, 13:45 · showing last received values"
@@ -231,7 +266,8 @@ describe("subtitle, vehicle metadata and connection health text", () => {
         vehicleModel({
           health: "disconnected",
           connection: { historicalSince: null, inactiveReason: "link_inactive" }
-        })
+        }),
+        lineNow
       )
     ).toMatch(/^BMW link inactive · /);
     expect(
@@ -244,7 +280,8 @@ describe("subtitle, vehicle metadata and connection health text", () => {
             historicalSince: disconnectedAt,
             inactiveReason: "link_inactive"
           }
-        })
+        }),
+        lineNow
       )
     ).toMatch(/^Synthetic mock link inactive since 28 Nov 2026, 14:56 · /);
   });
@@ -568,7 +605,8 @@ describe("retained telemetry values", () => {
             inactiveReason: "connection_disconnected"
           },
           telemetry: withPercent.telemetry
-        })
+        }),
+        lineNow
       )
     ).toMatch(/showing last received values$/);
     // An estimate is derived from litres, not received, so on its own it does not count.

@@ -64,7 +64,7 @@ export class VinPolicyError extends Error {
     super(
       decision === "locked"
         ? VIN_LOCKED_MESSAGE
-        : "Changing an existing VIN requires explicit confirmation that this is the same car."
+        : "To change the VIN, confirm that this is the same car."
     );
     this.name = "VinPolicyError";
   }

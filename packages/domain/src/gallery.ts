@@ -9,8 +9,10 @@ import { MAINTENANCE_TIME_ZONE } from "./maintenance";
 
 /** Stored bytes per owner for the gallery (full image + thumbnail), across every vehicle. */
 export const GALLERY_QUOTA_BYTES = 500 * MEGABYTE;
-/** Photos per page in the grid and the photos API. */
-export const GALLERY_PAGE_SIZE = 48;
+/** Photos per page in the grid and the photos API (48 until M12c, owner's site sweep). */
+export const GALLERY_PAGE_SIZE = 30;
+/** Albums shown before "Show all albums (n)" (M12c). */
+export const GALLERY_ALBUMS_SHOWN = 6;
 /** At most this many photo IDs in one bulk request (add, remove, delete). */
 export const GALLERY_BULK_MAX = 100;
 /** At most this many files in one upload batch (a client-side rule; one photo per request). */

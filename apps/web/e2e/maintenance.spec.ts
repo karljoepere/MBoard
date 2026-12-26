@@ -70,7 +70,10 @@ test("creates a schedule with a baseline, logs maintenance and shows it in Histo
   await signIn(page, accountEmail("m5-maintenance", testInfo));
   await openPage(page, "/maintenance");
   await expect(page.getByTestId("maintenance-empty")).toContainText("No maintenance schedules yet");
-  await expect(page.getByTestId("maintenance-odometer")).toContainText("64,000 km · Manual");
+  // M12c: one short muted line, "Based on 64,000 km · Manual, <age or date>".
+  await expect(page.getByTestId("maintenance-odometer")).toHaveText(
+    /^Based on 64,000 km · Manual, (just now|\d+ (min|h|d) ago|\d{1,2} \w{3} \d{4})$/
+  );
   await expectPageActionRow(page, testInfo, ["Log maintenance", "Add schedule"]);
   await checkWidths(page, testInfo, "maintenance-empty", "Maintenance");
 
@@ -255,6 +258,13 @@ test("History filters collapse behind a keyboard-operable Filters toggle below t
   await openPage(page, "/history?type=expenses&category=insurance");
   const form = page.getByRole("form", { name: "History filters" });
   await expectPageActionRow(page, testInfo, ["Log maintenance", "Add expense"]);
+  // M12c follow-up: History's "Add expense" has the Plus icon of the Expenses page's button.
+  await expect(
+    page
+      .getByTestId("page-actions")
+      .getByRole("button", { name: "Add expense", exact: true })
+      .locator("svg")
+  ).toHaveCount(1);
   if (testInfo.project.name === "desktop") {
     // The desktop filter row is unchanged: no toggle, every field and Apply on one row.
     await expect(page.getByRole("button", { name: /^Filters/ })).toBeHidden();

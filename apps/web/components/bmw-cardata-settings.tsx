@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { connectionStateText, connectionTitle } from "@/lib/bmw-presentation";
 import { bmwActionErrorText } from "@/lib/client/bmw-error";
 import { formatAbsoluteTime } from "@/lib/time-format";
 
@@ -31,11 +32,18 @@ type Authorization = {
 export function BmwCarDataSettings({
   connections,
   vehicles,
-  personalAllowed
+  personalAllowed,
+  mockAllowed
 }: {
   connections: Connection[];
   vehicles: Vehicle[];
   personalAllowed: boolean;
+  /**
+   * M12c: the synthetic mock is offered in development and test only. In production the connect
+   * button and every mock wording are hidden; an existing mock connection is still listed so it
+   * can be disconnected.
+   */
+  mockAllowed: boolean;
 }) {
   const router = useRouter();
   const [vehicleId, setVehicleId] = useState(vehicles[0]?.id ?? "");
@@ -79,8 +87,9 @@ export function BmwCarDataSettings({
         <div>
           <h2 className="text-lg font-semibold">BMW CarData</h2>
           <p className="mt-1 text-sm text-muted">
-            Manual mode remains available. Mock data is synthetic and visibly separate from personal
-            CarData.
+            {mockAllowed
+              ? "Manual entries keep working without a connection. Mock data is synthetic and kept apart from BMW data."
+              : "Manual entries keep working without a connection."}
           </p>
         </div>
       </CardHeader>
@@ -103,21 +112,23 @@ export function BmwCarDataSettings({
             </select>
           </label>
         )}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending || !vehicleId}
-            onClick={async () => {
-              const data = await mutate("/api/v1/bmw/connections", { vehicleId });
-              if (data)
-                setMessage(
-                  "Mock connection created. Start the worker to process its synthetic snapshot."
-                );
-            }}
-          >
-            Connect deterministic mock
-          </Button>
+        <div className="flex flex-wrap gap-2 empty:hidden">
+          {mockAllowed ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || !vehicleId}
+              onClick={async () => {
+                const data = await mutate("/api/v1/bmw/connections", { vehicleId });
+                if (data)
+                  setMessage(
+                    "Mock connection created. Start the worker to process its synthetic snapshot."
+                  );
+              }}
+            >
+              Connect synthetic mock
+            </Button>
+          ) : null}
           {personalAllowed ? (
             <Button
               type="button"
@@ -133,13 +144,11 @@ export function BmwCarDataSettings({
         </div>
         {!personalAllowed ? (
           <p className="text-sm text-muted">
-            Personal live access is disabled by the server-side owner allowlist and local feature
-            gate.
+            Connecting a BMW isn&apos;t available for this account.
           </p>
         ) : selectedVehicle?.vin ? null : (
           <p className="text-sm text-warning">
-            Record this vehicle&apos;s VIN before personal authorization; MBoard will require an
-            exact authorized mapping match.
+            Add this vehicle&apos;s VIN in My Garage first; BMW must confirm the same VIN.
           </p>
         )}
         {authorization ? (
@@ -206,7 +215,7 @@ export function BmwCarDataSettings({
                 checked={allowCreateContainer}
                 onChange={(event) => setAllowCreateContainer(event.target.checked)}
               />
-              Deliberately create a compatible container if no reusable active container exists
+              Create a compatible container if none can be reused
             </label>
             <Button
               type="button"
@@ -220,7 +229,7 @@ export function BmwCarDataSettings({
                 if (data) {
                   setMappings([]);
                   setAuthorization(null);
-                  setMessage("Vehicle linked and initial snapshot requested.");
+                  setMessage("Vehicle linked. The first data is on its way.");
                 }
               }}
             >
@@ -237,20 +246,18 @@ export function BmwCarDataSettings({
           ) : null}
         </div>
         {connections.length === 0 ? (
-          <p className="text-sm text-muted">No BMW or mock connection is configured.</p>
+          <p className="text-sm text-muted">
+            {mockAllowed ? "No BMW or mock connection yet." : "No BMW connection yet."}
+          </p>
         ) : (
           <ul className="space-y-3">
             {connections.map((connection) => (
               <li key={connection.id} className="rounded-xl border border-border p-4 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="font-semibold">
-                      {connection.providerMode === "mock"
-                        ? "Deterministic mock"
-                        : "Personal CarData"}
-                    </p>
-                    <p className="mt-1 text-muted">
-                      {connection.status} · stream {connection.streamStatus}
+                    <p className="font-semibold">{connectionTitle(connection.providerMode)}</p>
+                    <p className="mt-1 text-muted" data-testid="bmw-connection-state">
+                      {connectionStateText(connection.status, connection.streamStatus)}
                     </p>
                     <p className="mt-1 text-muted">
                       Last full sync:{" "}
@@ -277,7 +284,7 @@ export function BmwCarDataSettings({
                         const data = await mutate(`/api/v1/bmw/connections/${connection.id}/sync`, {
                           vehicleId
                         });
-                        if (data) setMessage("Sync request queued or coalesced.");
+                        if (data) setMessage("Sync requested.");
                       }}
                     >
                       Sync now

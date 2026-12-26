@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  costPerKmPresentation,
   categoryHref,
   EXPENSES_COLOUR,
   expenseCountLabel,
@@ -101,5 +102,53 @@ describe("expense presentation", () => {
       { year: "2025", totalCents: 300, count: 1, approximate: true }
     ]);
     expect(yearSlots([])).toEqual([]);
+  });
+});
+
+describe("Cost per km card (M12c)", () => {
+  const known = {
+    kind: "known" as const,
+    centsPerKm: 1_234_500 / 35_555,
+    totalCents: 1_234_500,
+    distanceKm: 35_555,
+    distanceApproximate: false,
+    approximate: false,
+    sinceOn: "2024-07-08"
+  };
+
+  it("formats the cost with two decimals and the distance since purchase", () => {
+    expect(costPerKmPresentation(known)).toEqual({
+      value: "€0.35",
+      subline: "Recorded costs ÷ 35,555 km since 8 Jul 2024"
+    });
+    expect(
+      costPerKmPresentation({
+        ...known,
+        approximate: true,
+        distanceApproximate: true,
+        sinceOn: null
+      })
+    ).toEqual({ value: "≈€0.35", subline: "Recorded costs ÷ ≈35,555 km since purchase" });
+    expect(costPerKmPresentation({ ...known, approximate: true }).value).toBe("≈€0.35");
+  });
+
+  it("never shows €0 for a tiny cost", () => {
+    expect(costPerKmPresentation({ ...known, centsPerKm: 0.2 }).value).toBe("Less than €0.01");
+  });
+
+  it("says Unknown with a short reason", () => {
+    expect(costPerKmPresentation({ kind: "unknown", reason: "no_acquisition_odometer" })).toEqual({
+      value: "Unknown",
+      subline: "Add the odometer at purchase in My Garage"
+    });
+    expect(costPerKmPresentation({ kind: "unknown", reason: "no_distance" }).subline).toBe(
+      "No distance recorded since purchase yet"
+    );
+    expect(costPerKmPresentation({ kind: "unknown", reason: "no_reading" }).subline).toBe(
+      "No odometer reading yet"
+    );
+    expect(costPerKmPresentation({ kind: "unknown", reason: "no_known_amounts" }).subline).toBe(
+      "No known amounts yet"
+    );
   });
 });

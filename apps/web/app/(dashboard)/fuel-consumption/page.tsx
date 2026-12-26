@@ -1,5 +1,5 @@
 import { REFUEL_PAGE_SIZE, type FuelPageView } from "@mboard/domain";
-import { Droplets, Fuel, ReceiptText, Tag, Wallet } from "lucide-react";
+import { Droplets, Fuel, Tag, Wallet } from "lucide-react";
 import Link from "next/link";
 
 import { ChainBadge } from "@/components/fuel/chain-badge";
@@ -26,31 +26,34 @@ import {
 } from "@/lib/fuel-presentation";
 import { parseYear } from "@/lib/server/fuel-validation";
 import { requirePrincipal } from "@/lib/server/session";
+import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { fuelService, vehicleService } from "@/lib/server/services";
 import { cn } from "@/lib/utils";
 
 const TITLE = "Fuel";
-const DESCRIPTION =
-  "Your refuels: what you paid, where and for which grade. The price per litre is derived from litres and the total.";
-
+/**
+ * M12c (owner's site sweep): three cards. The refuel count is a sub-line of Total spent rather
+ * than a card holding one number; on phones Total spent spans the row above Litres and Average
+ * price, from `lg` the three stand side by side. "Weighted by litres" is gone (Help explains it).
+ */
 function Summary({ view }: { view: FuelPageView }) {
   const { summary } = view;
   return (
-    <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="fuel-summary">
-      <MetricCard icon={Wallet} label="Total spent" value={formatEuroCents(summary.totalCents)} />
-      <MetricCard icon={Droplets} label="Litres" value={formatLitresTotal(summary.centilitres)} />
+    <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3" data-testid="fuel-summary">
       <MetricCard
-        icon={ReceiptText}
-        label="Refuels"
-        value={summary.count.toLocaleString("en-GB")}
+        icon={Wallet}
+        label="Total spent"
+        value={formatEuroCents(summary.totalCents)}
+        sublines={[refuelCountLabel(summary.count)]}
+        className="col-span-2 lg:col-span-1"
       />
+      <MetricCard icon={Droplets} label="Litres" value={formatLitresTotal(summary.centilitres)} />
       <MetricCard
         icon={Tag}
         label="Average price"
         value={
           summary.averageMilli === null ? "Unknown" : formatPricePerLitre(summary.averageMilli)
         }
-        sublines={["Weighted by litres"]}
       />
     </div>
   );
@@ -151,7 +154,7 @@ export default async function FuelPage({
   if (!vehicle)
     return (
       <>
-        <PageHeader title={TITLE} description={DESCRIPTION} icon={Fuel} />
+        <PageHeader title={TITLE} icon={Fuel} />
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
@@ -177,18 +180,20 @@ export default async function FuelPage({
 
   return (
     <>
-      <PageHeader
-        title={TITLE}
-        description={DESCRIPTION}
-        icon={Fuel}
-        actions={
-          supported ? (
-            <div className="grid grid-cols-1 lg:flex" data-testid="fuel-actions">
-              <AddRefuelLauncher context={context} className="w-full lg:w-auto" />
-            </div>
-          ) : null
-        }
-      />
+      <PageHeader title={TITLE} icon={Fuel} />
+      {/*
+       * M12c follow-up: the page's add button sits in the shared page-action row below the title,
+       * as on Expenses (full width on phones, content width and left-aligned from `lg`). No button
+       * when the car can't take refuels.
+       */}
+      {supported ? (
+        <div data-testid="fuel-actions" className={pageActionRowClassName}>
+          <AddRefuelLauncher
+            context={context}
+            className={`col-span-2 ${pageActionButtonClassName}`}
+          />
+        </div>
+      ) : null}
       {view.options.supported ? null : (
         <Card className="mb-4" data-testid="refuels-unsupported">
           <CardContent className="p-5 text-sm text-muted">
@@ -202,7 +207,7 @@ export default async function FuelPage({
       {!anyRefuels ? (
         supported ? (
           <Card data-testid="fuel-empty">
-            {/* One line only; the page header's "Add refuel" is the single add action. */}
+            {/* One line only; the page action "Add refuel" is the single add action. */}
             <CardContent className="p-5 text-sm text-muted">No refuels yet.</CardContent>
           </Card>
         ) : null

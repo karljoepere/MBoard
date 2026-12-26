@@ -6,6 +6,7 @@ import {
   buildExpenseStatistics,
   categoryTotals,
   costOfOwnership,
+  costPerKm,
   crossesPeriodEnd,
   expensePeriod,
   expenseYears,
@@ -479,6 +480,31 @@ describe("buildExpenseStatistics", () => {
       [2026, 30_000]
     ]);
     expect(stats.ownership).toMatchObject({ purchaseCents: 4_790_000, totalCents: 4_860_000 });
+    // M12c: without an acquisition odometer the cost per km is unknown, never €0.
+    expect(stats.costPerKm).toEqual({ kind: "unknown", reason: "no_acquisition_odometer" });
+  });
+
+  it("All time: cost per km from the same total as Total spent and the distance since purchase", () => {
+    const stats = buildExpenseStatistics({
+      rows,
+      year: null,
+      today: "2026-12-06",
+      acquiredOn: "2025-01-01",
+      acquisitionPriceCents: 4_790_000,
+      acquisitionKm: 50_000,
+      latestReading: { km: 85_000, precision: "exact" }
+    });
+    // €700.00 ÷ 35,000 km: the previous owner's row and the purchase price are not included.
+    expect(stats.costPerKm).toEqual({
+      kind: "known",
+      centsPerKm: 2,
+      totalCents: 70_000,
+      distanceKm: 35_000,
+      distanceApproximate: false,
+      approximate: false,
+      sinceOn: "2025-01-01"
+    });
+    expect(stats.costPerKm?.kind === "known" && stats.costPerKm.totalCents).toBe(stats.total.cents);
   });
 
   it("a year: scoped figures with the comparison and without yearly bars or ownership", () => {
@@ -494,6 +520,19 @@ describe("buildExpenseStatistics", () => {
     expect(stats.comparison).toMatchObject({ currentCents: 30_000, previousCents: 40_000 });
     expect(stats.yearly).toBeNull();
     expect(stats.ownership).toBeNull();
+  });
+
+  it("a year never has a cost per km (per-year distance isn't reliable yet)", () => {
+    const stats = buildExpenseStatistics({
+      rows,
+      year: 2026,
+      today: "2026-12-06",
+      acquiredOn: "2025-01-01",
+      acquisitionPriceCents: null,
+      acquisitionKm: 50_000,
+      latestReading: { km: 85_000, precision: "exact" }
+    });
+    expect(stats.costPerKm).toBeNull();
   });
 
   it("has no average when every amount is unknown, and an empty view without expenses", () => {
@@ -519,6 +558,117 @@ describe("buildExpenseStatistics", () => {
   });
 });
 
+describe("cost per km (M12c)", () => {
+  const exactTotal = summarizeAmounts(
+    [expense({ amountCents: 1_234_500 }), expense({ amountCents: null })],
+    expensePeriod(null)
+  );
+
+  it("divides the known recorded costs by the distance since purchase, unrounded", () => {
+    expect(
+      costPerKm({
+        total: exactTotal,
+        acquisitionKm: 49_000,
+        acquiredOn: "2024-07-08",
+        latestReading: { km: 84_555, precision: "exact" }
+      })
+    ).toEqual({
+      kind: "known",
+      centsPerKm: 1_234_500 / 35_555,
+      totalCents: 1_234_500,
+      distanceKm: 35_555,
+      distanceApproximate: false,
+      approximate: false,
+      sinceOn: "2024-07-08"
+    });
+  });
+
+  it("is approximate with an approximate reading or an approximate amount", () => {
+    const approximateReading = costPerKm({
+      total: exactTotal,
+      acquisitionKm: 49_000,
+      acquiredOn: null,
+      latestReading: { km: 84_555, precision: "approximate" }
+    });
+    expect(approximateReading).toMatchObject({
+      kind: "known",
+      approximate: true,
+      distanceApproximate: true,
+      sinceOn: null
+    });
+    const approximateAmount = costPerKm({
+      total: summarizeAmounts(
+        [expense({ amountCents: 5_000, amountPrecision: "approximate" })],
+        expensePeriod(null)
+      ),
+      acquisitionKm: 49_000,
+      acquiredOn: "2024-07-08",
+      latestReading: { km: 84_555, precision: "exact" }
+    });
+    expect(approximateAmount).toMatchObject({
+      kind: "known",
+      approximate: true,
+      distanceApproximate: false
+    });
+  });
+
+  it("is unknown without an acquisition odometer, a reading or a known amount", () => {
+    const base = {
+      total: exactTotal,
+      acquisitionKm: 49_000,
+      acquiredOn: "2024-07-08",
+      latestReading: { km: 84_555, precision: "exact" }
+    };
+    expect(costPerKm({ ...base, acquisitionKm: null })).toEqual({
+      kind: "unknown",
+      reason: "no_acquisition_odometer"
+    });
+    expect(costPerKm({ ...base, latestReading: null })).toEqual({
+      kind: "unknown",
+      reason: "no_reading"
+    });
+    expect(
+      costPerKm({
+        ...base,
+        total: summarizeAmounts([expense({ amountCents: null })], expensePeriod(null))
+      })
+    ).toEqual({ kind: "unknown", reason: "no_known_amounts" });
+    expect(costPerKm({ ...base, total: summarizeAmounts([], expensePeriod(null)) })).toEqual({
+      kind: "unknown",
+      reason: "no_known_amounts"
+    });
+  });
+
+  it("is unknown for a zero or negative distance, never €0 or a negative cost", () => {
+    const base = { total: exactTotal, acquiredOn: "2024-07-08" };
+    expect(
+      costPerKm({
+        ...base,
+        acquisitionKm: 84_555,
+        latestReading: { km: 84_555, precision: "exact" }
+      })
+    ).toEqual({ kind: "unknown", reason: "no_distance" });
+    expect(
+      costPerKm({
+        ...base,
+        acquisitionKm: 90_000,
+        latestReading: { km: 84_555, precision: "exact" }
+      })
+    ).toEqual({ kind: "unknown", reason: "no_distance" });
+  });
+
+  it("works for a car bought today with a short first drive", () => {
+    expect(
+      costPerKm({
+        total: summarizeAmounts([expense({ amountCents: 4_000 })], expensePeriod(null)),
+        acquisitionKm: 84_500,
+        acquiredOn: "2026-12-26",
+        latestReading: { km: 84_540, precision: "exact" }
+      })
+    ).toMatchObject({ kind: "known", centsPerKm: 100, distanceKm: 40, sinceOn: "2026-12-26" });
+  });
+});
+
 describe("ExpenseStatisticsService", () => {
   const vehicle = {
     id: "v1",
@@ -538,10 +688,18 @@ describe("ExpenseStatisticsService", () => {
       return Promise.resolve([expense({ occurredOn: "2026-12-05" })]);
     }
   };
+  const latestReads: string[] = [];
+  const odometer = {
+    latestApplicable: (ownerId: string, vehicleId: string) => {
+      latestReads.push(`${ownerId}/${vehicleId}`);
+      return Promise.resolve(null);
+    }
+  };
   // 22:30 UTC on 5 Dec is already 6 Dec in Tallinn.
   const service = new ExpenseStatisticsService(
     garage,
     repository,
+    odometer,
     () => new Date("2026-12-05T22:30:00Z")
   );
 
@@ -554,6 +712,17 @@ describe("ExpenseStatisticsService", () => {
     expect(view?.today).toBe("2026-12-06");
     expect(view?.total.cents).toBe(10_000);
     expect(reads).toEqual(["owner-a/v1"]);
+    // M12c: All time reads the latest reading for the owner's vehicle only.
+    expect(latestReads).toEqual(["owner-a/v1"]);
+    expect(view?.costPerKm).toEqual({ kind: "unknown", reason: "no_acquisition_odometer" });
+    latestReads.length = 0;
+    const year = await service.view(
+      { userId: "owner-a", role: "member", email: "a@example.test" },
+      "v1",
+      2026
+    );
+    expect(year?.costPerKm).toBeNull();
+    expect(latestReads).toEqual([]);
   });
 
   it("returns null for another owner's vehicle without reading expenses", async () => {
@@ -562,5 +731,6 @@ describe("ExpenseStatisticsService", () => {
       await service.view({ userId: "owner-b", role: "member", email: "b@example.test" }, "v1", null)
     ).toBeNull();
     expect(reads).toEqual([]);
+    expect(latestReads).toEqual([]);
   });
 });

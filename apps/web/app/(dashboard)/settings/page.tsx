@@ -12,6 +12,7 @@ import {
 import {
   ACCOUNT_SUBTITLE,
   ADMINISTRATION_SUBTITLE,
+  HELP_SUBTITLE,
   bmwSubtitle,
   garageSubtitle,
   roleLabel,
@@ -38,6 +39,7 @@ export default async function SettingsPage() {
         bmw: bmwSubtitle(overview.kind === "empty" ? null : overview.health),
         data: storageSubtitle(documents.usedBytes + gallery.usedBytes),
         sharing: sharingSubtitle(links.filter(({ status }) => status === "active").length),
+        help: HELP_SUBTITLE,
         admin: ADMINISTRATION_SUBTITLE
       }}
     >

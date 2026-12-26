@@ -220,7 +220,8 @@ const tiles = (page: Page) => page.getByTestId("photo-tile");
 
 test("the empty gallery and the Add photo quick action", async ({ page }, testInfo) => {
   await gotoGallery(page);
-  await expect(page.getByText("Photos of your car, in albums.")).toBeVisible();
+  // M12c: no description under the title.
+  await expect(page.getByText("Photos of your car, in albums.")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Albums (0)" })).toBeVisible();
   await expect(page.getByText("No albums yet.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "All photos (0)" })).toBeVisible();

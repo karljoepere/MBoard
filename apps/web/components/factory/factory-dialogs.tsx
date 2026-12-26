@@ -165,10 +165,11 @@ function ImportArchiveForm({
   return (
     <div className="mt-5 space-y-4">
       <label className="block text-sm font-medium" htmlFor={inputId}>
-        CarData archive (XML)
+        BMW CarData archive (XML)
         <span className={hintClassName}>
-          The archive from the MyBMW portal → BMW CarData, at most 5 MB. Only the basic vehicle data
-          and the image are read; the file itself is not kept.
+          The archive from the MyBMW web portal → BMW CarData, at most 5 MB (Settings › Help
+          explains where to find it). Only the basic vehicle data and the image are read; the file
+          itself is not kept.
         </span>
       </label>
       <input
@@ -240,9 +241,9 @@ export function ImportArchiveLauncher({
 }) {
   return (
     <Launcher
-      label="Import CarData archive"
+      label="Import BMW archive (XML)"
       {...(className ? { className } : {})}
-      title="Import CarData archive"
+      title="Import BMW archive (XML)"
       description="Choose the archive to see what will change. Nothing is saved until you apply it."
     >
       {(onSaved, close) => (

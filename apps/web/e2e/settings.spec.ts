@@ -30,7 +30,8 @@ const SECTIONS = [
   ["/settings/garage", "My Garage"],
   ["/settings/bmw", "BMW CarData"],
   ["/settings/data", "Data & storage"],
-  ["/settings/sharing", "Sharing"]
+  ["/settings/sharing", "Sharing"],
+  ["/settings/help", "Help"]
 ] as const;
 
 async function freshContext(browser: Browser, testInfo: TestInfo) {
@@ -141,7 +142,8 @@ test("Settings opens on Account on desktop and as a list on phones", async ({ pa
     /^My Garage\s*2 vehicles$/,
     /^BMW CarData\s*Not set up$/,
     /^Data & storage\s*Less than 1 MB used$/,
-    /^Sharing\s*No active links$/
+    /^Sharing\s*No active links$/,
+    /^Help\s*How MBoard works$/
   ]);
   for (const row of await rows.all())
     expect((await row.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
@@ -152,7 +154,7 @@ test("Settings opens on Account on desktop and as a list on phones", async ({ pa
   await expect(page.getByRole("heading", { level: 1, name: "Data & storage" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(6);
 });
 
 test("every section page fits, and unknown or administrator pages don't exist for a member", async ({
@@ -232,7 +234,8 @@ test("the section list stands beside a section only from 1024 px", async ({ page
         /^My Garage\s*2 vehicles$/,
         /^BMW CarData\s*Not set up$/,
         /^Data & storage\s*Less than 1 MB used$/,
-        /^Sharing\s*No active links$/
+        /^Sharing\s*No active links$/,
+        /^Help\s*How MBoard works$/
       ]);
     await expectNoHorizontalOverflow(page, `${width}px /settings`);
 

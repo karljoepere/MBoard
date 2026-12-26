@@ -26,9 +26,6 @@ import { requirePrincipal } from "@/lib/server/session";
 import { attachmentService, modificationService, vehicleService } from "@/lib/server/services";
 import { cn } from "@/lib/utils";
 
-const DESCRIPTION =
-  "Parts fitted to or removed from the car, with their details, files and the cost of their linked expenses.";
-
 function FilterChips({
   filter,
   counts
@@ -113,7 +110,7 @@ export default async function ModificationsPage({
   if (!vehicle)
     return (
       <>
-        <PageHeader title="Modifications" description={DESCRIPTION} icon={Layers3} />
+        <PageHeader title="Modifications" icon={Layers3} />
         <Card>
           <CardContent className="p-5 text-sm text-muted">
             Add or select a vehicle in{" "}
@@ -140,7 +137,7 @@ export default async function ModificationsPage({
   if (selected)
     return (
       <>
-        <PageHeader title="Modifications" description={DESCRIPTION} icon={Layers3} />
+        <PageHeader title="Modifications" icon={Layers3} />
         <ModificationDetail
           view={selected}
           vehicleId={vehicle.id}
@@ -159,7 +156,7 @@ export default async function ModificationsPage({
   const empty = view.counts.all === 0;
   return (
     <>
-      <PageHeader title="Modifications" description={DESCRIPTION} icon={Layers3} />
+      <PageHeader title="Modifications" icon={Layers3} />
       <div data-testid="page-actions" className={pageActionRowClassName}>
         <ModificationLauncher
           vehicleId={vehicle.id}

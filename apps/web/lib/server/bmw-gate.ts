@@ -19,3 +19,19 @@ export function personalBmwAccessAllowedForEnvironment(
 export function personalBmwAccessAllowed(principal: ApplicationPrincipal): boolean {
   return personalBmwAccessAllowedForEnvironment(principal, getServerEnvironment());
 }
+
+/**
+ * The synthetic mock connection (M12c, owner's site sweep): available in development and test,
+ * where tests and CI depend on it, and not offered in production, where synthetic data must never
+ * sit beside the owner's real car. An existing mock connection is still listed in production so
+ * it can be disconnected.
+ */
+export function mockBmwConnectionAllowedForEnvironment(
+  environment: Pick<ServerEnvironment, "APP_ENV">
+): boolean {
+  return environment.APP_ENV !== "production";
+}
+
+export function mockBmwConnectionAllowed(): boolean {
+  return mockBmwConnectionAllowedForEnvironment(getServerEnvironment());
+}

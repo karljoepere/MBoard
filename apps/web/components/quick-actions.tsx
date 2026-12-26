@@ -38,7 +38,12 @@ const recordActions = [
     label: "Log maintenance",
     detail: "Completed work, schedules and cost"
   },
-  { icon: CircleDollarSign, kind: "expense", label: "Add expense", detail: "One payment" },
+  {
+    icon: CircleDollarSign,
+    kind: "expense",
+    label: "Add expense",
+    detail: "Parts, insurance, tax or any other cost"
+  },
   { icon: ListTodo, kind: "action", label: "Add action item", detail: "An issue or task" }
 ] as const satisfies ReadonlyArray<{ kind: QuickRecordKind; [key: string]: unknown }>;
 
@@ -99,7 +104,7 @@ function RecordOdometerForm({ vehicleId }: { vehicleId: string }) {
           aria-describedby="record-odometer-status"
         />
       </label>
-      <label className="block text-sm font-medium">
+      <label className="block min-w-0 text-sm font-medium">
         Measured at
         <input
           className={fieldClassName}
@@ -176,9 +181,7 @@ export function QuickActionsMenu({
           }}
         >
           <SheetTitle>Quick actions</SheetTitle>
-          <SheetDescription>
-            Record a new entry for the selected vehicle. More actions will be added over time.
-          </SheetDescription>
+          <SheetDescription>Record a new entry for the selected vehicle.</SheetDescription>
           <div className="mt-5 grid gap-2">
             <Button
               type="button"

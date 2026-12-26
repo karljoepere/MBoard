@@ -11,6 +11,8 @@ import {
   type ScheduleIntervals
 } from "@mboard/domain";
 
+import { measurementStamp, type MeasurementStamp } from "./time-format";
+
 const integer = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
 const euro = new Intl.NumberFormat("en-GB", { style: "currency", currency: "EUR" });
 // Calendar dates are rendered in UTC so a stored local date never shifts by a time zone.
@@ -306,4 +308,24 @@ export function eventChoiceLabel(event: {
   const [first, ...rest] = event.workItems;
   const summary = first ? first.description : "Service event";
   return `${formatDateRange(event.occurredOn, event.occurredOnLatest ?? null)} · ${summary}${rest.length ? ` +${rest.length}` : ""}`;
+}
+
+/**
+ * The muted line above the schedules (M12c, owner's site sweep): which reading drives distance
+ * status, short enough for one line at 390 px: "Based on 84,555 km · BMW, 34 min ago" (relative
+ * while newer than seven days, as on the Overview cards; the date from then on). The stamp lets
+ * the age render as `<time>` with the exact Tallinn time as its tooltip.
+ */
+export function maintenanceOdometerLine(
+  odometer: { km: number; provenance: "manual" | "bmw"; measuredAt: Date } | null,
+  now: Date
+): { text: string; stamp: MeasurementStamp | null } {
+  if (!odometer)
+    return { text: "No odometer reading yet, so distance status is unknown.", stamp: null };
+  const source = odometer.provenance === "manual" ? "Manual" : "BMW";
+  const stamp = measurementStamp(odometer.measuredAt, now);
+  return {
+    text: `Based on ${formatKm(odometer.km)} · ${source}, ${stamp ? stamp.text : "Invalid time"}`,
+    stamp
+  };
 }

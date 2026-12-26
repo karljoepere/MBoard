@@ -1009,7 +1009,8 @@ describe("ordering and pagination", () => {
     session.currentPrincipal.mockResolvedValue(A);
     const first = await overview(A, vehicleA2);
     expect(first.photoCount).toBe(53);
-    expect(first.photos).toHaveLength(48);
+    // M12c: 30 per page (was 48).
+    expect(first.photos).toHaveLength(30);
     expect(first.nextCursor).toMatch(/^g1_/);
     const next = await photosRoute.GET(
       json("GET", `${base(vehicleA2)}/photos?cursor=${encodeURIComponent(first.nextCursor ?? "")}`),
@@ -1017,7 +1018,7 @@ describe("ordering and pagination", () => {
     );
     const second = (await body<{ data: { photos: PhotoData[]; nextCursor: string | null } }>(next))
       .data;
-    expect(second.photos).toHaveLength(5);
+    expect(second.photos).toHaveLength(23);
     expect(second.nextCursor).toBeNull();
     const all = [...first.photos, ...second.photos];
     expect(new Set(all.map((p) => p.id)).size).toBe(53);
@@ -1026,11 +1027,21 @@ describe("ordering and pagination", () => {
       .sort(compareGalleryPhotos)
       .map((p) => p.id);
     expect(all.map((p) => p.id)).toEqual(expected);
-    // A deep link loads enough pages to include the photo.
+    // A deep link loads enough whole pages to include the photo: the 31st photo needs two pages,
+    // the 30th only one.
     const last = all.at(-1);
     if (!last) throw new Error("No photos.");
     const through = await gallery.overview(A, vehicleA2, last.id);
     expect(through?.page.photos.length).toBe(53);
+    const thirtyFirst = all[30];
+    const thirtieth = all[29];
+    if (!thirtyFirst || !thirtieth) throw new Error("Too few photos.");
+    const throughSecond = await gallery.overview(A, vehicleA2, thirtyFirst.id);
+    expect(throughSecond?.page.photos.length).toBe(53);
+    expect(throughSecond?.page.photos.map((p) => p.id)).toContain(thirtyFirst.id);
+    const throughFirst = await gallery.overview(A, vehicleA2, thirtieth.id);
+    expect(throughFirst?.page.photos.length).toBe(30);
+    expect(throughFirst?.page.nextCursor).toMatch(/^g1_/);
     const bad = await photosRoute.GET(
       json("GET", `${base(vehicleA2)}/photos?cursor=not-a-cursor`),
       ctx(vehicleA2)
