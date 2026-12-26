@@ -364,6 +364,8 @@ export const developmentEmails = pgTable(
     purpose: text("purpose").notNull(),
     subject: text("subject").notNull(),
     actionUrl: text("action_url").notNull(),
+    /** The plain-text body (M12d), so a captured reminder can be read; `null` for older rows. */
+    bodyText: text("body_text"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull()
   },
   (table) => [
@@ -2363,10 +2365,19 @@ export const operationsStatus = pgTable(
     failureCode: text("failure_code"),
     backupBytes: bigint("backup_bytes", { mode: "number" }),
     version: text("version"),
+    /** Reminder emails sent by the last daily run (M12d); only on the `reminders` row. */
+    emailsSent: integer("emails_sent"),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
   (table) => [
-    check("operations_status_component_valid", sql`${table.component} in ('worker', 'backup')`),
+    check(
+      "operations_status_component_valid",
+      sql`${table.component} in ('worker', 'backup', 'reminders')`
+    ),
+    check(
+      "operations_status_emails_sent_valid",
+      sql`${table.emailsSent} is null or (${table.component} = 'reminders' and ${table.emailsSent} >= 0)`
+    ),
     check(
       "operations_status_failure_code_valid",
       sql`${table.failureCode} is null or ${table.failureCode} ~ '^[a-z][a-z0-9_]{0,47}$'`
@@ -2379,5 +2390,112 @@ export const operationsStatus = pgTable(
       "operations_status_version_valid",
       sql`${table.version} is null or (${table.component} = 'worker' and ${table.version} ~ '^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$')`
     )
+  ]
+);
+
+// ---------------------------------------------------------------------------------------------
+// Milestone 12d (ADR-028): email reminders
+
+/**
+ * Which reminder types a user wants. No row means every type is on. `*_changed_at` is when the
+ * switch last moved: turning a type back on silences what was triggered meanwhile only if a daily
+ * run passed while it was off.
+ */
+export const reminderPreferences = pgTable("reminder_preferences", {
+  ownerId: uuid("owner_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  maintenance: boolean("maintenance").default(true).notNull(),
+  maintenanceChangedAt: utcTimestamp("maintenance_changed_at"),
+  deadlines: boolean("deadlines").default(true).notNull(),
+  deadlinesChangedAt: utcTimestamp("deadlines_changed_at"),
+  bmw: boolean("bmw").default(true).notNull(),
+  bmwChangedAt: utcTimestamp("bmw_changed_at"),
+  createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+  updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+});
+
+/**
+ * One row per user and local day: the claim that keeps the daily email to one. It holds no message
+ * text and no address. `claimed` means that the email is being sent (its records are committed).
+ */
+export const reminderDigests = pgTable(
+  "reminder_digests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    digestOn: date("digest_on", { mode: "string" }).notNull(),
+    status: text("status").notNull(),
+    attempts: integer("attempts").default(1).notNull(),
+    /** Fences one attempt: only the worker that made this claim can finish it. */
+    claimToken: uuid("claim_token").notNull(),
+    claimExpiresAt: utcTimestamp("claim_expires_at").notNull(),
+    /** Resend's idempotency key; an attempt that may have been delivered is repeated with it. */
+    deliveryKey: uuid("delivery_key").notNull(),
+    nextAttemptAt: utcTimestamp("next_attempt_at"),
+    failureCode: text("failure_code"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
+  },
+  (table) => [
+    unique("reminder_digests_owner_day_unique").on(table.ownerId, table.digestOn),
+    unique("reminder_digests_owner_id_unique").on(table.ownerId, table.id),
+    check(
+      "reminder_digests_status_valid",
+      sql`${table.status} in ('claimed', 'sent', 'failed', 'uncertain', 'nothing')`
+    ),
+    check("reminder_digests_attempts_valid", sql`${table.attempts} between 1 and 6`),
+    check(
+      "reminder_digests_failure_code_valid",
+      sql`${table.failureCode} is null or ${table.failureCode} ~ '^[a-z][a-z0-9_]{0,47}$'`
+    )
+  ]
+);
+
+/**
+ * Reminders already sent, one per (user, kind, subject, cycle), so none is sent twice. Without a
+ * digest the reminder was silenced when its type was turned back on. The subject (a schedule, an
+ * action item or a BMW connection) has no foreign key: a deleted one simply never matches again.
+ */
+export const reminderRecords = pgTable(
+  "reminder_records",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id").notNull(),
+    vehicleId: uuid("vehicle_id").notNull(),
+    kind: text("kind").notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    cycleKey: text("cycle_key").notNull(),
+    /** The local day of the email (or, when silenced, the day it counts from). */
+    recordedOn: date("recorded_on", { mode: "string" }).notNull(),
+    digestId: uuid("digest_id"),
+    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.ownerId, table.vehicleId],
+      foreignColumns: [vehicles.ownerId, vehicles.id],
+      name: "reminder_records_owner_vehicle_fk"
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.ownerId, table.digestId],
+      foreignColumns: [reminderDigests.ownerId, reminderDigests.id],
+      name: "reminder_records_owner_digest_fk"
+    }).onDelete("cascade"),
+    unique("reminder_records_once_unique").on(
+      table.ownerId,
+      table.kind,
+      table.subjectId,
+      table.cycleKey
+    ),
+    index("reminder_records_owner_vehicle_idx").on(table.ownerId, table.vehicleId),
+    index("reminder_records_owner_digest_idx").on(table.ownerId, table.digestId),
+    check(
+      "reminder_records_kind_valid",
+      sql`${table.kind} in ('maintenance_approaching', 'maintenance_due', 'deadline_approaching', 'deadline_due', 'bmw_reauthorization', 'bmw_reauthorization_followup')`
+    ),
+    check("reminder_records_cycle_key_valid", sql`${table.cycleKey} ~ '^[a-z0-9:|-]{1,80}$'`)
   ]
 );

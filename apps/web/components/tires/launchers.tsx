@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "@/components/maintenance/form-dialog";
-import { Launcher } from "@/components/maintenance/launchers";
+import { AddLabel, Launcher } from "@/components/maintenance/launchers";
 import { PeriodForm, TireSetForm, WheelSetForm } from "@/components/tires/record-forms";
 import { ChangeWheelsForm, SwitchTiresForm } from "@/components/tires/switch-forms";
 import {
@@ -73,7 +73,7 @@ export function TireSetLauncher({
 }) {
   return (
     <Launcher
-      label={label}
+      label={<AddLabel label={label} pageLevel={!initial && size !== "sm"} />}
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
       {...(className ? { className } : {})}

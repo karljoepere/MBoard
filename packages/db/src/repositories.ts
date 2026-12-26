@@ -717,7 +717,13 @@ export class OdometerRepository {
 export class DevelopmentEmailRepository {
   constructor(private readonly db: MBoardDatabase) {}
 
-  async capture(input: { recipient: string; purpose: string; subject: string; actionUrl: string }) {
+  async capture(input: {
+    recipient: string;
+    purpose: string;
+    subject: string;
+    actionUrl: string;
+    bodyText: string;
+  }) {
     await this.db.insert(developmentEmails).values(input);
   }
 

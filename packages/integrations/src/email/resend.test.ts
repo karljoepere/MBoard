@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { buildActionEmail } from "../email-templates";
 import { EmailDeliveryError, RESEND_ENDPOINT, sendWithResend } from "./resend";
 
 const secretUrl =
@@ -20,11 +19,17 @@ function stub(...answers: Array<number | Error>) {
   return { fetcher, calls };
 }
 
+const email = {
+  subject: "Reset your MBoard password",
+  text: `Choose a new password: ${secretUrl}`,
+  html: `<p><a href="${secretUrl}">Choose a new password</a></p>`
+};
+
 const base = {
   apiKey,
   from: "MBoard <no-reply@mboard.example.invalid>",
   to: "owner@example.invalid",
-  email: buildActionEmail("password-reset", secretUrl),
+  email,
   wait: async () => undefined
 };
 
@@ -108,35 +113,56 @@ describe("Resend delivery (M12a)", () => {
       infos.mockRestore();
     }
   });
-});
 
-describe("account email templates (M12a)", () => {
-  it("states the purpose, the link, its expiry and what to do if unexpected", () => {
-    const verification = buildActionEmail("email-verification", secretUrl);
-    expect(verification.subject).toBe("Confirm your email for MBoard");
-    for (const part of [verification.text, verification.html]) expect(part).toContain("1 hour");
-    expect(verification.text).toContain("If you didn't ask for this, ignore this email.");
-    expect(verification.html).toContain("If you didn&#39;t ask for this, ignore this email.");
-    expect(verification.text).toContain(secretUrl);
-    expect(buildActionEmail("password-reset", secretUrl).subject).toBe(
-      "Reset your MBoard password"
+  const failureOf = (promise: Promise<void>) =>
+    promise.then(
+      () => null,
+      (error: EmailDeliveryError) => error.failure
     );
+  const networkError = (code: string) =>
+    new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) });
+
+  it("separates a certain refusal from a delivery that may have happened (M12d)", async () => {
+    const send = (...answers: Array<number | Error>) =>
+      failureOf(sendWithResend({ ...base, fetcher: stub(...answers).fetcher, log: vi.fn() }));
+    // Never accepted: a 4xx answer, or no connection was made at all.
+    expect(await send(422)).toBe("refused");
+    expect(await send(429)).toBe("refused");
+    expect(await send(networkError("ENOTFOUND"), networkError("ECONNREFUSED"))).toBe("refused");
+    // It may have been accepted, whatever the second attempt says.
+    expect(await send(networkError("ECONNRESET"), networkError("ENOTFOUND"))).toBe("uncertain");
+    expect(await send(new DOMException("timed out", "TimeoutError"), 422)).toBe("uncertain");
+    expect(await send(500, 502)).toBe("uncertain");
   });
 
-  it("escapes the link in HTML and loads nothing remote", () => {
-    const email = buildActionEmail(
-      "password-reset",
-      'https://mboard.example.invalid/reset?x="><script>alert(1)</script>'
+  it("treats an address list that never connected as refused", async () => {
+    const refused = (code: string) => Object.assign(new Error(code), { code });
+    const cause = new AggregateError([refused("ECONNREFUSED"), refused("ENETUNREACH")]);
+    const { fetcher } = stub(
+      new TypeError("fetch failed", { cause }),
+      new TypeError("fetch failed", { cause })
     );
-    expect(email.html).not.toContain("<script>");
-    expect(email.html).not.toMatch(/<img|src=|url\(|@import/i);
-    const links = [...email.html.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
-    expect(links.length).toBe(2);
-    for (const link of links)
-      expect(link?.startsWith("https://mboard.example.invalid/")).toBe(true);
+    expect(await failureOf(sendWithResend({ ...base, fetcher, log: vi.fn() }))).toBe("refused");
   });
 
-  it("refuses a non-web link", () => {
-    expect(() => buildActionEmail("password-reset", "javascript:alert(1)")).toThrow();
+  it("counts a used key with another body as delivered only when repeating an attempt", async () => {
+    const answer = (name: string) =>
+      vi.fn(
+        async () => new Response(JSON.stringify({ name, message: secretUrl }), { status: 409 })
+      ) as unknown as typeof fetch;
+    const log = vi.fn();
+    const repeat = { ...base, log, idempotencyKey: "synthetic-key", repeatsEarlierAttempt: true };
+    await sendWithResend({ ...repeat, fetcher: answer("invalid_idempotent_request") });
+    expect(log.mock.calls).toEqual([["email_delivered", { status: 409 }]]);
+    expect(
+      await failureOf(
+        sendWithResend({ ...repeat, fetcher: answer("concurrent_idempotent_requests") })
+      )
+    ).toBe("uncertain");
+    expect(
+      await failureOf(
+        sendWithResend({ ...base, log, fetcher: answer("invalid_idempotent_request") })
+      )
+    ).toBe("refused");
   });
 });

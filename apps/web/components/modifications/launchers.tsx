@@ -4,7 +4,7 @@ import type { ModificationFields } from "@mboard/domain";
 import { useRouter } from "next/navigation";
 
 import { ConfirmDialog } from "@/components/maintenance/form-dialog";
-import { Launcher } from "@/components/maintenance/launchers";
+import { AddLabel, Launcher } from "@/components/maintenance/launchers";
 import { MarkRemovedForm, ModificationForm } from "@/components/modifications/modification-form";
 import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
 
@@ -35,7 +35,7 @@ export function ModificationLauncher({
 }) {
   return (
     <Launcher
-      label={label}
+      label={<AddLabel label={label} pageLevel={!initial && size !== "sm"} />}
       {...(variant ? { variant } : {})}
       {...(size ? { size } : {})}
       {...(className ? { className } : {})}

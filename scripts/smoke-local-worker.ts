@@ -34,7 +34,11 @@ try {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 250);
   try {
-    await startWorker(process.env, { signal: abort.signal, idlePollMs: 25 });
+    // Reminders would claim today's email and capture it, which is a persistent change.
+    await startWorker(
+      { ...process.env, MBOARD_REMINDERS: "off" },
+      { signal: abort.signal, idlePollMs: 25 }
+    );
   } finally {
     clearTimeout(timeout);
   }

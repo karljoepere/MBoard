@@ -25,7 +25,7 @@ Milestone 5a implementation rules (synthetic examples only; the table above is n
 
 Synthetic example: interval 10,000 km / 12 months, last performed between 1 and 31 Dec 2025 at ≈40,000 km, current 45,000 km → next due ≈50,000 km and ≈1 Dec 2026.
 
-Reminders server scheduler checks approaching/due thresholds on telemetry ingest and daily calendar run; unique cycle + threshold key (one email across km/time trigger), optional overdue cadence configurable later, no repeat for every sync. New confirmed service resets cycle. Interval edit recalc and define revised reminder state deliberately; don't spam for minor edits. When crossing both thresholds at once send due only; initial import overdue not automatically blast historical mail; user opt-in. Registered email only, no faults/low fuel messages. Retry with bounded backoff/outbox; verify provider idempotency.
+Reminders are built in M12d; see "Email reminders (Milestone 12d)" below, which replaces the earlier plan here (an opt-in, per-ingest check and a configurable overdue cadence).
 
 ## Events and expenses
 Canonical event + work items + expense(s); view-specific summaries derive from same data. M5a: completed events only; one expense per payment without allocations; an event may have zero or more expenses; the event odometer is stored on the event only; deleting an event deletes its work items and, after explicit confirmation, its expenses, while resolved action items are unlinked. Recorded-cost sums count known amounts and report unknown amounts separately. Invoice may include multiple parts/categories, allocate expense or use parent once, never both. Quote not paid, unknown amount null/not zero, refunds adjustments, prior owner costs excluded from personal period, estimates labeled separately. Expenses including fuel and mods are recorded totals, not exhaustive ownership. Actual ownership start date/odometer user-supplied; do not substitute first registration. Period-bound cost/km denominator and numerator same coverage; if missing boundary or distance <=0 no ratio. TCO optional purchase value minus user-estimated resale plus incurred costs, no auto market estimate, avoid including purchase twice. Recurring costs explicit records, no automatic duplication. Expense edits cascade derived views transactionally. Export explicit scope/estimates and selected records; redact guest fields/files.
@@ -150,3 +150,15 @@ ADR-025, owner decisions of 11 Dec 2026:
 - **Photos:** only photos in an album the link includes; their place only with photo places on. Deleting an album removes it from every link.
 - **Free text** is shown exactly as recorded; MBoard doesn't remove names, numbers or a VIN typed into a note.
 - Due status, tire distance and approximate or unknown amounts use the same domain functions as the owner's pages.
+
+## Email reminders (Milestone 12d)
+
+ADR-028; owner decisions of 21 and 26 Dec 2026.
+- One email per user and day, at or after 08:00 Europe/Tallinn, only when there is something to say. It groups lines by vehicle, then by type. Missed at 08:00: sent later the same day, never on another day.
+- **Maintenance** (own schedules only): one line when a schedule is "approaching" and one when it is due or overdue, by the same calculation as the Maintenance page. If it is already due, only "due" is sent. Unknown status sends nothing. The cycle is the next due km and date: logged work, a new baseline or a changed interval starts new reminders; odometer readings don't.
+- **Issues and tasks** (open, or in progress, with a deadline): one line from 7 days before and one on the deadline day. A deadline less than 7 days away gets its first line at the next run. A new date starts new reminders. Closing or deleting the item stops them. A deadline that passed without its "due" line gets it once.
+- **BMW connection:** one line when it needs a new sign-in, one more after 3 days, then nothing until it has worked and broken again.
+- **Switches** per type, on by default. What was triggered while a type was off isn't sent later. Off and on again before the next 08:00 changes nothing.
+- No email for archived vehicles, or for users without application access or a verified address.
+- First run: work already due or approaching is reported once; nothing is backdated.
+- Preview: today's own digest to the user's own address, 3 a day, without recording a reminder as sent.

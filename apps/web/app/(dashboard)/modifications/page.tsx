@@ -21,7 +21,7 @@ import {
   modificationRowDetail,
   modificationsHref
 } from "@/lib/modification-presentation";
-import { pageActionRowClassName } from "@/lib/page-actions";
+import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
 import { requirePrincipal } from "@/lib/server/session";
 import { attachmentService, modificationService, vehicleService } from "@/lib/server/services";
 import { cn } from "@/lib/utils";
@@ -162,7 +162,7 @@ export default async function ModificationsPage({
           vehicleId={vehicle.id}
           today={view.today}
           label="Add modification"
-          className="col-span-2 w-full px-3 lg:w-auto lg:px-4"
+          className={`col-span-2 ${pageActionButtonClassName}`}
           initiallyOpen={params.add === "modification"}
         />
       </div>

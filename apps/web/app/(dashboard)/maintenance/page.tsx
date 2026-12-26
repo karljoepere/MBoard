@@ -78,7 +78,12 @@ function ScheduleCard({
   );
 }
 
-export default async function MaintenancePage() {
+export default async function MaintenancePage({
+  searchParams
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { item: linkedItem } = await searchParams;
   const principal = await requirePrincipal();
   const vehicle = await vehicleService.selected(principal);
   if (!vehicle)
@@ -201,7 +206,19 @@ export default async function MaintenancePage() {
           Action items
         </h2>
         <Card className="p-4">
-          <ActionItemsPanel vehicleId={vehicle.id} items={rows} events={choices} />
+          {typeof linkedItem === "string" && !rows.some(({ id }) => id === linkedItem) ? (
+            <p data-testid="linked-item-missing" className="mb-4 text-sm text-muted">
+              That issue or task isn’t on this vehicle. It may belong to another vehicle, or it was
+              deleted.
+            </p>
+          ) : null}
+          <ActionItemsPanel
+            key={String(linkedItem ?? "")}
+            vehicleId={vehicle.id}
+            items={rows}
+            events={choices}
+            openItemId={typeof linkedItem === "string" ? linkedItem : null}
+          />
         </Card>
       </section>
 

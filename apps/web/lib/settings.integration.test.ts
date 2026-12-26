@@ -223,13 +223,19 @@ describe("GET /api/v1/export", () => {
     const manifest = manifestOf(entries);
     expect(entries.at(-1)?.path).toBe("manifest.json");
     expect(manifest.owner).toEqual({ email: A.email, role: "member" });
-    expect(manifest.latestMigration).toBe("0022_m12b_two_factor");
+    expect(manifest.latestMigration).toBe("0023_m12d_reminders");
     expect(manifest.vehicles.find(({ id }) => id === archived.vehicleId)?.archived).toBe(true);
     expect(manifest.missingFiles).toEqual([]);
     // Six attachments and one full gallery photo per vehicle; thumbnails are not exported.
     expect(manifest.files).toBe(14);
     for (const [name, count] of Object.entries(manifest.counts))
       expect(data(entries, name).length, name).toBe(count);
+
+    // M12d: the switches (all on, never changed), not the records of sent reminders.
+    expect(data(entries, "reminder-preferences")).toEqual([
+      { maintenance: true, deadlines: true, bmw: true, updatedAt: null }
+    ]);
+    expect(entries.some(({ path }) => /reminder-(record|digest)/.test(path))).toBe(false);
 
     const files = entries.filter(({ path }) => path.startsWith("files/"));
     expect(files).toHaveLength(14);
@@ -781,13 +787,14 @@ describe("GET /api/v1/admin/overview", () => {
     });
     expect(byId.get(pending)).toMatchObject({ status: "Pending", lastSignInAt: null });
     expect(overview.health).toEqual({
-      database: { reachable: true, latestMigration: "0022_m12b_two_factor" },
+      database: { reachable: true, latestMigration: "0023_m12d_reminders" },
       freeDiskBytes: expect.any(Number),
       storedBytes: overview.users.reduce((sum, user) => sum + Number(user.storedBytes), 0),
       email: "Development capture",
       // M12a: read from operations_status (other suites may have written the worker's row).
       backup: expect.any(Object),
-      worker: expect.any(Object)
+      worker: expect.any(Object),
+      reminders: expect.any(Object)
     });
     expect(overview.health.freeDiskBytes).toBeGreaterThan(0);
     const body = JSON.stringify(overview);

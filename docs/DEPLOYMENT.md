@@ -1,4 +1,4 @@
-# Deployment and operations runbook (Milestones 12a and 12b)
+# Deployment and operations runbook (Milestones 12a, 12b and 12d)
 
 MBoard runs for the owner on one netcup VPS with Docker Compose: Caddy (HTTPS), the web, the worker, PostgreSQL and a backup job (ADR-026). Images are built by GitHub Actions for a release tag and pulled by the server; the server never builds. Backups go encrypted (restic) to Backblaze B2; Healthchecks.io alerts when a backup or the worker stops. This page is the owner's step-by-step guide: the PC steps are for Windows PowerShell with the built-in OpenSSH client, the server steps for Ubuntu 24.04. Replace values in `<angle brackets>`.
 
@@ -239,7 +239,7 @@ When `https://mboard.ee` has worked for a few days (including a certificate rene
 
 ## Deploy the next version
 
-Tag the new release on your PC (`git tag v0.12.1; git push origin v0.12.1`), wait for the "Images" workflow, then on the server `cd /opt/mboard && scripts/deploy.sh v0.12.1`. Read the release's notes for any migration first (M12b adds the additive migration `0022`; the deploy's backup is taken before it runs).
+Tag the new release on your PC (`git tag v0.12.1; git push origin v0.12.1`), wait for the "Images" workflow, then on the server `cd /opt/mboard && scripts/deploy.sh v0.12.1`. Read the release's notes for any migration first (M12b adds the additive migration `0022`, M12d `0023`; the deploy's backup is taken before it runs).
 
 ## Roll back
 
@@ -265,6 +265,24 @@ Logs rotate at 10 MB × 3 per service. Caddy writes no access log (it would reco
 - **mboard-backup down or failed:** `scripts/mboard-compose.sh logs --tail 100 backup` shows the step (`dump_failed`, `upload_failed`, `retention_failed`, `check_failed`). Run `scripts/mboard-compose.sh run --rm tools backup` by hand. Check B2 (key, bucket, quota) and disk space.
 - **mboard-worker down:** `scripts/mboard-compose.sh ps` and `logs --tail 100 worker web`. The worker pings only while the website is healthy too, so this alert also covers the site being down. `scripts/mboard-compose.sh up -d --wait` restarts anything stopped.
 - **The server is unreachable:** netcup Server Control Panel → restart, the console or the rescue system. If the disk or server is lost: a new server (steps 2–12), then `disaster-restore` from the latest daily snapshot.
+
+## Email reminders (M12d)
+
+**What changes on the server:** nothing to add to `.env.production`. The worker now also uses the existing email settings (`EMAIL_FROM`, `RESEND_API_KEY`, the domain) and refuses to start if they are missing or wrong. The deploy applies migration `0023`.
+
+**Check delivery right after the deploy:** Settings › Account → Email reminders → **Send me a preview** (3 a day). It should arrive within a minute; look in spam too.
+
+**Check the first morning, after 08:00 Tallinn time:**
+
+1. Settings › Administration › Health, "Reminder emails", says how many were sent today. "Not run yet" after 08:05 means the worker isn't running the job.
+2. Your inbox has one email, or none if nothing is due. The first one also lists work that was already overdue, once.
+3. If something is wrong: `scripts/mboard-compose.sh logs --since 24h worker | grep -i remind`.
+
+A refused email is tried again the same day after 15, 30, 60, 120 and 240 minutes. After a restart the worker catches up the same day.
+
+**Stop reminders:** for yourself, use the switches in Settings › Account. For everyone, without a new version, add `MBOARD_REMINDERS=off` to `.env.production` and run `scripts/mboard-compose.sh up -d worker`. Remove the line and run it again to turn them back on; what is still due is then sent at the next run.
+
+**Before a disaster restore after 08:00,** set `MBOARD_REMINDERS=off` until the next day: the restored database may not know that today's email was already sent.
 
 ## Two-factor sign-in (M12b)
 

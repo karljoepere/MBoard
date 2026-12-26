@@ -176,7 +176,8 @@ async function seedOverviewFixtures() {
         DATABASE_WORKER_URL: workerUrl,
         BMW_PROVIDER: "mock" as const,
         BMW_PERSONAL_ENABLED: false,
-        MBOARD_VERSION: "e2e"
+        MBOARD_VERSION: "e2e",
+        MBOARD_REMINDERS: "off" as const
       },
       keyring: null,
       processId: "e2e-seed-mock-worker",
@@ -1455,6 +1456,34 @@ async function seedPolishFixtures() {
   }
 }
 
+/**
+ * M12d (reminders.spec.ts): per project one owner with a car and a task whose deadline is today,
+ * so a preview always has one line.
+ */
+async function seedReminderFixtures() {
+  const garage = new GarageRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  for (const project of ["desktop", "mobile"] as const) {
+    const ownerId = await createVerifiedUser(`e2e-m12d-${project}@example.invalid`);
+    const car = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M12d car"
+    });
+    const item = await maintenance.createActionItem(ownerId, car.id, {
+      kind: "task",
+      title: "Synthetic reminder task",
+      status: "open",
+      priority: "medium",
+      deadlineOn: localCalendarDate(new Date()),
+      estimatedCostCents: null,
+      notes: null,
+      resolvedByEventId: null,
+      idempotencyKey: randomUUID()
+    });
+    if (!item.ok) throw new Error("Synthetic M12d task could not be created.");
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -1509,6 +1538,7 @@ async function main() {
     // M12b follow-up (sign-in-navigation.spec.ts): signs in and out with a delayed page.
     for (const project of ["desktop", "mobile"] as const)
       await createVerifiedUser(`e2e-m12b-nav-${project}@example.invalid`);
+    await seedReminderFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

@@ -20,9 +20,18 @@ export type AdministrationHealth = {
     backupBytes: number | null;
   } | null;
   worker: { lastSeenAt: string | null; version: string | null } | null;
+  /** M12d: the daily reminder run. */
+  reminders: {
+    lastRunAt: string | null;
+    lastSuccessAt: string | null;
+    lastFailureAt: string | null;
+    emailsSent: number | null;
+  } | null;
 };
 
-async function operationsHealth(): Promise<Pick<AdministrationHealth, "backup" | "worker">> {
+async function operationsHealth(): Promise<
+  Pick<AdministrationHealth, "backup" | "worker" | "reminders">
+> {
   try {
     const status = await operationsStatusRepository.read();
     return {
@@ -34,10 +43,16 @@ async function operationsHealth(): Promise<Pick<AdministrationHealth, "backup" |
       worker: {
         lastSeenAt: status.worker.lastSeenAt?.toISOString() ?? null,
         version: status.worker.version
+      },
+      reminders: {
+        lastRunAt: status.reminders.lastRunAt?.toISOString() ?? null,
+        lastSuccessAt: status.reminders.lastSuccessAt?.toISOString() ?? null,
+        lastFailureAt: status.reminders.lastFailureAt?.toISOString() ?? null,
+        emailsSent: status.reminders.emailsSent
       }
     };
   } catch {
-    return { backup: null, worker: null };
+    return { backup: null, worker: null, reminders: null };
   }
 }
 

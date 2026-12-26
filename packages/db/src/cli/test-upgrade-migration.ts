@@ -131,6 +131,7 @@ try {
   await verifyMilestone11bUpgrade();
   await verifyMilestone12aUpgrade();
   await verifyMilestone12bUpgrade();
+  await verifyMilestone12dUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -1968,9 +1969,21 @@ async function verifyMilestone12bUpgrade(): Promise<void> {
     const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId]);
     const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
 
+    // Add 0022 to the same history and apply only that (0023 has its own check).
+    const through0022 = (
+      JSON.parse(await readFile(join(migrations, "meta", "_journal.json"), "utf8")) as {
+        entries: Array<{ idx: number; tag: string; when: number }>;
+      }
+    ).entries.filter(({ idx }) => idx <= 22);
+    for (const { tag } of through0022)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(
+      join(priorHistory, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: through0022 })
+    );
     const current = createDatabase(connectionString as string);
     try {
-      await migrate(current.db, { migrationsFolder: migrations });
+      await migrate(current.db, { migrationsFolder: priorHistory });
     } finally {
       await current.pool.end();
     }
@@ -2052,6 +2065,143 @@ async function verifyMilestone12bUpgrade(): Promise<void> {
       throw new Error("Deleting a user must delete its two_factors row.");
     process.stdout.write(
       "Verified guarded 0021 → current upgrade: existing rows, tables, columns, policies and grants unchanged; every account starts with two-factor off; two_factors without RLS, web-only grants, one row per user, cascade on delete.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 12d upgrade (0022 → current): every existing row, policy and grant stays; the three
+ * reminder tables arrive empty with forced RLS, so everybody's reminders start switched on; the
+ * worker gets its functions and nothing else.
+ */
+async function verifyMilestone12dUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0022-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 22);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0022 User', 'upgrade-0022@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+    await pool.query(
+      "insert into vehicles (id, owner_id, model) values ($1, $2, 'Synthetic 0022 Model')",
+      [vehicleId, ownerId]
+    );
+    await pool.query(
+      "insert into maintenance_schedules (owner_id, vehicle_id, catalogue_key, interval_months, baseline_on) values ($1, $2, 'cabin_filter', 12, '2025-09-23')",
+      [ownerId, vehicleId]
+    );
+    await pool.query(
+      "insert into development_emails (recipient, purpose, subject, action_url) values ('upgrade-0022@example.invalid', 'password-reset', 'Synthetic', 'http://127.0.0.1/synthetic')"
+    );
+    await pool.query(
+      "update operations_status set last_success_at = '2026-12-14T01:10:00Z', backup_bytes = 42 where component = 'backup'"
+    );
+    const rowsQuery = `select concat_ws('|',
+         (select string_agg(row(u.*)::text, ',' order by u.id) from users u),
+         (select row(v.*)::text from vehicles v where v.id = $1),
+         (select string_agg(row(s.*)::text, ',' order by s.id) from maintenance_schedules s),
+         (select string_agg(concat_ws(':', id, recipient, purpose, subject, action_url, created_at), ',' order by id) from development_emails),
+         (select string_agg(concat_ws(':', component, last_seen_at, last_success_at, last_failure_at, failure_code, backup_bytes, version, updated_at), ',' order by component)
+            from operations_status where component <> 'reminders')
+       ) as snapshot`;
+    // The worker's INSERT on development_emails is the only changed grant (checked below).
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity,
+                   case when c.relname = 'development_emails' then '' else c.relacl::text end), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname not like 'reminder\\_%'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public' and table_name not like 'reminder\\_%'
+              and (table_name, column_name) not in (('operations_status', 'emails_sent'), ('development_emails', 'body_text'))),
+         (select string_agg(concat_ws(':', tablename, policyname, qual, with_check), ',' order by tablename, policyname)
+            from pg_policies where schemaname = 'public' and tablename not like 'reminder\\_%'),
+         (select string_agg(concat_ws(':', p.proname, p.prosecdef, p.proacl::text), ',' order by p.proname)
+            from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname not like '%reminder%')
+       ) as snapshot`;
+    const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId]);
+    const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    const rowsAfter = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId]);
+    if (
+      !rowsBefore.rows[0]?.snapshot ||
+      rowsBefore.rows[0].snapshot !== rowsAfter.rows[0]?.snapshot
+    )
+      throw new Error("The reminder upgrade did not preserve the existing rows.");
+    const structureAfter = await pool.query<{ snapshot: string }>(structureQuery);
+    if (
+      !structureBefore.rows[0]?.snapshot ||
+      structureBefore.rows[0].snapshot !== structureAfter.rows[0]?.snapshot
+    )
+      throw new Error("The reminder upgrade must not change another table, policy or grant.");
+
+    const state = await pool.query<{ rows: number; forced: number; component: number }>(
+      `select (select count(*)::int from reminder_preferences) + (select count(*)::int from reminder_digests)
+                + (select count(*)::int from reminder_records) as rows,
+              (select count(*)::int from pg_class c join pg_policies p on p.tablename = c.relname and p.schemaname = 'public'
+                where c.relnamespace = 'public'::regnamespace and c.relname in ('reminder_preferences', 'reminder_digests', 'reminder_records')
+                  and c.relrowsecurity and c.relforcerowsecurity) as forced,
+              (select count(*)::int from operations_status where component = 'reminders' and last_seen_at is null and emails_sent is null) as component`
+    );
+    if (state.rows[0]?.rows !== 0 || state.rows[0].forced !== 3 || state.rows[0].component !== 1)
+      throw new Error("The reminder tables must start empty with forced RLS and one status row.");
+
+    const facts = await pool.query<{ facts: { preferences: Record<string, boolean> } }>(
+      "select reminder_facts() as facts"
+    );
+    if (
+      JSON.stringify(Object.values(facts.rows[0]?.facts.preferences ?? {})) !== "[true,true,true]"
+    )
+      throw new Error("Existing users must start with every reminder type on.");
+
+    const grants = await pool.query<{ grantee: string; granted: string }>(
+      `select grantee, string_agg(table_name || ':' || privilege_type, ',' order by table_name, privilege_type) as granted
+         from information_schema.role_table_grants
+        where table_schema = 'public'
+          and (table_name like 'reminder\\_%' or (table_name = 'development_emails' and grantee like '%worker'))
+          and grantee in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker', 'PUBLIC')
+        group by grantee`
+    );
+    if (!grants.rows.some(({ grantee }) => grantee.endsWith("_app")))
+      throw new Error("The web role cannot use the reminder tables.");
+    for (const { grantee, granted } of grants.rows)
+      if (
+        granted !==
+        (grantee.endsWith("_app")
+          ? "reminder_preferences:INSERT,reminder_preferences:SELECT,reminder_preferences:UPDATE,reminder_records:SELECT"
+          : "development_emails:INSERT")
+      )
+        throw new Error(`Unexpected reminder grants for ${grantee}: ${granted}`);
+    process.stdout.write(
+      "Verified guarded 0022 to 0023 upgrade: rows, grants and policies preserved; reminder tables empty with forced RLS.\n"
     );
   } finally {
     await pool.end();

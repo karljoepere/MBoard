@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./email": "./src/email/index.ts",
     "./uploads": "./src/upload-processing.ts",
     "./gallery": "./src/gallery-processing.ts",
     "./testing": "./src/synthetic-files.ts",

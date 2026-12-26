@@ -3,7 +3,7 @@
 import type { ActionItemKind } from "@mboard/domain";
 import { ChevronDown, Paperclip } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import { fieldClassName } from "@/components/auth-shell";
@@ -143,20 +143,31 @@ function ActionItemDetails({
 export function ActionItemsPanel({
   vehicleId,
   items,
-  events
+  events,
+  openItemId = null
 }: {
   vehicleId: string;
   items: ActionItemRow[];
   events: EventChoice[];
+  /** The item a link leads to (`/maintenance?item=…`, reminder emails): shown and expanded. */
+  openItemId?: string | null;
 }) {
-  const [status, setStatus] = useState<StatusFilter>("active");
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [shownKind, setShownKind] = useState<ActionItemKind>(() =>
-    items.some((item) => item.draft.kind === "issue" && matchesStatus(item, "active")) ||
-    !items.some((item) => item.draft.kind === "task" && matchesStatus(item, "active"))
-      ? "issue"
-      : "task"
+  const linked = items.find((item) => item.id === openItemId) ?? null;
+  const [status, setStatus] = useState<StatusFilter>(
+    linked && !matchesStatus(linked, "active") ? "all" : "active"
   );
+  const [expanded, setExpanded] = useState<string | null>(linked?.id ?? null);
+  const linkedRow = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    linkedRow.current?.scrollIntoView({ block: "center" });
+  }, []);
+  const [shownKind, setShownKind] = useState<ActionItemKind>(() => {
+    if (linked) return linked.draft.kind;
+    return items.some((item) => item.draft.kind === "issue" && matchesStatus(item, "active")) ||
+      !items.some((item) => item.draft.kind === "task" && matchesStatus(item, "active"))
+      ? "issue"
+      : "task";
+  });
   const idPrefix = useId();
   // Until hydration a click could not expand a row or switch the list.
   const hydrated = useHydrated();
@@ -245,6 +256,7 @@ export function ActionItemsPanel({
                         return (
                           <li
                             key={item.id}
+                            {...(item.id === linked?.id ? { ref: linkedRow } : {})}
                             data-testid="action-item"
                             data-kind={item.draft.kind}
                             data-priority={item.draft.priority}

@@ -146,6 +146,23 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
         "Lost your phone: sign in with a backup code, then turn two-factor off and on again with the new phone. Without a backup code, the administrator can reset two-factor."
       )
     ]
+  },
+  {
+    id: "email-reminders",
+    title: "Email reminders",
+    blocks: [
+      p(
+        "At 08:00 MBoard emails you what is coming up or due, in one email for all your cars. On days with nothing to say, no email is sent."
+      ),
+      list(
+        "Maintenance: once when a schedule is within 1,000 km or 30 days, and once when it is due. Logging the work starts over.",
+        "Issues and tasks: 7 days before the deadline and on the day.",
+        "BMW connection: when BMW needs you to sign in again, and once more after 3 days."
+      ),
+      p(
+        "Turn each type on or off in Settings › Account. What you missed while a type was off isn't sent later. Send me a preview shows today's email, up to three times a day."
+      )
+    ]
   }
 ];
 

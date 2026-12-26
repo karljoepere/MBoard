@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { HELP_GUIDES, helpGuideWordCount } from "./help-content";
 
 describe("Settings › Help guides (M12c)", () => {
-  it("has the ten guides in the agreed order", () => {
+  it("has the eleven guides in the agreed order", () => {
     expect(HELP_GUIDES.map(({ title }) => title)).toEqual([
       "Logging a service",
       "Schedules versus issues and tasks",
@@ -14,7 +14,8 @@ describe("Settings › Help guides (M12c)", () => {
       "Factory specification",
       "Gallery and sharing",
       "BMW connection",
-      "Sign-in and two-factor"
+      "Sign-in and two-factor",
+      "Email reminders"
     ]);
     expect(new Set(HELP_GUIDES.map(({ id }) => id)).size).toBe(HELP_GUIDES.length);
   });
@@ -41,5 +42,9 @@ describe("Settings › Help guides (M12c)", () => {
     expect(text("bmw-connection")).toMatch(/Last full sync/);
     expect(text("sign-in-and-two-factor")).toMatch(/the administrator can reset two-factor\."/);
     expect(text("logging-a-service")).toMatch(/Resolved by service event/);
+    // M12d: the reminder rules, as the domain constants define them.
+    expect(text("email-reminders")).toMatch(/within 1,000 km or 30 days/);
+    expect(text("email-reminders")).toMatch(/7 days before the deadline/);
+    expect(text("email-reminders")).toMatch(/up to three times a day/);
   });
 });

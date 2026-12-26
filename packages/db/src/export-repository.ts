@@ -7,6 +7,8 @@ import type {
   ExportSnapshot
 } from "@mboard/domain";
 
+import { DEFAULT_REMINDER_PREFERENCES } from "@mboard/domain";
+
 import type { MBoardDatabase } from "./client";
 import {
   actionItemAttachments,
@@ -32,6 +34,7 @@ import {
   modifications,
   odometerReadings,
   refuels,
+  reminderPreferences,
   serviceEventAttachments,
   serviceEvents,
   serviceEventWorkItems,
@@ -521,6 +524,17 @@ export class DataExportRepository implements DataExportRepositoryPort {
           .where(owned(guestLinkAlbums))
           .orderBy(asc(guestLinkAlbums.albumId));
 
+        // The reminder switches only: the records of sent reminders are the app's own bookkeeping.
+        const [reminderRow] = await tx
+          .select({
+            maintenance: reminderPreferences.maintenance,
+            deadlines: reminderPreferences.deadlines,
+            bmw: reminderPreferences.bmw,
+            updatedAt: reminderPreferences.updatedAt
+          })
+          .from(reminderPreferences)
+          .where(owned(reminderPreferences));
+
         // Connection status only: no client ID, token, lease, claim, account hash or external VIN.
         const connectionRows = await tx
           .select({
@@ -620,6 +634,9 @@ export class DataExportRepository implements DataExportRepositoryPort {
               .filter(({ guestLinkId }) => guestLinkId === link.id)
               .map(({ albumId }) => albumId)
           })),
+          reminderPreferences: [
+            reminderRow ?? { ...DEFAULT_REMINDER_PREFERENCES, updatedAt: null }
+          ],
           bmwConnections: connectionRows,
           bmwVehicleLinks: linkRows,
           telemetryLatest: latestRows
