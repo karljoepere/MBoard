@@ -1,6 +1,7 @@
 # MBoard production stack (Milestone 12a, ADR-026). Runbook: docs/DEPLOYMENT.md.
 #
 #   scripts/deploy.sh v0.12.0          pull, back up, migrate and start one released version
+#   scripts/rollback.sh v0.11.0 <id>   back to the previous version and its pre-deploy backup
 #   scripts/mboard-compose.sh ps       any other compose command, e.g. logs --tail 100 web
 #
 # scripts/mboard-compose.sh is `docker compose --env-file .env.production --env-file .env.version
@@ -9,6 +10,11 @@
 # internal network, whose fixed subnet lets the web trust X-Forwarded-For from Caddy's address
 # alone. `.env.production` is generated on the server (scripts/generate-production-env.sh) and is
 # never committed. The development stack (compose.yaml) is separate and unchanged.
+#
+# Memory limits (ADR-029) for a 4 GB server: Caddy 256 MB, web 1 GB, worker 512 MB, PostgreSQL 1 GB,
+# backup 768 MB: 3.5 GB if everything peaked at once, which leaves room for Ubuntu and Docker. Their
+# purpose is that a runaway service is stopped itself and never takes PostgreSQL down with it.
+# One-off commands (768 MB) run while the others are far below their limits.
 name: mboard-production
 
 x-logging: &logging
@@ -19,6 +25,8 @@ x-logging: &logging
 
 x-tools-environment: &tools-environment
   TZ: Europe/Tallinn
+  # Recorded in every backup, so a restore can show which version made it.
+  MBOARD_VERSION: ${MBOARD_VERSION}
   MBOARD_DB_HOST: postgres
   MBOARD_DB_NAME: mboard
   MBOARD_DB_MIGRATOR_USER: mboard_migrator
@@ -30,7 +38,7 @@ x-tools-environment: &tools-environment
   AWS_ACCESS_KEY_ID: ${B2_KEY_ID:?Generate .env.production first}
   AWS_SECRET_ACCESS_KEY: ${B2_APPLICATION_KEY:?Generate .env.production first}
   HEALTHCHECKS_BACKUP_URL: ${HEALTHCHECKS_BACKUP_URL:-}
-  MBOARD_BACKUP_TIME: ${MBOARD_BACKUP_TIME:-03:10}
+  MBOARD_BACKUP_TIME: ${MBOARD_BACKUP_TIME:-02:10}
 
 services:
   caddy:
@@ -59,6 +67,16 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    # Root inside the container, but only with the right to open ports 80 and 443. It can't read
+    # files closed to others, so the deploy keeps infra/caddy readable.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 256m
     stop_grace_period: 30s
     logging: *logging
 
@@ -101,6 +119,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    mem_limit: 1g
     stop_grace_period: 30s
     logging: *logging
 
@@ -140,6 +159,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    mem_limit: 512m
     init: true
     stop_grace_period: 60s
     logging: *logging
@@ -166,11 +186,14 @@ services:
     networks:
       internal:
         ipv4_address: 10.240.12.40
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
     shm_size: 256mb
     stop_grace_period: 60s
     logging: *logging
 
-  # The daily backup (03:10 Europe/Tallinn) and the weekly restic check; see infra/ops/mboard-ops.sh.
+  # The daily backup (02:10 Europe/Tallinn) and the weekly restic check; see infra/ops/mboard-ops.sh.
   backup:
     image: ghcr.io/karljoepere/mboard-tools:${MBOARD_VERSION}
     restart: unless-stopped
@@ -184,6 +207,9 @@ services:
       - ops_work:/var/lib/mboard/work
     networks:
       - internal
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
     init: true
     stop_grace_period: 120s
     logging: *logging
@@ -199,6 +225,9 @@ services:
     environment: *tools-environment
     networks:
       - internal
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
     logging: *logging
 
   tools:
@@ -213,6 +242,9 @@ services:
       - ops_work:/var/lib/mboard/work
     networks:
       - internal
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
     init: true
     logging: *logging
 

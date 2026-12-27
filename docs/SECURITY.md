@@ -146,3 +146,13 @@ ADR-025 records the decisions. Guest links are the only way into MBoard without 
 - **Worker email access:** the worker now holds the Resend key, with the same fail-closed production checks as the web and the same adapter. The key, recipients, links and message text are never logged; only event names and status codes are.
 - **Database:** the worker role can't read the reminder tables. It calls narrow `SECURITY DEFINER` functions that work only for the claim it holds. Row-level security is forced on all three tables.
 - **Audit:** `account.reminders_changed` for each change of a switch.
+
+## Milestone 12e backups, restore and containers (ADR-029)
+
+- **What a disaster restore resets.** At its end every session and every verification row is deleted: password-reset tokens, pending code steps and remembered two-factor devices. Two-factor sign-in stays as it was in the backup (`purge-after-transfer`, for the move between environments, still turns it off). Passwords, guest links, admissions, invitations and two-factor settings return to their state at the backup; the restore prints this list and the runbook has it as a checklist ("After a restore"). `scripts/rollback.sh` signs everyone out as well.
+- **Nothing is dropped without a copy.** If the current database can't be dumped, the restore stops before `dropdb`; going on needs `--current-database-unreadable`. A snapshot without accounts is never a default restore point, and one made by a newer version is refused.
+- **Exclusion.** Backup, check, disaster restore and initial transfer hold one lock for their whole run. The unencrypted dump is removed from the work volume when a backup ends, also after a failure.
+- **A copy the server can't reach.** The owner copies the backups to a disk at home every three months with a read-only key (`restic copy`, `--no-lock` for the source only). Snapshots dated in the future stop the copy's clean-up, because they could push out real ones.
+- **Containers.** Every service has `no-new-privileges` and a memory limit, so a runaway service is stopped itself instead of PostgreSQL. Caddy, the only one reachable from the internet, has a read-only file system and no capability except `NET_BIND_SERVICE`; it writes only to its data and config volumes and `/tmp`.
+- **Release images.** The "Images" workflow publishes only a commit of `main` whose CI run succeeded; the actions of both workflows are pinned by commit.
+- **Worker log.** A refused configuration is logged as `worker_configuration_invalid` with the names of the settings, never their values.

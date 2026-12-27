@@ -11,6 +11,10 @@
 #   transfer (refused on a non-empty target, then into an empty one with the cleanup) and the
 #   disaster restore's typed confirmation. M12b: a two-factor sign-in through Caddy (setup, code
 #   step, no secret in any log), a restore drill with two-factor on, and reset-two-factor.
+#   M12e: the containers' limits, the real backup scheduler (also on a day when the clocks change),
+#   the disaster restore's summary, its refusals (failed safety dump, empty or newer snapshot) and
+#   its sign-out, and the off-server copy. Deploy and rollback: rollback-smoke.sh; the ops script's
+#   own rules: ops-tests.sh.
 #
 #   infra/smoke/production-smoke.sh            # uses images tagged local-smoke
 #   MBOARD_SMOKE_VERSION=ci-123 infra/smoke/production-smoke.sh
@@ -49,6 +53,7 @@ cleanup() {
     compose logs --no-color >"$MBOARD_SMOKE_KEEP_LOGS" 2>&1 || true
   fi
   compose --profile tools down --volumes --remove-orphans >/dev/null 2>&1 || true
+  docker volume rm -f mboard_smoke_offsite >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -251,6 +256,16 @@ check "no log line contains the two-factor setup key or a backup code" \
   bash -c "! grep -q -e \"\$1\" -e \"\$2\" \"\$0\"" "$WORK/all.log" "$two_factor_key" "$two_factor_backup"
 check "no log line contains the session cookie" bash -c "! grep -qF \"\$1\" \"\$0\"" "$WORK/all.log" "${cookie#*=}"
 
+section "Container limits"
+for service in caddy web worker postgres backup; do
+  limits=$(docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.SecurityOpt}}' "$(compose ps -q "$service")")
+  check "$service has a memory limit and no-new-privileges (got: $limits)" \
+    bash -c '[[ ${0%% *} -gt 0 && $0 == *no-new-privileges* ]]' "$limits"
+done
+caddy_rights=$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}}' "$(compose ps -q caddy)")
+check "Caddy has a read-only file system and only NET_BIND_SERVICE (got: $caddy_rights)" \
+  bash -c '[[ $0 =~ ^true\ \[ALL\]\ \[(CAP_)?NET_BIND_SERVICE\]$ ]]' "$caddy_rights"
+
 section "Worker heartbeat"
 seen=$(sql "select last_seen_at is not null and version = '$VERSION' from operations_status where component = 'worker'")
 check "the worker recorded its heartbeat with version $VERSION" test "$seen" = t
@@ -306,6 +321,48 @@ else pass "a missing snapshot fails the drill"; fi
 check "the failed drills left no drill database" test "$(sql "select count(*) from pg_database where datname like 'mboard_drill_%'")" = 0
 check "the failed drills changed nothing in the source" test "$before" = "$(compose run --rm tools counts)"
 
+section "Backup scheduler"
+# The real service, with the backup time moved to one of the next two minutes.
+at=$(compose exec -T backup date -d "+65 seconds" +%H:%M)
+sed -i '/^MBOARD_BACKUP_TIME=/d' "$ENV_FILE"
+echo "MBOARD_BACKUP_TIME=$at" >>"$ENV_FILE"
+compose up -d backup >/dev/null 2>&1
+# Meanwhile: a scheduler whose time zone changes its clocks today, at a backup time that doesn't
+# exist. Its rule is "forward by one hour at 03:00 today, back on another day".
+today=$(date +%-j)
+other=$((today > 180 ? today - 100 : today + 100))
+leap=$(compose run -d --rm -e "TZ=XST-2XDT,J$today/3,J$other/4" -e MBOARD_BACKUP_TIME=03:10 tools backup-loop | tail -n 1)
+# Its second "Next backup" line ends the round: on a Sunday the restic check comes before it.
+for _ in $(seq 50); do
+  if [[ $(compose logs --no-color backup | grep -c "Next backup: ") -ge 2 ]]; then break; fi
+  sleep 3
+done
+compose logs --no-color backup >"$WORK/backup.log" 2>&1
+check "the scheduler started at $at and made its backup" grep -q "Backup finished: snapshot" "$WORK/backup.log"
+check "then it plans the next day's" \
+  bash -c '[[ $(grep -c "Next backup: .* $1 " "$0") -ge 2 ]]' "$WORK/backup.log" "$at"
+check "on a day when the clocks go forward the scheduler keeps running and plans a time that exists" \
+  bash -c '[[ $(docker inspect --format "{{.State.Status}}" "$0") == running ]] && docker logs "$0" 2>&1 | grep -q "Next backup: .* 0[34]:10"' "$leap"
+docker rm -f -v "$leap" >/dev/null
+sed -i '/^MBOARD_BACKUP_TIME=/d' "$ENV_FILE"
+compose up -d backup >/dev/null 2>&1
+
+section "Off-server copy"
+# The volume with the restic repository is mounted read-only, as a stand-in for the read-only key.
+docker volume create mboard_smoke_offsite >/dev/null
+docker run --rm -u 0 -v mboard_smoke_offsite:/copy --entrypoint chown "$TOOLS" 1000:1000 /copy
+offsite() {
+  docker run --rm --network "$NETWORK" -v mboard_smoke_ops_work:/source:ro -v mboard_smoke_offsite:/var/lib/mboard/offsite \
+    -e MBOARD_OFFSITE_DIR=smoke -e MBOARD_DB_HOST=postgres -e MBOARD_DB_MIGRATOR_USER=mboard_migrator \
+    -e MBOARD_DB_MIGRATOR_PASSWORD="$(sed -n 's/^MBOARD_DB_MIGRATOR_PASSWORD=//p' "$ENV_FILE")" \
+    -e RESTIC_PASSWORD="$(sed -n 's/^RESTIC_PASSWORD=//p' "$ENV_FILE")" -e RESTIC_REPOSITORY="$1" "$TOOLS" "${@:2}"
+}
+copied=$(offsite /source/restic-smoke offsite-copy --first 2>&1 || true)
+check "the copy works without write access to the source" grep -q "Offsite copy finished and checked" <<<"$copied"
+drill=$(offsite /var/lib/mboard/offsite restore-drill --cleanup 2>&1 || true)
+check "a restore drill from the copy passes" grep -q "Restore drill PASSED" <<<"$drill"
+docker volume rm mboard_smoke_offsite >/dev/null
+
 section "Lost phone: reset-two-factor"
 # The restore drill above ran with the member's two-factor sign-in on.
 reset_output=$(compose run --rm tools reset-two-factor smoke-2fa@example.invalid 2>&1) && reset_status=0 || reset_status=$?
@@ -333,6 +390,10 @@ sql "drop database mboard" postgres
 sql "create database mboard owner mboard_migrator" postgres
 sql "revoke connect on database mboard from public; grant connect on database mboard to mboard_app, mboard_worker" postgres
 compose run --rm migrate | tail -n 1
+# This is also a new server before its restore.
+compose run --rm tools backup >"$WORK/empty.txt" 2>&1 && empty=0 || empty=$?
+check "an empty database is not backed up (exit $empty, empty_database)" \
+  bash -c '[[ $0 == 4 ]] && grep -q empty_database "$1"' "$empty" "$WORK/empty.txt"
 compose run --rm --entrypoint bash tools -c 'find /var/lib/mboard/storage -mindepth 1 -delete'
 transfer=$(compose run --rm tools initial-transfer 2>&1 || true)
 check "the initial transfer fills the empty target" grep -q "Initial transfer finished" <<<"$transfer"
@@ -351,8 +412,56 @@ if printf 'restore\n' | compose run --rm -T tools disaster-restore >"$WORK/uncon
 else
   check "the disaster restore refuses without the typed confirmation" grep -q "Not confirmed; nothing was changed" "$WORK/unconfirmed.txt"
 fi
+check "before it asks, it shows the snapshot's time, size, tags, users and vehicles" bash -c '
+  for line in "Taken .*(Europe/Tallinn)" "Size .* MB" "Tags .*daily" "Users *2$" "Vehicles *1$" "Version *$1$"; do
+    grep -q "$line" "$0" || exit 1
+  done' "$WORK/unconfirmed.txt" "$VERSION"
+# A pg_dump that fails as on a full disk, first in the PATH; pg_restore and psql are real.
+no_dump() {
+  printf 'RESTORE mboard\n' | compose run --rm -T --entrypoint bash tools -c '
+    mkdir /tmp/bin && printf "#!/bin/sh\necho no space left on device >&2\nexit 1\n" >/tmp/bin/pg_dump && chmod +x /tmp/bin/pg_dump
+    PATH=/tmp/bin:$PATH exec /opt/mboard-ops/mboard-ops.sh disaster-restore '"$1" 2>&1
+}
+sql "update vehicles set model = 'Entered after the backup'" >/dev/null
+if refused=$(no_dump ""); then problem "a failed safety dump stops the restore"; else
+  check "a failed safety dump stops the restore before anything is dropped" \
+    bash -c 'grep -q "NOT dropped and nothing was changed" <<<"$0" && ! grep -q "moved to\|was dumped to" <<<"$0"' "$refused"
+fi
+check "the database and the files are untouched" \
+  bash -c '[[ $0 == "Entered after the backup" ]]' "$(sql "select model from vehicles")"
+check "and still consistent" grep -q "Storage is consistent" <<<"$(compose run --rm tools storage-verify 2>&1)"
+# Snapshots that must never become the default, made directly with restic: no account, newer version.
+fake_snapshot() {
+  compose run --rm --entrypoint bash tools -c '
+    d=/var/lib/mboard/work/backup; mkdir -p $d && echo dump >$d/database.dump && echo "$1" >$d/report.json
+    restic -q backup --host mboard --tag daily --json $d | sed -n "s/.*\"snapshot_id\":\"\([0-9a-f]\{8\}\).*/\1/p"; rm -rf $d' _ "$1" | tail -n 1
+}
+fake=$(fake_snapshot '{"latestMigration":null,"expectedMigration":"x","tables":{"users":0},"checksums":{}}')
+printf 'RESTORE mboard\n' | compose run --rm -T tools disaster-restore >"$WORK/noaccount.txt" 2>&1 || true
+check "a snapshot without accounts is never restored by default" grep -q "newest snapshot has no account" "$WORK/noaccount.txt"
+compose run --rm --entrypoint restic tools -q forget "$fake" >/dev/null
+fake=$(fake_snapshot '{"latestMigration":"9999_future","expectedMigration":"9999_future","tables":{"users":2},"checksums":{}}')
+printf 'RESTORE mboard\n' | compose run --rm -T tools disaster-restore --snapshot "$fake" >"$WORK/newer.txt" 2>&1 || true
+check "a snapshot of a newer version is refused" grep -q "comes from a newer MBoard version" "$WORK/newer.txt"
+compose run --rm --entrypoint restic tools -q forget "$fake" >/dev/null
+# Access withdrawn after the backup: the snapshot below holds a session, a remembered device and
+# two-factor sign-in; all are taken away again before the restore.
+sql "insert into sessions (id, expires_at, token, user_id) select gen_random_uuid(), now() + interval '9 days', 'smoke-stolen', id from users where email = 'smoke-owner@example.invalid'" >/dev/null
+sql "insert into verifications (identifier, value, expires_at) values ('trust-device-smoke', 'x', now() + interval '9 days')" >/dev/null
+sql "update users set two_factor_enabled = true where email = 'smoke-owner@example.invalid'" >/dev/null
+compose run --rm tools backup | tail -n 1
+sql "delete from sessions; delete from verifications" >/dev/null
+sql "update vehicles set model = 'Entered after the backup'" >/dev/null
+unreadable=$(no_dump --current-database-unreadable || true)
+check "--current-database-unreadable goes on, and says that there is no copy" \
+  bash -c 'grep -q "Going on without a copy" <<<"$0" && grep -q "Disaster restore finished" <<<"$0" && ! grep -q "was dumped to" <<<"$0"' "$unreadable"
+sql "insert into sessions (id, expires_at, token, user_id) select gen_random_uuid(), now() + interval '9 days', 'smoke-new', id from users limit 1" >/dev/null
 restored=$(printf 'RESTORE mboard\n' | compose run --rm -T tools disaster-restore 2>&1 || true)
 check "with the confirmation it restores the latest daily snapshot" grep -q "Disaster restore finished" <<<"$restored"
+check "it says where the current database was dumped to" grep -q "current database was dumped to" <<<"$restored"
+check "everyone is signed out and no device is remembered, but two-factor sign-in stays on" \
+  test "$(sql "select (select count(*) from sessions) || '/' || (select count(*) from verifications) || '/' || (select count(*) from users where two_factor_enabled)")" = "0/0/1"
+check "it lists what to check after a restore" grep -q "Guest links revoked since then are open again" <<<"$restored"
 check "the restored data and files are consistent" \
   bash -c 'grep -q "Storage is consistent" <<<"$0" && [[ $(grep -c "^  users *2$" <<<"$0") -ge 1 ]]' "$restored"
 compose up -d --wait >/dev/null

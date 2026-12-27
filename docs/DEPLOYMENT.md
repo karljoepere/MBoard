@@ -1,4 +1,4 @@
-# Deployment and operations runbook (Milestones 12a, 12b and 12d)
+# Deployment and operations runbook (Milestones 12a to 12e)
 
 MBoard runs for the owner on one netcup VPS with Docker Compose: Caddy (HTTPS), the web, the worker, PostgreSQL and a backup job (ADR-026). Images are built by GitHub Actions for a release tag and pulled by the server; the server never builds. Backups go encrypted (restic) to Backblaze B2; Healthchecks.io alerts when a backup or the worker stops. This page is the owner's step-by-step guide: the PC steps are for Windows PowerShell with the built-in OpenSSH client, the server steps for Ubuntu 24.04. Replace values in `<angle brackets>`.
 
@@ -77,7 +77,7 @@ echo 'Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "04:30";' | sudo tee /etc/apt/apt.conf.d/52mboard-reboot
 ```
 
-Docker publishes container ports past ufw; that is why only Caddy publishes any (80 and 443). The reboot time is after the 03:10 backup; every service restarts by itself (`restart: unless-stopped`).
+Docker publishes container ports past ufw; that is why only Caddy publishes any (80 and 443). The reboot time is after the 02:10 backup; every service restarts by itself (`restart: unless-stopped`).
 
 ## 4. Docker Engine and Compose (server)
 
@@ -119,14 +119,14 @@ Don't add an AAAA (IPv6) record: the stack's network is IPv4-only, so IPv6 visit
 2. In the domain's settings, turn **open tracking and click tracking off**. MBoard's emails contain one link and no images; tracking would rewrite the link.
 3. API Keys → Create, permission **Sending access**, domain `mboard.ee`. Copy the key for step 10.
 
-The free plan allows 3,000 emails a month and 100 a day; MBoard sends only verification and password-reset emails.
+The free plan allows 3,000 emails a month and 100 a day; MBoard sends verification and password-reset emails and at most one reminder email a day per user.
 
 ## 8. Backups: Backblaze B2
 
 1. Create the Backblaze account with region **EU Central** (the region is chosen at sign-up).
 2. Buckets → Create: a unique private name such as `mboard-backups-<random>`, Files **Private**, Object Lock off. In its Lifecycle Settings choose **Keep only the last version of the file** (restic deletes old data itself; otherwise deleted data stays billed). Note the bucket's **S3 endpoint**, e.g. `s3.eu-central-003.backblazeb2.com`.
 3. Application Keys → Add: access to this bucket only, **Read and Write**. Copy the keyID and applicationKey for step 10.
-4. Optional but recommended for drills on your PC: a second key for the same bucket, **Read Only**.
+4. For your PC, a second key for the same bucket, **Read Only**: the restore drills and the off-server copy use only this one ("Every 3 months"). Keep it in the password manager too.
 
 ## 9. Alerts: Healthchecks.io
 
@@ -152,8 +152,8 @@ It asks for the domain, whether to redirect `www.<domain>` too (answer `on` only
 
    ```powershell
    git switch main; git pull
-   git tag v0.12.0
-   git push origin v0.12.0
+   git tag <version>
+   git push origin <version>
    ```
 
 2. After the first push only: GitHub → your profile → Packages → for each of `mboard-web`, `mboard-worker` and `mboard-tools`: Package settings → Change visibility → **Public** (the server pulls without credentials).
@@ -162,11 +162,11 @@ It asks for the domain, whether to redirect `www.<domain>` too (answer `on` only
 
 ```bash
 cd /opt/mboard
-scripts/deploy.sh v0.12.0
+scripts/deploy.sh <version>
 scripts/mboard-compose.sh run --rm tools init-repository
 ```
 
-`deploy.sh` verifies the tag, checks it out (detached), pulls the new images, backs up with the running version (skipped on the first deploy), switches to the new version, applies migrations, starts everything and waits for the health checks. If the pull fails, nothing has changed (the running version stays live); just run it again. Caddy gets the Let's Encrypt certificate in the first minute. Check `https://mboard.ee/api/health` shows `{"status":"ok"}`. `scripts/mboard-compose.sh` is `docker compose` with the production settings and the deployed version.
+`deploy.sh` verifies the tag, checks it out (detached), pulls the new images, backs up with the running version (skipped on the first deploy), switches to the new version, applies migrations, starts everything, waits for the health checks, reloads Caddy's configuration, checks for 20 seconds that the worker and the backup service keep running, and removes MBoard images older than the previous version. If the pull or the backup fails, nothing has changed (the running version stays live, and the clone goes back to its files); just run it again. At the end, and also when it fails after the backup, it prints the snapshot it took and the rollback command. Until step 13 there is no account, so there is nothing to back up: a backup then stops with `empty_database`, and a second deploy goes on without one. Caddy gets the Let's Encrypt certificate in the first minute. Check `https://mboard.ee/api/health` shows `{"status":"ok"}`. `scripts/mboard-compose.sh` is `docker compose` with the production settings and the deployed version.
 
 ## 13. Move your data (initial transfer)
 
@@ -187,7 +187,7 @@ scripts/mboard-compose.sh run --rm tools init-repository
    docker run --rm --network mboard_default --env-file .env.ops `
      -v "${PWD}\.env.local:/run/mboard/dev.env:ro" `
      -v "${PWD}\.mboard-storage:/var/lib/mboard/storage:ro" `
-     ghcr.io/karljoepere/mboard-tools:v0.12.0 transfer-export
+     ghcr.io/karljoepere/mboard-tools:<version> transfer-export
    ```
 
    It prints the row counts and "Transfer snapshot <id> uploaded".
@@ -202,7 +202,7 @@ scripts/mboard-compose.sh up -d --wait
 scripts/mboard-compose.sh run --rm tools backup
 ```
 
-`initial-transfer` refuses if production already has an account or a stored file, or while the web or worker is connected. It restores the snapshot, compares every table's row count and the checksums of the main tables with the dump, copies the files, applies migrations, then removes every session, captured development email and unconsumed verification, password-reset and invitation token (nothing else), verifies the files and prints the counts. Compare them with the counts the PC printed.
+`initial-transfer` refuses if production already has an account or a stored file, or while the web or worker is connected. It restores the snapshot, compares every table's row count and the checksums of the main tables with the dump, copies the files, applies migrations, then removes every session, captured development email and unconsumed verification, password-reset and invitation token, and turns two-factor sign-in off for every account (its secrets belong to the old environment; turn it on again afterwards). It then verifies the files and prints the counts. Compare them with the counts the PC printed.
 
 After this, `mboard_dev` stays frozen: don't use it for real records any more.
 
@@ -223,15 +223,7 @@ Only when you decide to:
 
 ## 17. First restore drill on your PC
 
-Use the read-only B2 key in `.env.ops` if you made one (step 8). From the repository folder:
-
-```powershell
-$env:MBOARD_VERSION = "v0.12.0"
-docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops run --rm tools restore-drill
-docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops down --volumes
-```
-
-It restores the latest daily snapshot into its own PostgreSQL (volume `mboard_drill_postgres_data`; your development volume `mboard_postgres_data` is never touched), compares counts and checksums with the backup, verifies the files and ends with "Restore drill PASSED". On the server the same check is `scripts/mboard-compose.sh run --rm tools restore-drill --cleanup`. Repeat monthly at first.
+Do "Every 3 months: restore drill, then off-server copy" (below) once now. On the server the drill alone is `scripts/mboard-compose.sh run --rm tools restore-drill --cleanup`.
 
 ## 18. Turn on HSTS
 
@@ -239,12 +231,23 @@ When `https://mboard.ee` has worked for a few days (including a certificate rene
 
 ## Deploy the next version
 
-Tag the new release on your PC (`git tag v0.12.1; git push origin v0.12.1`), wait for the "Images" workflow, then on the server `cd /opt/mboard && scripts/deploy.sh v0.12.1`. Read the release's notes for any migration first (M12b adds the additive migration `0022`, M12d `0023`; the deploy's backup is taken before it runs).
+1. Merge, and wait until CI is green **on `main`**: the "Images" workflow refuses a commit that isn't on `main` or whose CI run didn't succeed. If you tagged too early, wait for CI and choose "Re-run all jobs" there.
+2. On your PC, tag the merged commit with the next version: `git switch main; git pull; git tag <new version>; git push origin <new version>`. Wait for "Images".
+3. On the server: `cd /opt/mboard && scripts/deploy.sh <new version>`. Read the release's notes first, also for a migration.
+4. Note the last lines: the snapshot and the rollback command. They stay in `.env.rollback` on the server too, until the next deploy.
 
 ## Roll back
 
-- **No migration since the previous version:** `scripts/deploy.sh <previous tag>`.
-- **A migration ran:** the old code may not work with the new schema. Stop (`scripts/mboard-compose.sh stop web worker`), restore the backup the deploy took (`scripts/mboard-compose.sh run --rm tools snapshots`, then `run --rm tools disaster-restore --snapshot <id>` and type `RESTORE mboard`), then `scripts/deploy.sh <previous tag>`. Data entered after that backup is lost.
+- **No migration since the previous version** (the release's notes say so): `scripts/deploy.sh <previous version>`. Nothing is lost.
+- **A migration ran:** the old version may not work with the new schema. Run the command the deploy printed and type `RESTORE mboard` when it asks:
+
+  ```bash
+  scripts/rollback.sh <previous version> <snapshot id>
+  ```
+
+  It stops the web, the worker and the backup service, restores the backup that the deploy took **with the previous version's own tools image** (so the newer migration is not applied again), switches to that version, starts it and prints the versions. **Everything entered after that backup is lost**, and everyone is signed out. Then do "After a restore".
+
+If you no longer have the snapshot ID: `cat .env.rollback`, or `scripts/mboard-compose.sh run --rm tools snapshots` (a deploy's backup has the tag `deploy`). If the rollback stops half-way, it says what state the server is in; the same command can be run again.
 
 ## Read logs and status
 
@@ -262,9 +265,35 @@ Logs rotate at 10 MB × 3 per service. Caddy writes no access log (it would reco
 
 ## What to do on an alert
 
-- **mboard-backup down or failed:** `scripts/mboard-compose.sh logs --tail 100 backup` shows the step (`dump_failed`, `upload_failed`, `retention_failed`, `check_failed`). Run `scripts/mboard-compose.sh run --rm tools backup` by hand. Check B2 (key, bucket, quota) and disk space.
-- **mboard-worker down:** `scripts/mboard-compose.sh ps` and `logs --tail 100 worker web`. The worker pings only while the website is healthy too, so this alert also covers the site being down. `scripts/mboard-compose.sh up -d --wait` restarts anything stopped.
-- **The server is unreachable:** netcup Server Control Panel → restart, the console or the rescue system. If the disk or server is lost: a new server (steps 2–12), then `disaster-restore` from the latest daily snapshot.
+- **mboard-backup down or failed:** `scripts/mboard-compose.sh logs --tail 100 backup` shows the code. Fix the cause, then make a backup by hand: `scripts/mboard-compose.sh run --rm tools backup`.
+
+  | Code | What it means | What to do |
+  | --- | --- | --- |
+  | `dump_failed` | The database could not be dumped | `scripts/mboard-compose.sh ps`, `logs --tail 100 postgres`, and free disk space (`df -h /`) |
+  | `upload_failed` | The backup didn't reach Backblaze | Check B2: key, bucket, quota, its status page |
+  | `retention_failed` | The backup was saved, old ones were not removed | Run it again by hand; check the B2 key |
+  | `repository_locked` | A lock is in the way ("restic lock" below) | Wait 30 minutes, then run it again |
+  | `check_failed` | The weekly check found a problem in the repository | Don't delete anything. Run `run --rm tools check` again; if it fails again, do a restore drill from the off-server copy |
+  | `disk_low` | The backup was saved, but less than 15 % of the disk is free | "Low disk space" below |
+  | `empty_database` | The database has no account, so nothing was backed up | Normal on a new server until the restore; otherwise restore |
+
+- **restic lock:** restic locks the repository while it works. When it is killed (power cut, reboot), the lock stays. Every backup and check first removes locks whose process is gone, which restic only assumes after **30 minutes** for a lock from another container. So wait 30 minutes and run the backup again. By hand, only when no backup, check or restore is running:
+
+  ```bash
+  scripts/mboard-compose.sh run --rm --entrypoint restic tools unlock
+  ```
+
+- **Low disk space:** `df -h /` and `docker system df`. Usual causes: copies that a disaster restore moved aside, and drill databases that were kept:
+
+  ```bash
+  scripts/mboard-compose.sh run --rm --entrypoint bash tools -c 'du -sh /var/lib/mboard/work/*'
+  scripts/mboard-compose.sh run --rm --entrypoint bash tools -c 'rm -r /var/lib/mboard/work/pre-restore-<date>'   # only when you no longer need it
+  scripts/mboard-compose.sh run --rm tools drill-cleanup <database>
+  ```
+
+  Deploys remove old MBoard images themselves. The alarm ends with the next good backup.
+- **mboard-worker down:** `scripts/mboard-compose.sh ps` and `logs --tail 100 worker web`. The worker pings only while the website is healthy too, so this alert also covers the site being down. `scripts/mboard-compose.sh up -d --wait` restarts anything stopped. If the worker keeps restarting, its last log line has `worker_fatal` with a code: `worker_configuration_invalid` names the wrong settings of `.env.production` (never their values), `database_unreachable` means PostgreSQL.
+- **The server is unreachable:** netcup Server Control Panel → restart, the console or the rescue system. If the disk or server is lost: "New server from a backup".
 
 ## Email reminders (M12d)
 
@@ -306,11 +335,115 @@ The same command is the way back after a changed `BETTER_AUTH_SECRET` (for each 
 
 ## Disaster restore
 
-With web and worker stopped: `scripts/mboard-compose.sh run --rm tools disaster-restore` (latest daily snapshot) or `--snapshot <id>`, then type `RESTORE mboard`. It moves the current dump and files aside into the work volume, restores, migrates, verifies files and prints counts. Start with `scripts/mboard-compose.sh up -d --wait` and remove the moved-aside copy once all is well.
+Replaces the database and the files with a backup. Everything entered since then is lost.
+
+```bash
+cd /opt/mboard
+scripts/mboard-compose.sh stop web worker
+scripts/mboard-compose.sh run --rm tools snapshots
+scripts/mboard-compose.sh run --rm tools disaster-restore --snapshot <id>
+scripts/mboard-compose.sh up -d --wait
+```
+
+Without `--snapshot` it takes the newest daily one. Before it asks for `RESTORE mboard`, it shows the snapshot's time, size, tags, number of users and vehicles, and the version that made it: **check them**. (`run --rm tools snapshot-info --snapshot <id>` shows the same without restoring.) It then:
+
+1. checks the free disk space, unpacks the snapshot, and dumps the current database into the work volume;
+2. moves the current files there too, restores, compares with the backup's report and applies this version's migrations;
+3. signs everyone out, forgets remembered two-factor devices and reset links, verifies the files and prints the counts.
+
+**If the current database can't be dumped, it stops before anything is dropped.** Usually the disk is full: free some space and run it again. Only when the database is really unreadable, and you accept that no copy of it is kept, add `--current-database-unreadable`.
+
+No backup or check can run during a restore. It refuses a snapshot without accounts unless you name it, and a snapshot made by a newer version than the one deployed. Remove the moved-aside copy (the path is printed) once all is well.
+
+### After a restore
+
+The restore brings access back as it was at the time of the backup. Sessions, remembered devices and reset links are removed for you; check the rest yourself:
+
+- [ ] Passwords changed since the backup: the **old** one is valid again. Change it again.
+- [ ] Settings › Guest links: links revoked since then are open again; newer ones are gone.
+- [ ] Settings › Administration: access taken away and invitations revoked since then.
+- [ ] Two-factor sign-in turned on, off or renewed since then, with its backup codes.
+- [ ] Settings › BMW CarData: BMW will ask for a new sign-in.
+- [ ] Reminder emails: see "Before a disaster restore after 08:00" above.
+
+## New server from a backup
+
+When the server is lost. You need the password manager: the **saved** `.env.production`, the SSH key and the logins.
+
+1. Order the server and do steps 1 to 5 (SSH, firewall, Docker, the clone).
+2. Point the A record `mboard.ee` (and `www`) at the new address (step 6).
+3. Put the **saved** settings back. **Don't run `generate-production-env.sh`** (step 10): it would make a new restic password, and the backups could not be read.
+
+   ```bash
+   cd /opt/mboard
+   (umask 077; nano .env.production)      # paste the saved file, save
+   ```
+
+4. Deploy **the version that was live** (the newest release on GitHub, unless you had not deployed it yet; `snapshot-info` in the next step shows it): `scripts/deploy.sh <version that was live>`. Don't run `init-repository`: the repository exists.
+5. Choose the snapshot by its date and restore it **by its ID**:
+
+   ```bash
+   scripts/mboard-compose.sh run --rm tools snapshots
+   scripts/mboard-compose.sh run --rm tools snapshot-info --snapshot <id>
+   scripts/mboard-compose.sh stop web worker
+   scripts/mboard-compose.sh run --rm tools disaster-restore --snapshot <id>
+   scripts/mboard-compose.sh up -d --wait
+   scripts/mboard-compose.sh run --rm tools backup
+   ```
+
+6. Do "After a restore", check Settings › Administration, and delete the old server at netcup.
+
+Until the restore the new database is empty; its nightly backup is refused (`empty_database`, with an alarm), so it can never hide the real ones. If Backblaze is lost too, restore from the off-server copy: copy the folder from your PC to the server, and ask for help with pointing `RESTIC_REPOSITORY` at it.
 
 ## Backups in detail
 
-The `backup` service runs at 03:10 Europe/Tallinn every day: `pg_dump --format=custom` with a report (row count per table, checksums of the main tables, newest migration) of the same database snapshot, then the stored files, in one restic snapshot tagged `daily`; then `restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 3 --prune`, and on Sundays `restic check --read-data-subset=5%`. The result appears in Administration → Health and pings Healthchecks. The files are read seconds after the database snapshot: a file uploaded in between appears in a restore as an orphan, a file deleted in between as missing; `storage-verify` reports both (accepted). RPO 24 hours; RTO about an hour on a prepared server.
+- **When:** 02:10 Europe/Tallinn every day (`MBOARD_BACKUP_TIME`). The clocks change between 03:00 and 04:00, so 02:10 exists exactly once on every day. On Sundays `restic check --read-data-subset=5%` follows.
+- **What:** `pg_dump --format=custom` with a report (row count per table, checksums of the main tables, newest migration, version) of the same database snapshot, then the stored files, in one restic snapshot tagged `daily`. The backup before a deploy also has the tag `deploy`. The files are read seconds after the database: a file uploaded in between appears in a restore as an orphan, a file deleted in between as missing; `storage-verify` reports both (accepted). The unencrypted dump is removed from the server at once, also after a failure.
+- **How long:** **every** backup of the last 14 days, however many there are on one day; beyond that 7 daily, 4 weekly and 3 monthly (ADR-029).
+- **Reports:** Administration › Health and Healthchecks. Health turns red when the last good backup is older than 26 hours, and when less than 15 % of the disk is free.
+- **Targets:** RPO 24 hours; RTO about an hour on a prepared server.
+
+## Every 3 months: restore drill, then off-server copy
+
+A second copy on your PC survives the loss of the server, of its Backblaze key and of Backblaze itself: the server can't reach it. Both steps use only the **read-only** B2 key. Do them during the day, not around 02:10 (the backup may be removing old data then). The interval is your choice; at most three months keeps one backup for every month.
+
+**Once:** create a folder for the copy **outside the repository**, best on another disk, and add it to `.env.ops`, which holds the read-only key:
+
+```text
+RESTIC_REPOSITORY=s3:https://<b2-endpoint>/<bucket>/mboard
+RESTIC_PASSWORD=<restic password>
+AWS_ACCESS_KEY_ID=<read-only B2 keyID>
+AWS_SECRET_ACCESS_KEY=<read-only B2 applicationKey>
+MBOARD_OFFSITE_DIR=D:/MBoard-backup
+```
+
+**Each time**, in PowerShell from the repository folder, with Docker Desktop running and the clone at the live version (`git switch main; git pull`):
+
+```powershell
+$env:MBOARD_VERSION = "<live version>"
+function drill { docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops @args }
+
+# 1. Restore drill from Backblaze: ends with "Restore drill PASSED"
+drill run --rm tools restore-drill
+
+# 2. Copy to the PC: ends with "Offsite copy finished and checked"
+drill run --rm offsite                            # every later time
+drill run --rm offsite offsite-copy --first       # only the very first time, instead of the line above
+
+# 3. Check the copy: its snapshots, then a restore drill from it
+drill run --rm -e RESTIC_REPOSITORY=/var/lib/mboard/offsite offsite snapshots
+drill run --rm -e RESTIC_REPOSITORY=/var/lib/mboard/offsite offsite restore-drill
+
+# 4. Clean up (only the drill's own database)
+drill down --volumes
+Remove-Item Env:MBOARD_VERSION
+```
+
+- The drill uses its own PostgreSQL (volume `mboard_drill_postgres_data`); your development database is never touched.
+- **The first copy downloads the whole repository:** about 15 minutes per 10 GB at 100 Mbit/s. Later runs only fetch new data. If it is interrupted, run it again.
+- **Password:** the copy has the **same restic password** as the backups, so there is only one to keep, in Bitwarden. Without it the copy is unreadable too.
+- **How long:** the copy keeps the last month and one backup a month for two years, so a mistake that is found late can still be undone.
+- **"There is no copy in this folder yet"** on a later run: the path in `MBOARD_OFFSITE_DIR` is wrong or the disk is not connected. Don't answer it with `--first`; fix the path or the disk. (Docker creates a missing folder, so it can look empty.)
 
 ## App icon and installation (M11a, checked in M12)
 
@@ -318,7 +451,7 @@ The manifest and icons are served publicly. Browsers offer installation only ove
 
 ## Production stack smoke test
 
-`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation), and since M12b a two-factor sign-in through Caddy (setup, code step, no secret in a log), a restore drill while an account has two-factor on, and `reset-two-factor` (success, a second run and an unknown address). Run it locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
+`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation), and since M12e the container limits, the real backup scheduler, the refusals and the sign-out of the disaster restore and the off-server copy, and since M12b a two-factor sign-in through Caddy (setup, code step, no secret in a log), a restore drill while an account has two-factor on, and `reset-two-factor` (success, a second run and an unknown address). Two more scripts run in the same CI job: `infra/smoke/ops-tests.sh` (the operations script's own rules) and `infra/smoke/rollback-smoke.sh` (a deploy from the previous release and the way back); see `docs/TESTING.md`. Run them locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
 
 ## Budget (checked 12–21 Dec 2026)
 
@@ -344,7 +477,7 @@ About €10.60 a month (the server including VAT, the domain without). The plann
 - [ ] restic repository initialised; initial transfer done; counts match
 - [ ] Signed in; Administration shows Resend, a backup and a running worker
 - [ ] Local BMW off; production BMW reconnected (when you choose)
-- [ ] First restore drill passed on the PC
+- [ ] First restore drill passed on the PC; first off-server copy made (M12e)
 - [ ] HSTS on after HTTPS proved stable
 - [ ] App installed on iPhone and Android
 - [ ] Two-factor sign-in on (M12b); backup codes in the password manager; `reset-two-factor` known

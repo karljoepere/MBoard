@@ -1,16 +1,34 @@
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 
 import * as schema from "./schema";
 
-export function createDatabase(connectionString: string) {
+/** The web's and the worker's limit for one statement. */
+const APPLICATION_STATEMENT_TIMEOUT_MS = 10_000;
+/** How long a migration or an operations command waits for a lock before it gives up. */
+export const OPERATIONS_LOCK_TIMEOUT_MS = 15_000;
+
+function openDatabase(connectionString: string, limits: PoolConfig) {
   const pool = new Pool({
     connectionString,
     max: process.env.APP_ENV === "test" ? 4 : 10,
-    statement_timeout: 10_000
+    ...limits
   });
   const db = drizzle(pool, { schema });
   return { db, pool };
+}
+
+export function createDatabase(connectionString: string) {
+  return openDatabase(connectionString, { statement_timeout: APPLICATION_STATEMENT_TIMEOUT_MS });
+}
+
+/**
+ * For migrations and operations commands (dump report, checksums, storage verification): their
+ * statements grow with the data, so they have no statement limit. A lock timeout keeps them from
+ * waiting behind another session for ever.
+ */
+export function createOperationsDatabase(connectionString: string) {
+  return openDatabase(connectionString, { lock_timeout: OPERATIONS_LOCK_TIMEOUT_MS });
 }
 
 export type MBoardDatabase = ReturnType<typeof createDatabase>["db"];

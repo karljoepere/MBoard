@@ -11,12 +11,15 @@ export type AdministrationHealth = {
   database: { reachable: boolean; latestMigration: string | null };
   /** `null` when the storage directory's disk can't be read. */
   freeDiskBytes: number | null;
+  totalDiskBytes: number | null;
   storedBytes: number;
   email: "Development capture" | "Resend" | "Not configured";
   /** M12a: from `operations_status`; `null` when the status can't be read. */
   backup: {
     lastSuccessAt: string | null;
     lastFailureAt: string | null;
+    /** The last run saved its backup but found the disk almost full (`disk_low`). */
+    diskLow: boolean;
     backupBytes: number | null;
   } | null;
   worker: { lastSeenAt: string | null; version: string | null } | null;
@@ -38,6 +41,8 @@ async function operationsHealth(): Promise<
       backup: {
         lastSuccessAt: status.backup.lastSuccessAt?.toISOString() ?? null,
         lastFailureAt: status.backup.lastFailureAt?.toISOString() ?? null,
+        // Other failure codes stay in the database.
+        diskLow: status.backup.failureCode === "disk_low",
         backupBytes: status.backup.backupBytes
       },
       worker: {
@@ -56,12 +61,17 @@ async function operationsHealth(): Promise<
   }
 }
 
-async function freeDiskBytes(): Promise<number | null> {
+async function diskSpace(): Promise<
+  Pick<AdministrationHealth, "freeDiskBytes" | "totalDiskBytes">
+> {
   try {
     const stats = await statfs(getServerEnvironment().storageDirectory);
-    return stats.bavail * stats.bsize;
+    return {
+      freeDiskBytes: stats.bavail * stats.bsize,
+      totalDiskBytes: stats.blocks * stats.bsize
+    };
   } catch {
-    return null;
+    return { freeDiskBytes: null, totalDiskBytes: null };
   }
 }
 
@@ -79,10 +89,10 @@ async function databaseHealth(): Promise<AdministrationHealth["database"]> {
  */
 export async function administrationOverview(principal: ApplicationPrincipal) {
   if (principal.role !== "administrator") return null;
-  const [accounts, database, free, operations] = await Promise.all([
+  const [accounts, database, disk, operations] = await Promise.all([
     administrationRepository.users(),
     databaseHealth(),
-    freeDiskBytes(),
+    diskSpace(),
     operationsHealth()
   ]);
   const environment = getServerEnvironment();
@@ -97,7 +107,7 @@ export async function administrationOverview(principal: ApplicationPrincipal) {
   }));
   const health: AdministrationHealth = {
     database,
-    freeDiskBytes: free,
+    ...disk,
     storedBytes: users.reduce((sum, { storedBytes }) => sum + storedBytes, 0),
     email:
       environment.EMAIL_DELIVERY_MODE === "capture" && environment.APP_ENV !== "production"

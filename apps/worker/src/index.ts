@@ -285,6 +285,71 @@ const allowedWorkerErrors = new Set([
   "personal_owner_not_allowed"
 ]);
 
+/** A setting the worker refuses to start with. Holds the variables' names, never their values. */
+export class WorkerConfigurationError extends Error {
+  constructor(readonly settings: readonly string[]) {
+    super("worker_configuration_invalid");
+  }
+}
+
+const UNREACHABLE_DATABASE_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  // PostgreSQL: starting up, shutting down, or too many connections.
+  "57P03",
+  "57P01",
+  "53300"
+]);
+
+function isDatabaseUnreachable(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { code, errors, message } = error as {
+    code?: unknown;
+    errors?: unknown;
+    message?: unknown;
+  };
+  if (typeof code === "string" && UNREACHABLE_DATABASE_CODES.has(code)) return true;
+  // Several addresses for one name fail together as an AggregateError.
+  if (Array.isArray(errors)) return errors.some(isDatabaseUnreachable);
+  return message === "Connection terminated unexpectedly";
+}
+
+/** The fields of the worker's last log line: a bounded code and, if known, the settings' names. */
+export function workerFatalDetails(error: unknown): { errorCode: string; settings?: string[] } {
+  if (error instanceof WorkerConfigurationError)
+    return { errorCode: error.message, settings: [...error.settings] };
+  if (isDatabaseUnreachable(error)) return { errorCode: "database_unreachable" };
+  return { errorCode: workerErrorCode(error) };
+}
+
+function readWorkerEnvironment(source: Record<string, string | undefined>): {
+  environment: WorkerEnvironment;
+  keyring: CredentialKeyring | null;
+} {
+  const parsed = environmentSchema.safeParse(source);
+  if (!parsed.success)
+    throw new WorkerConfigurationError([
+      ...new Set(parsed.error.issues.map(({ path }) => String(path[0] ?? "unknown")))
+    ]);
+  const environment = parsed.data;
+  if (!environment.BMW_ENCRYPTION_KEYS || !environment.BMW_ENCRYPTION_ACTIVE_VERSION)
+    return { environment, keyring: null };
+  try {
+    const keyring = parseCredentialKeyring(
+      environment.BMW_ENCRYPTION_KEYS,
+      environment.BMW_ENCRYPTION_ACTIVE_VERSION
+    );
+    return { environment, keyring };
+  } catch {
+    throw new WorkerConfigurationError(["BMW_ENCRYPTION_KEYS", "BMW_ENCRYPTION_ACTIVE_VERSION"]);
+  }
+}
+
 function workerErrorCode(error: unknown): string {
   if (error instanceof BmwProviderError) return error.code;
   if (error instanceof Error && allowedWorkerErrors.has(error.message)) return error.message;
@@ -835,14 +900,7 @@ export async function startWorker(
   source: Record<string, string | undefined> = process.env,
   options: { signal?: AbortSignal; idlePollMs?: number; now?: () => Date } = {}
 ) {
-  const environment = environmentSchema.parse(source);
-  const keyring =
-    environment.BMW_ENCRYPTION_KEYS && environment.BMW_ENCRYPTION_ACTIVE_VERSION
-      ? parseCredentialKeyring(
-          environment.BMW_ENCRYPTION_KEYS,
-          environment.BMW_ENCRYPTION_ACTIVE_VERSION
-        )
-      : null;
+  const { environment, keyring } = readWorkerEnvironment(source);
   const database = createDatabase(environment.DATABASE_WORKER_URL);
   const { database: expectedDatabase, role: expectedRole } = expectedWorkerDatabase(
     environment.APP_ENV
@@ -1003,9 +1061,7 @@ export const personalWorkerCapabilities = { stream: BmwMqttStream, encryptCreden
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   void startWorker().catch((error: unknown) => {
-    log("error", "worker_fatal", {
-      errorCode: workerErrorCode(error)
-    });
+    log("error", "worker_fatal", workerFatalDetails(error));
     process.exitCode = 1;
   });
 }

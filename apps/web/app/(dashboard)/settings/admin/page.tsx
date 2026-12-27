@@ -10,6 +10,7 @@ import { requirePrincipal } from "@/lib/server/session";
 import { remindersStatusLine } from "@/lib/reminders-presentation";
 import {
   backupStatusLine,
+  diskStatusLine,
   formatDiskSpace,
   roleLabel,
   roundedMegabytes,
@@ -34,7 +35,7 @@ export default async function AdministrationPage() {
   );
   const { users, health } = overview;
   const backup = health.backup
-    ? backupStatusLine(health.backup)
+    ? backupStatusLine(health.backup, new Date())
     : { text: "Status unavailable", tone: "danger" as const };
   // Rendered on the server per request; "seen 20 s ago" is the age at that moment.
   const worker = health.worker
@@ -43,6 +44,7 @@ export default async function AdministrationPage() {
   const reminders = health.reminders
     ? remindersStatusLine(health.reminders, new Date())
     : { text: "Status unavailable", tone: "danger" as const };
+  const disk = diskStatusLine(health.freeDiskBytes, health.totalDiskBytes);
   const healthRows: Array<{
     label: string;
     value: string;
@@ -56,11 +58,9 @@ export default async function AdministrationPage() {
     },
     {
       label: "File storage",
-      value:
-        health.freeDiskBytes === null
-          ? "Free space unknown"
-          : `${formatDiskSpace(health.freeDiskBytes)} free`,
-      detail: `${formatDiskSpace(health.storedBytes)} stored`
+      value: disk.text,
+      detail: `${formatDiskSpace(health.storedBytes)} stored`,
+      tone: disk.tone
     },
     { label: "Email delivery", value: health.email },
     { label: "Backups", value: backup.text, tone: backup.tone },

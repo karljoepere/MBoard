@@ -1,108 +1,33 @@
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { bash, DeployHarness, PROCESS_TEST_TIMEOUT_MS } from "./deploy-harness";
+
 /**
- * scripts/deploy.sh (M12a, corrected in M12b): the new images are pulled before `.env.version`
- * switches, a failed pull changes nothing, and the pre-deploy backup runs with the live version.
- * Runs the real script in a throwaway Git clone with a fake `docker` that only records its calls;
- * no container, registry or server is involved.
+ * scripts/deploy.sh (M12a, M12b, M12e): the new images are pulled before `.env.version` switches,
+ * a failure before the switch leaves everything as it was, the pre-deploy backup runs with the live
+ * version, and a deploy succeeds only if Caddy, the worker and the backup service are fine.
  */
-const bash =
-  process.platform === "win32"
-    ? ["C:/Program Files/Git/bin/bash.exe", "C:/Program Files/Git/usr/bin/bash.exe"].find(
-        (candidate) => existsSync(candidate)
-      )
-    : "bash";
-
-const FAKE_DOCKER = `#!/usr/bin/env bash
-version=""
-args=("$@")
-for ((i = 0; i < \${#args[@]}; i++)); do
-  if [[ \${args[i]} == --env-file && \${args[i + 1]} == *version* ]]; then
-    version=$(sed -n 's/^MBOARD_VERSION=//p' "\${args[i + 1]}")
-  fi
-done
-rest=$(printf '%s ' "$@" | sed 's/.*compose\\.production\\.yaml //; s/ $//')
-printf '%s %s\\n' "$version" "$rest" >>"$FAKE_DOCKER_LOG"
-if [[ $rest == pull* && -n \${FAKE_PULL_FAIL:-} ]]; then exit 1; fi
-exit 0
-`;
-
-let work: string;
-
-function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) {
-  const result = spawnSync(command, args, {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: "0" }
-  });
-  return result;
-}
-
-function git(cwd: string, ...args: string[]) {
-  const result = run(
-    "git",
-    ["-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid", ...args],
-    cwd
-  );
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
-}
-
+let harness: DeployHarness;
 beforeEach(async () => {
-  work = await mkdtemp(join(tmpdir(), "mboard-deploy-test-"));
-  const source = join(work, "source");
-  await mkdir(join(source, "scripts"), { recursive: true });
-  await copyFile(resolve(import.meta.dirname, "deploy.sh"), join(source, "scripts", "deploy.sh"));
-  await chmod(join(source, "scripts", "deploy.sh"), 0o755);
-  await writeFile(join(source, ".gitignore"), ".env*\n");
-  git(source, "init", "--quiet", "--initial-branch=main");
-  git(source, "add", ".");
-  git(source, "commit", "--quiet", "-m", "synthetic");
-  git(source, "tag", "v0.12.0");
-  git(source, "tag", "v0.12.1");
-  git(work, "clone", "--quiet", "source", "server");
-  const server = join(work, "server");
-  await writeFile(join(server, ".env.production"), "MBOARD_DOMAIN=example.invalid\n");
-  await writeFile(join(server, ".env.version"), "MBOARD_VERSION=v0.12.0\n");
-  await mkdir(join(work, "bin"));
-  await writeFile(join(work, "bin", "docker"), FAKE_DOCKER);
-  await chmod(join(work, "bin", "docker"), 0o755);
+  harness = await DeployHarness.create();
 });
+afterEach(() => harness.remove());
 
-afterEach(async () => {
-  await rm(work, { recursive: true, force: true });
-});
+const deploy = (env: NodeJS.ProcessEnv = {}, tag = "v0.12.1") =>
+  harness.run("deploy.sh", [tag], env);
+const ROLLBACK_COMMAND = "scripts/rollback.sh v0.12.0 abcdef12";
 
-async function deploy(env: NodeJS.ProcessEnv = {}) {
-  const server = join(work, "server");
-  const result = run(bash!, ["scripts/deploy.sh", "v0.12.1"], server, {
-    ...env,
-    FAKE_DOCKER_LOG: join(work, "docker.log").replaceAll("\\", "/"),
-    PATH: `${join(work, "bin")}${process.platform === "win32" ? ";" : ":"}${process.env.PATH}`
-  });
-  const log = existsSync(join(work, "docker.log"))
-    ? (await readFile(join(work, "docker.log"), "utf8")).trim().split("\n")
-    : [];
-  return {
-    status: result.status,
-    stderr: result.stderr,
-    log,
-    version: await readFile(join(server, ".env.version"), "utf8"),
-    leftover: existsSync(join(server, ".env.version.next"))
-  };
-}
-
-describe.skipIf(!bash)("scripts/deploy.sh", () => {
+describe.skipIf(!bash)("scripts/deploy.sh", { timeout: PROCESS_TEST_TIMEOUT_MS }, () => {
   it("changes nothing when the new images can't be pulled, and can run again", async () => {
-    const failed = await deploy({ FAKE_PULL_FAIL: "1" });
+    const failed = await deploy({ FAKE_FAIL: "pull*" });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("nothing was changed (live: v0.12.0)");
     expect(failed.version).toBe("MBOARD_VERSION=v0.12.0\n");
+    // The clone holds the files of the version that runs, not those of the failed one.
+    expect(failed.files).toBe("v0.12.0");
     expect(failed.leftover).toBe(false);
     // Only the pull ran, for the new version: no backup, no migration, no restart.
     expect(failed.log).toEqual(["v0.12.1 pull --quiet"]);
@@ -112,19 +37,114 @@ describe.skipIf(!bash)("scripts/deploy.sh", () => {
     expect(retried.version).toBe("MBOARD_VERSION=v0.12.1\n");
   });
 
+  it("changes nothing when the backup fails", async () => {
+    const failed = await deploy({ FAKE_BACKUP_EXIT: "1" });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("The backup failed.");
+    expect(failed.stderr).toContain("nothing was changed (live: v0.12.0)");
+    expect(failed.version).toBe("MBOARD_VERSION=v0.12.0\n");
+    expect(failed.files).toBe("v0.12.0");
+    expect(failed.rollback).toBeNull();
+    expect(failed.log.at(-1)).toBe("v0.12.0 run --rm -T tools backup --deploy");
+  });
+
   it("pulls first, backs up with the live version, then switches, migrates and starts", async () => {
-    const deployed = await deploy();
+    // A version in the shell would win over the version files in Compose; the script drops it.
+    const deployed = await deploy({ MBOARD_VERSION: "v9.9.9" });
+    expect(deployed.stderr).toBe("");
     expect(deployed.status).toBe(0);
     expect(deployed.version).toBe("MBOARD_VERSION=v0.12.1\n");
+    expect(deployed.files).toBe("v0.12.1");
     expect(deployed.leftover).toBe(false);
     expect(deployed.log).toEqual([
       "v0.12.1 pull --quiet",
       "v0.12.0 up -d --wait postgres",
-      "v0.12.0 run --rm tools backup",
+      "v0.12.0 run --rm -T tools backup --deploy",
       "v0.12.1 up -d --wait postgres",
       "v0.12.1 run --rm migrate",
       "v0.12.1 up -d --wait --remove-orphans",
+      "v0.12.1 exec -T caddy caddy validate --config /etc/caddy/Caddyfile",
+      "v0.12.1 exec -T caddy caddy reload --config /etc/caddy/Caddyfile",
       expect.stringMatching(/^v0\.12\.1 ps --format/)
+    ]);
+    expect(deployed.stdout).toContain("snapshot abcdef12");
+    expect(deployed.stdout).toContain(ROLLBACK_COMMAND);
+  });
+
+  it("prints the rollback command after a failed migration, and keeps it for a second try", async () => {
+    const failed = await deploy({ FAKE_FAIL: "run --rm migrate" });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("FAILED after the switch");
+    expect(failed.stderr).toContain(ROLLBACK_COMMAND);
+    expect(failed.version).toBe("MBOARD_VERSION=v0.12.1\n");
+    expect(failed.files).toBe("v0.12.1");
+
+    // The second try's own backup already has the new schema: the first one stays the way back.
+    const retried = await deploy({ FAKE_SNAPSHOT: "99999999" });
+    expect(retried.status).toBe(0);
+    expect(retried.stdout).toContain(ROLLBACK_COMMAND);
+    expect(retried.stdout).toContain("(previously v0.12.0)");
+  });
+
+  it("fails when Caddy refuses its configuration", async () => {
+    for (const step of ["validate", "reload"]) {
+      const failed = await deploy({ FAKE_FAIL: `exec -T caddy caddy ${step}*` });
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain("Caddy refused its configuration");
+      expect(failed.stderr).toContain(ROLLBACK_COMMAND);
+    }
+  });
+
+  it("refuses a mistyped Caddy switch before anything changes", async () => {
+    await writeFile(join(harness.server, ".env.production"), "MBOARD_HSTS=onn\n");
+    const failed = await deploy();
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("MBOARD_HSTS in .env.production must be on or off");
+    expect(failed.log).toEqual([]);
+    expect(failed.files).toBe("v0.12.0");
+  });
+
+  it("fails when the worker or the backup service keeps restarting", async () => {
+    for (const service of ["worker", "backup"]) {
+      const failed = await deploy({ FAKE_CRASHING: service });
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain(`The ${service} service does not keep running`);
+      expect(failed.log).toContain(`v0.12.1 logs --no-color --tail 15 ${service}`);
+    }
+  });
+
+  it("goes on without a backup when no account exists yet", async () => {
+    const deployed = await deploy({ FAKE_BACKUP_EXIT: "4" });
+    expect(deployed.status).toBe(0);
+    expect(deployed.stdout).toContain("nothing to back up");
+    expect(deployed.stdout).not.toContain("scripts/rollback.sh");
+  });
+
+  it("removes only MBoard release images older than the previous version", async () => {
+    const image = (name: string, tag: string) => `ghcr.io/karljoepere/mboard-${name}:${tag}`;
+    const images = [
+      image("web", "v0.12.1"),
+      image("web", "v0.12.0"),
+      image("web", "v0.9.0"),
+      image("worker", "v0.11.0"),
+      image("tools", "v0.2.10"),
+      image("tools", "v0.13.0"),
+      image("tools", "local-smoke"),
+      image("other", "v0.1.0"),
+      "postgres:v0.1.0"
+    ].join(" ");
+    const removed = (log: string[]) =>
+      log.filter((line) => line.includes("image rm")).map((line) => line.split(" ").at(-1));
+    const failed = await deploy({
+      FAKE_IMAGES: images,
+      FAKE_FAIL: "up -d --wait --remove-orphans"
+    });
+    expect(removed(failed.log)).toEqual([]);
+    const deployed = await deploy({ FAKE_IMAGES: images });
+    expect(removed(deployed.log)).toEqual([
+      image("web", "v0.9.0"),
+      image("worker", "v0.11.0"),
+      image("tools", "v0.2.10")
     ]);
   });
 });

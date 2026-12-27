@@ -1,5 +1,7 @@
 export {
   createDatabase,
+  createOperationsDatabase,
+  OPERATIONS_LOCK_TIMEOUT_MS,
   transactionScopedDatabase,
   type MBoardDatabase,
   type MBoardTransaction

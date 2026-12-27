@@ -175,6 +175,33 @@ export async function transferTargetUserCount(client: Queryable): Promise<number
   return Number(result.rows[0]?.count ?? 0);
 }
 
+/** Whether this code ships the migration; `false` means the data comes from a newer version. */
+export function shipsMigration(tag: string): boolean {
+  return migrationJournal.entries.some((entry) => entry.tag === tag);
+}
+
+export type RestorePurgeResult = { sessions: number; verifications: number };
+
+/**
+ * After a disaster restore, in one transaction: sign everyone out and drop every verification row
+ * (password-reset tokens, pending code steps, remembered two-factor devices), because access
+ * withdrawn after the backup would otherwise come back. Unlike `purgeAfterTransfer`, two-factor
+ * sign-in stays on: the restored secrets belong to the same environment. Runs as the migration
+ * owner.
+ */
+export async function purgeAfterRestore(client: Queryable): Promise<RestorePurgeResult> {
+  await client.query("begin");
+  try {
+    const sessions = await client.query("delete from public.sessions");
+    const verifications = await client.query("delete from public.verifications");
+    await client.query("commit");
+    return { sessions: sessions.rowCount ?? 0, verifications: verifications.rowCount ?? 0 };
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  }
+}
+
 export type TransferPurgeResult = {
   sessions: number;
   developmentEmails: number;

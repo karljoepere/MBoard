@@ -3,10 +3,15 @@
 #
 #   mboard-ops migrate                     apply the committed migrations to the production database
 #   mboard-ops init-repository             create the restic repository once (B2 bucket)
-#   mboard-ops backup                      one backup now (dump + files into one restic snapshot)
+#   mboard-ops backup [--deploy]           one backup now (dump + files into one restic snapshot);
+#                                          exit 4 when the database has no account to back up
 #   mboard-ops backup-loop                 the daily scheduler of the `backup` service
 #   mboard-ops check                       restic check with a small read-data subset
 #   mboard-ops snapshots                   list the snapshots (read-only)
+#   mboard-ops snapshot-info [--snapshot ID]
+#                                          one snapshot's time, size, accounts and version
+#   mboard-ops offsite-copy [--first]      owner's PC: copy the repository into a local one, reading
+#                                          the source with a read-only key; --first starts a new copy
 #   mboard-ops storage-verify              compare the file rows with the storage volume
 #   mboard-ops counts                      rows per table and the latest migration
 #   mboard-ops restore-drill [--tag daily|transfer] [--snapshot ID] [--cleanup]
@@ -15,9 +20,10 @@
 #   mboard-ops transfer-export             owner's PC: dump mboard_dev + .mboard-storage, tag `transfer`
 #   mboard-ops initial-transfer [--snapshot ID]
 #                                          server: restore the transfer into the EMPTY production DB
-#   mboard-ops disaster-restore [--snapshot ID]
+#   mboard-ops disaster-restore [--snapshot ID] [--current-database-unreadable]
 #                                          server: replace production with a daily snapshot (typed
-#                                          confirmation; web and worker must be stopped)
+#                                          confirmation; web and worker must be stopped). The option
+#                                          goes on although the current database can't be dumped
 #   mboard-ops reset-two-factor <email>    lost phone and backup codes: turn the account's
 #                                          two-factor sign-in off and sign it out everywhere
 #
@@ -36,6 +42,13 @@ readonly DB_NAME=${MBOARD_DB_NAME:-mboard}
 readonly RUNTIME_ROLE=mboard_app
 readonly WORKER_ROLE=mboard_worker
 readonly RESTIC_HOST=mboard
+# The offsite copy's repository inside the container (infra/drill/compose.yaml mounts it).
+readonly OFFSITE_DIR=${MBOARD_OFFSITE_REPOSITORY:-/var/lib/mboard/offsite}
+# Below this share of free disk the daily backup reports `disk_low`; Administration uses the same
+# value (DISK_LOW_BELOW_PERCENT in apps/web/lib/settings-presentation.ts).
+readonly MIN_FREE_PERCENT=${MBOARD_MIN_FREE_PERCENT:-15}
+# Kept free on top of what a restore needs.
+readonly SPACE_MARGIN_BYTES=209715200
 export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$WORK_DIR/restic-cache}
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*"; }
@@ -63,6 +76,31 @@ pg_env() {
 
 ops() { (cd /app/apps/worker && node --import tsx src/ops/cli.ts "$@"); }
 ops_on() { local database=$1; shift; MBOARD_OPS_DATABASE_URL=$(migrator_url "$database") ops "$@"; }
+
+# Backups, checks and restores exclude each other for their whole run (file descriptor 9).
+take_lock() {
+  exec 9>"$WORK_DIR/backup.lock"
+  flock --nonblock 9 || fail "Another backup, check or restore is running; try again when it has finished."
+}
+
+# Free bytes for this user on the disk that holds $1.
+free_bytes() { df --output=avail --block-size=1 "$1" | tail -n 1 | tr -d ' '; }
+
+require_space() {
+  local needed=$(($1 + SPACE_MARGIN_BYTES)) purpose=$2 free
+  free=$(free_bytes "$WORK_DIR")
+  ((free >= needed)) ||
+    fail "Not enough free disk space $purpose: $((needed / 1000000)) MB needed, $((free / 1000000)) MB free. Nothing was changed."
+}
+
+directory_bytes() { du --summarize --block-size=1 "$1" | cut -f 1; }
+
+# Removes locks a killed restic left behind. restic calls a lock stale when its process is gone
+# (same container) or after 30 minutes; a running restic's lock is never removed.
+unlock_stale() { restic unlock >/dev/null 2>&1 || log "WARNING: old restic locks could not be checked."; }
+
+# restic exits with 11 when the repository is locked.
+restic_failure_code() { if (($1 == 11)); then echo repository_locked; else echo "$2"; fi; }
 
 valid_database_name() { [[ $1 =~ ^[a-z][a-z0-9_]{0,62}$ ]]; }
 
@@ -136,11 +174,35 @@ restic_snapshot_id() {
   printf '%s' "$id"
 }
 
+# The snapshot's size once restored.
+snapshot_bytes() {
+  local json
+  json=$(restic stats --no-lock --mode restore-size --json "$1") || fail "restic could not read snapshot $1."
+  sed -n 's/.*"total_size":\([0-9]*\).*/\1/p' <<<"$json"
+}
+
+# Prints what a snapshot holds without restoring it. Returns 5 when it has no account and 6 when
+# it was made by a newer version than this one.
+describe_snapshot() {
+  local id=$1 bytes=$2 directory status=0
+  directory=$(mktemp -d)
+  if ! restic snapshots --no-lock --json "$id" >"$directory/snapshots.json" ||
+    ! restic dump --no-lock "$id" "$STAGING_DIR/report.json" >"$directory/report.json"; then
+    rm -rf "$directory"
+    fail "Snapshot $id does not contain an MBoard database dump."
+  fi
+  ops snapshot-summary "$directory/snapshots.json" "$directory/report.json" "$bytes" || status=$?
+  rm -rf "$directory"
+  return "$status"
+}
+
 # Restores one snapshot under $1 and checks that it holds a dump and its report.
 restic_restore() {
-  local id=$1 target=$2
+  local id=$1 target=$2 bytes
   rm -rf "$target"
   mkdir -p "$target"
+  bytes=$(snapshot_bytes "$id")
+  require_space "$bytes" "to unpack the snapshot"
   restic restore --no-lock "$id" --target "$target" >/dev/null || fail "restic could not restore snapshot $id."
   [[ -f "$target$STAGING_DIR/database.dump" && -f "$target$STAGING_DIR/report.json" ]] ||
     fail "Snapshot $id does not contain an MBoard database dump."
@@ -193,15 +255,35 @@ backup_failed() {
   log "Backup failed ($1)."
   record_backup failed "$1"
   ping_healthchecks /fail
-  exit 1
+  exit "${2:-1}"
+}
+
+# Every snapshot of the last 14 days stays, however many there are on one day: the backup a deploy
+# took can't be pushed out by a later one (ADR-029).
+forget_old_snapshots() {
+  restic forget --host "$RESTIC_HOST" --tag daily --keep-within 14d --keep-daily 7 \
+    --keep-weekly 4 --keep-monthly 3 --prune --quiet >/dev/null
+}
+
+disk_is_low() {
+  local free size
+  read -r free size < <(df --output=avail,size --block-size=1 "$STORAGE_DIR" | tail -n 1)
+  ((free * 100 < size * MIN_FREE_PERCENT))
 }
 
 cmd_backup() {
+  local tags=(--tag daily) deploy=no
+  case ${1:-} in
+    "") ;;
+    --deploy) deploy=yes tags=(--tag "daily,deploy") ;;
+    *) fail "Unknown option $1." ;;
+  esac
   require RESTIC_REPOSITORY RESTIC_PASSWORD
   pg_env
   # The scheduled backup and one started by hand (e.g. by the deploy) share the staging directory.
-  exec 9>"$WORK_DIR/backup.lock"
-  flock --nonblock 9 || fail "Another backup is running; try again when it has finished."
+  take_lock
+  # The dump is not encrypted: it never outlives this run, also when a step fails.
+  trap 'rm -rf "$STAGING_DIR"' EXIT
   rm -rf "$STAGING_DIR"
   mkdir -p "$STAGING_DIR"
   log "Backup started."
@@ -209,52 +291,165 @@ cmd_backup() {
   # a restore, a file deleted in between is missing; storage-verify reports both (accepted window).
   ops_on "$DB_NAME" dump "$STAGING_DIR/database.dump" "$STAGING_DIR/report.json" ||
     backup_failed dump_failed
-  local summary bytes snapshot
-  summary=$(restic backup --host "$RESTIC_HOST" --tag daily --json --quiet \
-    "$STAGING_DIR" "$STORAGE_DIR" | grep '"message_type":"summary"') || backup_failed upload_failed
+  local accounts output summary bytes snapshot status=0
+  accounts=$(ops report-accounts "$STAGING_DIR/report.json") || backup_failed dump_failed
+  # A new server before its restore: such a snapshot would become the newest one and hide the real
+  # data from the next restore.
+  if [[ $accounts == 0 ]]; then
+    log "The database has no account yet, so there is nothing to back up."
+    backup_failed empty_database 4
+  fi
+  unlock_stale
+  output=$(restic backup --host "$RESTIC_HOST" "${tags[@]}" --json --quiet \
+    "$STAGING_DIR" "$STORAGE_DIR") || status=$?
+  ((status == 0)) || backup_failed "$(restic_failure_code "$status" upload_failed)"
+  summary=$(grep '"message_type":"summary"' <<<"$output") || backup_failed upload_failed
   bytes=$(sed -n 's/.*"total_bytes_processed":\([0-9]*\).*/\1/p' <<<"$summary")
   snapshot=$(sed -n 's/.*"snapshot_id":"\([0-9a-f]\{8\}\).*/\1/p' <<<"$summary")
   rm -rf "$STAGING_DIR"
-  restic forget --host "$RESTIC_HOST" --tag daily --keep-daily 7 --keep-weekly 4 \
-    --keep-monthly 3 --prune --quiet >/dev/null || backup_failed retention_failed
+  forget_old_snapshots || status=$?
+  ((status == 0)) || {
+    log "Snapshot ${snapshot:-?} was saved, but old snapshots could not be removed."
+    backup_failed "$(restic_failure_code "$status" retention_failed)"
+  }
   record_backup ok "${bytes:-0}"
-  ping_healthchecks ""
+  # Not before a deploy: it has just pulled images and removes the old ones at its end.
+  if [[ $deploy == no ]] && disk_is_low; then
+    log "WARNING: less than $MIN_FREE_PERCENT % of the disk is free (disk_low). The backup itself was saved."
+    record_backup failed disk_low
+    ping_healthchecks /fail
+  else
+    ping_healthchecks ""
+  fi
   log "Backup finished: snapshot ${snapshot:-?}, ${bytes:-0} bytes processed."
 }
 
 cmd_check() {
   require RESTIC_REPOSITORY RESTIC_PASSWORD
-  restic check --read-data-subset="${MBOARD_CHECK_SUBSET:-5%}" >/dev/null || {
-    log "restic check failed."
-    record_backup failed check_failed
+  take_lock
+  unlock_stale
+  local status=0 code
+  restic check --read-data-subset="${MBOARD_CHECK_SUBSET:-5%}" >/dev/null || status=$?
+  ((status == 0)) || {
+    code=$(restic_failure_code "$status" check_failed)
+    log "restic check failed ($code)."
+    record_backup failed "$code"
     ping_healthchecks /fail
     exit 1
   }
   log "restic check passed (read-data subset ${MBOARD_CHECK_SUBSET:-5%})."
 }
 
-# Daily at MBOARD_BACKUP_TIME (local time of TZ, default 03:10 Europe/Tallinn); the restic check
-# runs after the backup on MBOARD_CHECK_WEEKDAY (1 = Monday … 7 = Sunday, default 7).
+now_epoch() { date +%s; }
+
+# A time of day on a date as epoch seconds. When the clocks go forward an hour is missing and
+# `date` refuses a time in it; the same minute of the next hour that exists is used instead.
+time_on_day() {
+  local day=$1 hour=$((10#${2%:*})) minute=${2#*:} epoch
+  while ((hour < 24)); do
+    if epoch=$(date -d "$day $(printf '%02d' "$hour"):$minute" +%s 2>/dev/null); then
+      printf '%s' "$epoch"
+      return 0
+    fi
+    hour=$((hour + 1))
+  done
+  return 1
+}
+
+# The first backup time after $1 (epoch seconds) for the daily time $2 (HH:MM).
+next_backup_after() {
+  local now=$1 at=$2 day next
+  day=$(date -d "@$now" +%F)
+  next=$(time_on_day "$day" "$at")
+  ((next > now)) || next=$(time_on_day "$(date -d "$day + 1 day" +%F)" "$at")
+  printf '%s' "$next"
+}
+
+# A process of its own, so a failed step ends the backup and never the scheduler.
+run_scheduled() { "$OPS_DIR/mboard-ops.sh" "$1" || true; }
+
+# Daily at MBOARD_BACKUP_TIME (local time of TZ, default 02:10 Europe/Tallinn, an hour that exists
+# once on every day); the restic check runs after the backup on MBOARD_CHECK_WEEKDAY
+# (1 = Monday … 7 = Sunday, default 7).
 cmd_backup_loop() {
-  local at=${MBOARD_BACKUP_TIME:-03:10} weekday=${MBOARD_CHECK_WEEKDAY:-7}
+  local at=${MBOARD_BACKUP_TIME:-02:10} weekday=${MBOARD_CHECK_WEEKDAY:-7}
   [[ $at =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || fail "MBOARD_BACKUP_TIME must be HH:MM."
   trap 'log "Backup scheduler stopped."; exit 0' TERM INT
   log "Backup scheduler started: daily at $at ($TZ), restic check on weekday $weekday."
   while true; do
     local now next
-    now=$(date +%s)
-    next=$(date -d "today $at" +%s)
-    ((next > now)) || next=$(date -d "tomorrow $at" +%s)
+    now=$(now_epoch)
+    next=$(next_backup_after "$now" "$at")
+    log "Next backup: $(date -d "@$next" '+%Y-%m-%d %H:%M %Z')."
     sleep $((next - now)) &
     wait $! || true
-    (cmd_backup) || true
-    if [[ $(date +%u) == "$weekday" ]]; then (cmd_check) || true; fi
+    run_scheduled backup
+    if [[ $(date -d "@$next" +%u) == "$weekday" ]]; then run_scheduled check; fi
   done
 }
 
 cmd_snapshots() {
   require RESTIC_REPOSITORY RESTIC_PASSWORD
   restic snapshots --no-lock --host "$RESTIC_HOST" --compact
+}
+
+cmd_snapshot_info() {
+  parse_restore_options "$@"
+  require RESTIC_REPOSITORY RESTIC_PASSWORD
+  local id bytes status=0
+  id=$(restic_snapshot_id "$TAG" "$SNAPSHOT")
+  bytes=$(snapshot_bytes "$id")
+  describe_snapshot "$id" "$bytes" || status=$?
+  ((status == 0 || status == 5 || status == 6)) || fail "The snapshot's report could not be read."
+}
+
+# Owner's PC (infra/drill/compose.yaml): copies the daily snapshots into a repository in a folder
+# there, so the backups survive the loss of the server and its key. The source is only read:
+# `--no-lock` is what lets a read-only key work, and it applies to the source alone (the copy
+# still locks its destination). Both repositories use the same password.
+cmd_offsite_copy() {
+  local first=no future
+  case ${1:-} in
+    "") ;;
+    --first) first=yes ;;
+    *) fail "Unknown option $1." ;;
+  esac
+  # MBOARD_OFFSITE_DIR is the folder on the PC; it is only checked here, compose mounts it.
+  require RESTIC_REPOSITORY RESTIC_PASSWORD MBOARD_OFFSITE_DIR
+  [[ $RESTIC_REPOSITORY != "$OFFSITE_DIR" ]] || fail "The source and the copy are the same repository."
+  [[ -d $OFFSITE_DIR && -w $OFFSITE_DIR ]] ||
+    fail "The folder for the copy is not mounted or not writable (MBOARD_OFFSITE_DIR in .env.ops)."
+  export RESTIC_FROM_REPOSITORY=$RESTIC_REPOSITORY RESTIC_FROM_PASSWORD=$RESTIC_PASSWORD
+  if [[ -f $OFFSITE_DIR/config ]]; then
+    restic -r "$OFFSITE_DIR" unlock >/dev/null
+  elif [[ -n $(find "$OFFSITE_DIR" -mindepth 1 -print -quit) ]]; then
+    fail "The folder for the copy holds other files. Choose an empty folder."
+  elif [[ $first == no ]]; then
+    # Docker Desktop creates a missing folder, so a wrong path or a disk that is not connected
+    # would look like an empty one.
+    fail "There is no copy in this folder yet. Is it the right folder, and is its disk connected? To start a new copy there: offsite-copy --first"
+  else
+    # The same chunker parameters, so unchanged files are stored once.
+    restic -r "$OFFSITE_DIR" --no-lock init --copy-chunker-params >/dev/null ||
+      fail "The repository for the copy could not be created."
+    log "Created the repository for the copy."
+  fi
+  log "Copying new snapshots. The first run downloads everything."
+  restic -r "$OFFSITE_DIR" --no-lock copy --host "$RESTIC_HOST" --tag daily --quiet ||
+    fail "The copy failed. What was already copied stays; run it again."
+  restic -r "$OFFSITE_DIR" check >/dev/null || fail "The copy is damaged: restic check failed."
+  # Retention counts from the newest snapshot. One dated in the future could push out real ones,
+  # and a broken-into server could have written it, so nothing is removed then.
+  future=$(restic -r "$OFFSITE_DIR" snapshots --json |
+    node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).filter((x)=>Date.parse(x.time)>Date.now()+864e5).length)))')
+  if [[ $future == 0 ]]; then
+    restic -r "$OFFSITE_DIR" forget --host "$RESTIC_HOST" --tag daily --keep-within 1m \
+      --keep-monthly 24 --prune --quiet >/dev/null || fail "Old snapshots of the copy could not be removed."
+  else
+    log "WARNING: $future snapshot(s) are dated in the future. Nothing was removed from the copy; find out why before you trust them."
+  fi
+  restic -r "$OFFSITE_DIR" snapshots --compact
+  log "Offsite copy finished and checked."
 }
 
 cmd_storage_verify() { ops_on "$DB_NAME" storage-verify; }
@@ -267,12 +462,13 @@ cmd_reset_two_factor() {
 cmd_counts() { pg_env; ops_on "$DB_NAME" counts; }
 
 parse_restore_options() {
-  TAG=daily SNAPSHOT="" CLEANUP=no
+  TAG=daily SNAPSHOT="" CLEANUP=no UNREADABLE=no
   while (($#)); do
     case $1 in
       --tag) TAG=${2:-}; shift 2 ;;
       --snapshot) SNAPSHOT=${2:-}; shift 2 ;;
       --cleanup) CLEANUP=yes; shift ;;
+      --current-database-unreadable) UNREADABLE=yes; shift ;;
       *) fail "Unknown option $1." ;;
     esac
   done
@@ -346,6 +542,7 @@ cmd_initial_transfer() {
   parse_restore_options --tag transfer "$@"
   require RESTIC_REPOSITORY RESTIC_PASSWORD
   pg_env
+  take_lock
   database_exists "$DB_NAME" || fail "The production database does not exist."
   ops_on "$DB_NAME" transfer-check || fail "The initial transfer only fills an empty production database."
   storage_is_empty || fail "The production storage volume already holds files; the transfer refuses to mix them."
@@ -370,14 +567,52 @@ cmd_initial_transfer() {
   log "Initial transfer finished. Start the application: scripts/mboard-compose.sh up -d --wait"
 }
 
+print_restore_checks() {
+  cat <<'EOF'
+
+Check these now. The restore brought them back as they were when the backup was made:
+  - Passwords changed since then: the old one works again. Change it again.
+  - Guest links revoked since then are open again, newer ones are gone (Settings > Guest links).
+  - Access taken away and invitations revoked since then (Settings > Administration).
+  - Two-factor sign-in turned on, off or renewed since then, with its backup codes.
+  - BMW will ask for a new sign-in (Settings > BMW CarData).
+Everyone was signed out, and every device is asked for its two-factor code again.
+
+EOF
+}
+
 cmd_disaster_restore() {
   parse_restore_options "$@"
   require RESTIC_REPOSITORY RESTIC_PASSWORD
   pg_env
+  take_lock
   require_application_stopped "$DB_NAME"
-  local id target confirmation aside
+  local id target confirmation aside bytes free database_bytes=0 storage_bytes status=0
   id=$(restic_snapshot_id "$TAG" "$SNAPSHOT")
-  printf 'This replaces the production database and stored files with snapshot %s.\n' "$id"
+  bytes=$(snapshot_bytes "$id")
+  printf 'This replaces the production database and stored files with this snapshot:\n'
+  describe_snapshot "$id" "$bytes" || status=$?
+  case $status in
+    0) ;;
+    5)
+      [[ -n $SNAPSHOT ]] ||
+        fail "The newest snapshot has no account. Choose one with --snapshot (mboard-ops snapshots); nothing was changed."
+      printf 'WARNING: this snapshot has NO account. Everything in production would be lost.\n'
+      ;;
+    6) fail "The snapshot comes from a newer MBoard version. Deploy that version first; nothing was changed." ;;
+    *) fail "The snapshot's report could not be read; nothing was changed." ;;
+  esac
+  # Before anything is written: the unpacked snapshot, its files copied into place, and the current
+  # database's dump and files moved aside, all on the same disk.
+  if database_exists "$DB_NAME"; then
+    database_bytes=$(ops_on "$DB_NAME" database-size) || {
+      [[ $UNREADABLE == yes ]] ||
+        fail "The current database can't be read; nothing was changed. If it is really lost, add --current-database-unreadable."
+      database_bytes=0
+    }
+  fi
+  storage_bytes=$(directory_bytes "$STORAGE_DIR")
+  require_space $((2 * bytes + database_bytes + storage_bytes)) "for the restore"
   printf 'Type RESTORE %s to continue: ' "$DB_NAME"
   read -r confirmation || true
   [[ $confirmation == "RESTORE $DB_NAME" ]] || fail "Not confirmed; nothing was changed."
@@ -386,12 +621,24 @@ cmd_disaster_restore() {
   aside="$WORK_DIR/pre-restore-$(date +%Y%m%d_%H%M%S)"
   mkdir -p "$aside"
   if database_exists "$DB_NAME"; then
-    pg_dump --format=custom --file="$aside/database.dump" --dbname="$DB_NAME" ||
-      log "WARNING: the current database could not be dumped before the restore."
+    # The safety copy of what is live now. Without it nothing is dropped.
+    free=$(free_bytes "$WORK_DIR")
+    if ((free >= bytes + database_bytes + storage_bytes + SPACE_MARGIN_BYTES)) &&
+      pg_dump --format=custom --file="$aside/database.dump" --dbname="$DB_NAME"; then
+      log "The current database was dumped to $aside/database.dump (work volume)."
+    elif [[ $UNREADABLE == yes ]]; then
+      rm -f "$aside/database.dump"
+      log "WARNING: the current database could not be dumped. Going on without a copy of it (--current-database-unreadable)."
+    else
+      rm -rf "$aside" "$target"
+      fail "The current database could not be dumped, so it was NOT dropped and nothing was changed. Check the free disk space (df -h /) and run the restore again. Only if the database is really unreadable, add --current-database-unreadable."
+    fi
     dropdb "$DB_NAME"
+  else
+    log "There was no current database to dump."
   fi
   find "$STORAGE_DIR" -mindepth 1 -maxdepth 1 -exec mv -t "$aside" {} +
-  log "The previous database dump and files were moved to $aside (work volume)."
+  log "The previous files were moved to $aside (work volume)."
   create_database "$DB_NAME" yes
   restore_dump "$target$STAGING_DIR/database.dump" "$DB_NAME"
   ops_on "$DB_NAME" report >"$WORK_DIR/disaster-report.json"
@@ -400,8 +647,10 @@ cmd_disaster_restore() {
   copy_storage "$target$STORAGE_DIR" "$STORAGE_DIR"
   rm -rf "$target" "$WORK_DIR/disaster-report.json"
   cmd_migrate
+  ops_on "$DB_NAME" purge-after-restore
   ops_on "$DB_NAME" storage-verify || log "WARNING: storage verification found differences (see above)."
   ops_on "$DB_NAME" counts
+  print_restore_checks
   log "Disaster restore finished. Start the application, then remove $aside once everything works."
 }
 
@@ -412,10 +661,12 @@ main() {
   case $command in
     migrate) cmd_migrate ;;
     init-repository) cmd_init_repository ;;
-    backup) cmd_backup ;;
+    backup) cmd_backup "$@" ;;
     backup-loop) cmd_backup_loop ;;
     check) cmd_check ;;
     snapshots) cmd_snapshots ;;
+    snapshot-info) cmd_snapshot_info "$@" ;;
+    offsite-copy) cmd_offsite_copy "$@" ;;
     storage-verify) cmd_storage_verify ;;
     counts) cmd_counts ;;
     restore-drill) cmd_restore_drill "$@" ;;
@@ -424,9 +675,10 @@ main() {
     initial-transfer) cmd_initial_transfer "$@" ;;
     disaster-restore) cmd_disaster_restore "$@" ;;
     reset-two-factor) cmd_reset_two_factor "$@" ;;
-    help | --help | -h) sed -n '2,25p' "$OPS_DIR/mboard-ops.sh" | sed 's/^# \{0,1\}//' ;;
+    help | --help | -h) sed -n '2,/^set -/p' "$OPS_DIR/mboard-ops.sh" | sed '$d; s/^# \{0,1\}//' ;;
     *) fail "Unknown command $command. Run: mboard-ops help" ;;
   esac
 }
 
-main "$@"
+# Sourced by infra/smoke/ops-tests.sh, which calls single functions.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

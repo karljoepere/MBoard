@@ -1,15 +1,30 @@
-# Restore drill on the owner's PC (Milestone 12a; docs/DEPLOYMENT.md, "Restore drill on your PC").
+# Restore drill and off-server copy on the owner's PC (Milestones 12a and 12e; docs/DEPLOYMENT.md,
+# "Every 3 months: restore drill, then off-server copy").
 # Its own compose project, PostgreSQL and volume (mboard_drill_postgres_data); nothing here touches
 # the development database or its volume (mboard_postgres_data). PowerShell, from the repository:
 #
-#   $env:MBOARD_VERSION = "v0.12.0"
+#   $env:MBOARD_VERSION = "<live version>"
 #   docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops run --rm tools restore-drill
+#   docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops run --rm offsite
+#     (the first time: … offsite offsite-copy --first)
 #   docker compose -p mboard-drill -f infra/drill/compose.yaml --env-file .env.ops down --volumes
 #
 # .env.ops (git-ignored, written by the owner from the password manager) holds RESTIC_REPOSITORY,
-# RESTIC_PASSWORD, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY — ideally a read-only B2 key.
+# RESTIC_PASSWORD, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY of the read-only B2 key, and
+# MBOARD_OFFSITE_DIR: the folder for the copy, outside this repository (e.g. D:/MBoard-backup).
 # The passwords below are not secrets: this PostgreSQL publishes no port and is deleted afterwards.
 name: mboard-drill
+
+x-drill-environment: &drill-environment
+  TZ: Europe/Tallinn
+  MBOARD_DB_HOST: postgres
+  MBOARD_DB_NAME: mboard
+  MBOARD_DB_MIGRATOR_USER: mboard_migrator
+  MBOARD_DB_MIGRATOR_PASSWORD: drill-only-no-published-port
+  RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?Put the restic settings in .env.ops}
+  RESTIC_PASSWORD: ${RESTIC_PASSWORD:?Put the restic settings in .env.ops}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Put the B2 key in .env.ops}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Put the B2 key in .env.ops}
 
 services:
   postgres:
@@ -35,16 +50,26 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    environment: *drill-environment
+
+  # `run --rm offsite` copies the repository into the folder (the first time: `run --rm offsite
+  # offsite-copy --first`). `run --rm offsite <command>` with
+  # `-e RESTIC_REPOSITORY=/var/lib/mboard/offsite` works on the copy itself (snapshots, a drill).
+  offsite:
+    image: ghcr.io/karljoepere/mboard-tools:${MBOARD_VERSION}
+    profiles: [tools]
+    command: ["offsite-copy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      TZ: Europe/Tallinn
-      MBOARD_DB_HOST: postgres
-      MBOARD_DB_NAME: mboard
-      MBOARD_DB_MIGRATOR_USER: mboard_migrator
-      MBOARD_DB_MIGRATOR_PASSWORD: drill-only-no-published-port
-      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?Put the restic settings in .env.ops}
-      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?Put the restic settings in .env.ops}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Put the B2 key in .env.ops}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Put the B2 key in .env.ops}
+      <<: *drill-environment
+      # The command refuses to run without it; the mount's default below is never written to.
+      MBOARD_OFFSITE_DIR: ${MBOARD_OFFSITE_DIR:-}
+    volumes:
+      - type: bind
+        source: ${MBOARD_OFFSITE_DIR:-.}
+        target: /var/lib/mboard/offsite
 
 volumes:
   drill_postgres_data:

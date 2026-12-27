@@ -789,6 +789,7 @@ describe("GET /api/v1/admin/overview", () => {
     expect(overview.health).toEqual({
       database: { reachable: true, latestMigration: "0023_m12d_reminders" },
       freeDiskBytes: expect.any(Number),
+      totalDiskBytes: expect.any(Number),
       storedBytes: overview.users.reduce((sum, user) => sum + Number(user.storedBytes), 0),
       email: "Development capture",
       // M12a: read from operations_status (other suites may have written the worker's row).
