@@ -5,7 +5,9 @@ import {
   environmentSchema,
   expectedWorkerDatabase,
   nextRestRetryDelay,
-  shouldLogMqttIngestionSummary
+  shouldLogMqttIngestionSummary,
+  startWorker,
+  workerFatalDetails
 } from "./index";
 
 describe("worker REST retry policy", () => {
@@ -254,5 +256,66 @@ describe("worker environments (M12a)", () => {
     ).toBe(false);
     expect(environmentSchema.safeParse({ ...base, MBOARD_VERSION: "v0.12.0" }).success).toBe(true);
     expect(environmentSchema.safeParse({ ...base, MBOARD_VERSION: "v0.12 0" }).success).toBe(false);
+  });
+});
+
+describe("the worker's last log line (M12e)", () => {
+  const fatal = async (source: Record<string, string>) =>
+    workerFatalDetails(await startWorker(source).catch((error: unknown) => error));
+  const settings = {
+    APP_ENV: "development",
+    DATABASE_WORKER_URL: "postgres://mboard_worker:synthetic-secret@127.0.0.1:1/mboard_dev"
+  };
+
+  it("names the invalid settings, each once, and never a value", async () => {
+    const details = await fatal({
+      ...settings,
+      DATABASE_WORKER_URL: "postgres://mboard_migrator:synthetic-secret@127.0.0.1:1/other",
+      MBOARD_REMINDERS: "synthetic-secret"
+    });
+    // A field's own rule fails first; the rules between fields run only when every field is valid.
+    expect(details).toEqual({
+      errorCode: "worker_configuration_invalid",
+      settings: ["MBOARD_REMINDERS"]
+    });
+    expect(
+      await fatal({ ...settings, BMW_PROVIDER: "personal", BMW_PERSONAL_ENABLED: "true" })
+    ).toEqual({
+      errorCode: "worker_configuration_invalid",
+      settings: [
+        "BMW_PERSONAL_CLIENT_ID",
+        "BMW_ALLOWED_OWNER_EMAIL",
+        "BMW_ENCRYPTION_ACTIVE_VERSION",
+        "BMW_ENCRYPTION_KEYS"
+      ]
+    });
+  });
+
+  it("names the keyring settings when the keyring can't be read", async () => {
+    const details = await fatal({
+      ...settings,
+      BMW_ENCRYPTION_ACTIVE_VERSION: "1",
+      BMW_ENCRYPTION_KEYS: "1:synthetic-secret"
+    });
+    expect(details).toEqual({
+      errorCode: "worker_configuration_invalid",
+      settings: ["BMW_ENCRYPTION_KEYS", "BMW_ENCRYPTION_ACTIVE_VERSION"]
+    });
+  });
+
+  it("has its own code for an unreachable database", async () => {
+    // Port 1 refuses the connection at once.
+    expect(await fatal(settings)).toEqual({ errorCode: "database_unreachable" });
+    expect(workerFatalDetails(Object.assign(new Error("starting"), { code: "57P03" }))).toEqual({
+      errorCode: "database_unreachable"
+    });
+    expect(
+      workerFatalDetails(
+        new AggregateError([Object.assign(new Error("refused"), { code: "ECONNREFUSED" })])
+      )
+    ).toEqual({ errorCode: "database_unreachable" });
+    expect(workerFatalDetails(Object.assign(new Error("other"), { code: "42501" }))).toEqual({
+      errorCode: "unexpected_worker_error"
+    });
   });
 });

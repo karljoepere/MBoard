@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import {
   OperationsStatusRepository,
   createDatabase,
+  createOperationsDatabase,
   databaseReport,
   newestShippedMigration,
+  purgeAfterRestore,
   purgeAfterTransfer,
   readDatabaseEnvironment,
   transferTargetUserCount
@@ -155,6 +157,12 @@ describe("operations status (migration 0021)", () => {
     });
     // The failure code stays in the database; the page shows the time only.
     expect(JSON.stringify(failed)).not.toContain("restic_backup_failed");
+    expect(failed).toMatchObject({ backup: { diskLow: false } });
+    // M12e: only the low-disk case is told apart, because that backup itself was saved.
+    await administrative.pool.query(
+      "update operations_status set failure_code = 'disk_low' where component = 'backup'"
+    );
+    expect((await overview(ADMIN)).body.data?.health).toMatchObject({ backup: { diskLow: true } });
     expect((await overview(MEMBER)).status).toBe(404);
   });
 });
@@ -245,6 +253,59 @@ describe("restore checks and the initial transfer (M12a)", () => {
     const client = await connect();
     try {
       expect(await transferTargetUserCount(client)).toBeGreaterThan(0);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it("gives operations no statement limit but a lock timeout, and the web its 10 seconds", async () => {
+    const operations = createOperationsDatabase(migrationUrl);
+    const limits = async (pool: typeof operations.pool) =>
+      (
+        await pool.query<{ statement: string; lock: string }>(
+          "select current_setting('statement_timeout') as statement, current_setting('lock_timeout') as lock"
+        )
+      ).rows[0];
+    try {
+      expect(await limits(operations.pool)).toEqual({ statement: "0", lock: "15s" });
+      expect(await limits(database.pool)).toEqual({ statement: "10s", lock: "0" });
+      expect(await limits(worker.pool)).toEqual({ statement: "10s", lock: "0" });
+    } finally {
+      await operations.pool.end();
+    }
+  });
+
+  it("signs everyone out after a disaster restore and keeps two-factor sign-in and all else (M12e)", async () => {
+    const client = await connect();
+    try {
+      await client.query(
+        "insert into sessions (id, expires_at, token, user_id) values ($1, now() + interval '1 day', $2, $3)",
+        [randomUUID(), `synthetic-session-${randomUUID()}`, MEMBER.userId]
+      );
+      // A remembered device and a password-reset token are both rows of this table.
+      await client.query(
+        "insert into verifications (identifier, value, expires_at) values ('trust-device-synthetic', $1, now() + interval '30 days'), ('reset-password:synthetic', $1, now() + interval '1 hour')",
+        [MEMBER.userId]
+      );
+      await client.query(
+        "insert into two_factors (user_id, secret, backup_codes, verified) values ($1, 'synthetic-secret', 'synthetic-codes', true)",
+        [MEMBER.userId]
+      );
+      await client.query("update users set two_factor_enabled = true where id = $1", [
+        MEMBER.userId
+      ]);
+      const before = await databaseReport(client);
+      const result = await purgeAfterRestore(client);
+      expect(result.sessions).toBe(before.tables.sessions);
+      expect(result.verifications).toBe(before.tables.verifications);
+      const after = await databaseReport(client);
+      expect(after.tables).toEqual({ ...before.tables, sessions: 0, verifications: 0 });
+      // The checksum of `users` covers the two-factor flag.
+      expect(after.checksums).toEqual(before.checksums);
+      await client.query("delete from two_factors where user_id = $1", [MEMBER.userId]);
+      await client.query("update users set two_factor_enabled = false where id = $1", [
+        MEMBER.userId
+      ]);
     } finally {
       await client.end();
     }

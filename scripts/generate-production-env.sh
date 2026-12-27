@@ -92,7 +92,7 @@ B2_KEY_ID=$b2_key_id
 B2_APPLICATION_KEY=$b2_key
 HEALTHCHECKS_BACKUP_URL=$healthchecks_backup
 HEALTHCHECKS_WORKER_URL=$healthchecks_worker
-MBOARD_BACKUP_TIME=03:10
+MBOARD_BACKUP_TIME=02:10
 
 # Personal BMW mode (ADR-026): off until the owner reconnects BMW from Settings in production.
 # To turn it on: BMW_PROVIDER=personal and BMW_PERSONAL_ENABLED=true, then scripts/mboard-compose.sh up -d

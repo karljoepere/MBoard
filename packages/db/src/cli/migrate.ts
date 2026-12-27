@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 
-import { createDatabase } from "../client";
+import { createOperationsDatabase } from "../client";
 import { readDatabaseEnvironment } from "../config";
 import { waitForDatabase } from "./wait";
 
@@ -12,7 +12,7 @@ if (!connectionString) throw new Error("DATABASE_MIGRATION_URL is required for m
 await waitForDatabase(connectionString);
 process.stdout.write("PostgreSQL is ready.\n");
 
-const { db, pool } = createDatabase(connectionString);
+const { db, pool } = createOperationsDatabase(connectionString);
 try {
   await migrate(db, { migrationsFolder: resolve(import.meta.dirname, "../../migrations") });
   process.stdout.write(

@@ -171,20 +171,54 @@ export type StatusLine = { text: string; tone: "normal" | "danger" };
 export type BackupStatusInput = {
   lastSuccessAt: string | null;
   lastFailureAt: string | null;
+  /** The last failure is only a full disk; that backup itself was saved. */
+  diskLow: boolean;
   backupBytes: number | null;
 };
 
-/** "Last backup 14 Dec 03:10 · 41 MB", "Last backup failed 14 Dec 03:10" or "No backup yet". */
-export function backupStatusLine(status: BackupStatusInput): StatusLine {
+/** Daily backups: later than this means one was missed (24 hours plus the check's 2 h grace). */
+export const BACKUP_STALE_AFTER_MS = 26 * 60 * 60_000;
+
+/**
+ * "Last backup 14 Dec 02:10 · 41 MB" or, as warnings, "No backup since 6 Dec 02:10" after 26
+ * hours, "Last backup failed 14 Dec 02:10" and "… · server disk almost full" (that backup itself
+ * was saved). "No backup yet" on a new server.
+ */
+export function backupStatusLine(status: BackupStatusInput, now: Date): StatusLine {
   const success = status.lastSuccessAt ? new Date(status.lastSuccessAt).getTime() : null;
   const failure = status.lastFailureAt ? new Date(status.lastFailureAt).getTime() : null;
-  if (failure !== null && (success === null || failure > success))
+  const failedLast = failure !== null && (success === null || failure > success);
+  if (success !== null && now.getTime() - success > BACKUP_STALE_AFTER_MS) {
+    const attempt = failedLast
+      ? ` · last try failed ${formatShortTime(status.lastFailureAt!)}`
+      : "";
+    return {
+      text: `No backup since ${formatShortTime(status.lastSuccessAt!)}${attempt}`,
+      tone: "danger"
+    };
+  }
+  if (failedLast && success !== null && status.diskLow)
+    return {
+      text: `Last backup ${formatShortTime(status.lastSuccessAt!)} · server disk almost full`,
+      tone: "danger"
+    };
+  if (failedLast)
     return { text: `Last backup failed ${formatShortTime(status.lastFailureAt!)}`, tone: "danger" };
   if (success !== null) {
     const size = status.backupBytes === null ? "" : ` · ${formatDiskSpace(status.backupBytes)}`;
     return { text: `Last backup ${formatShortTime(status.lastSuccessAt!)}${size}`, tone: "normal" };
   }
   return { text: "No backup yet", tone: "normal" };
+}
+
+/** The daily backup reports `disk_low` below the same share (`infra/ops/mboard-ops.sh`). */
+export const DISK_LOW_BELOW_PERCENT = 15;
+
+/** "38.2 GB free", as a warning below 15 % of the disk. */
+export function diskStatusLine(freeBytes: number | null, totalBytes: number | null): StatusLine {
+  if (freeBytes === null) return { text: "Free space unknown", tone: "normal" };
+  const low = totalBytes !== null && freeBytes * 100 < totalBytes * DISK_LOW_BELOW_PERCENT;
+  return { text: `${formatDiskSpace(freeBytes)} free`, tone: low ? "danger" : "normal" };
 }
 
 function secondsAgo(elapsedMs: number): string {

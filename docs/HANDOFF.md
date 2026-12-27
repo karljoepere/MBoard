@@ -35,7 +35,8 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M12a — Go live for the owner | Merged through [PR #21](https://github.com/karljoepere/MBoard/pull/21) (feature `39ed507`), tagged `v0.12.0`, live at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5 (ADR-026 amendment); applying `0021` to `mboard_dev` is the owner's step (not verified by the agent) | `main` `6afe89f` |
 | M12b — Two-factor sign-in | Merged through [PR #22](https://github.com/karljoepere/MBoard/pull/22) (feature `c59c986`, follow-up `89e1e8d`), tagged `v0.13.0` and live; the owner applied `0022` to `mboard_dev` | `main` `5c52754` |
 | M12c — Polish, help and performance | Merged through [PR #23](https://github.com/karljoepere/MBoard/pull/23) (feature `17a28c6`, follow-up `4716d66`), tagged `v0.14.0` and live; no migration | `main` `be661c5` |
-| M12d — Email reminders | Implemented on `feat/m12d-reminders` from `be661c5`; migration `0023` not applied to `mboard_dev`; nothing deployed or tagged | Branch `feat/m12d-reminders` |
+| M12d — Email reminders | Merged through [PR #24](https://github.com/karljoepere/MBoard/pull/24) (feature `c5e7021`), tagged `v0.15.0` and live | `main` `d19fe3b` |
+| M12e — Backups, restore and deploy fixes | Implemented on `feat/m12e-ops-fixes` from `d19fe3b`; no migration; nothing deployed or tagged | Branch `feat/m12e-ops-fixes` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
@@ -279,6 +280,16 @@ Map: `packages/domain/src/reminders.ts` (rules and wording, pure), `packages/db/
 
 `mboard_dev` is not migrated: the local app needs `0023` before Settings › Account works on this branch. Unverified: real delivery from the worker, rendering in Gmail, production.
 
+## J18. Milestone 12e — Backups, restore and deploy fixes
+
+M12e is implemented on `feat/m12e-ops-fixes` (from `d19fe3b`), without a migration or a new dependency. ADR-029 has the decisions (retention, restore safety, rollback with the previous image, memory limits, off-server copy); `docs/DEPLOYMENT.md` has the owner's steps and `docs/TESTING.md`, "Milestone 12e", the tests. `docs/PROGRESS.md` has the current verification state.
+
+Map: `infra/ops/mboard-ops.sh` (backup, check, scheduler, restore, `snapshot-info`, `offsite-copy`), `apps/worker/src/ops` (reports, snapshot summary, purge), `scripts/deploy.sh`, `scripts/rollback.sh` and their shared `scripts/lib/production.sh`, `scripts/check-release-commit.sh` (gate of the "Images" workflow), `infra/drill/compose.yaml` (drill and off-server copy on the PC), `infra/smoke` (three test scripts).
+
+Two things to keep in mind: a rollback runs the **previous** tag's image and files, so `rollback.sh` must work with older versions; and after each release `MBOARD_SMOKE_PREVIOUS` in `infra/smoke/rollback-smoke.sh` should name the newest published tag.
+
+Unverified: real Backblaze B2 and its read-only key, the real server, a disk that is really full.
+
 ## K. Remaining roadmap
 
 - M4: real/mock Overview and freshness presentation (merged).
@@ -298,8 +309,10 @@ Map: `packages/domain/src/reminders.ts` (rules and wording, pure), `packages/db/
 - M12a: go live for the owner — production images and compose, Caddy/HTTPS, backups and restore tooling, the data move, the worker heartbeat, app-wide CSP, hosted personal BMW (merged, live since 21 Dec 2026; ADR-026).
 - M12b: two-factor sign-in (merged through PR #22, tagged `v0.13.0`, live; ADR-027).
 - M12c: polish from the owner's iPhone sweep, Settings › Help and a performance baseline (merged through PR #23, tagged `v0.14.0`, live).
-- M12d: email reminders from the worker, one a day at 08:00 (implemented, pending review; ADR-028).
-- Track Days: its own milestone after M12d (route hidden and 404 since M12c).
+- M12d: email reminders from the worker, one a day at 08:00 (merged through PR #24, tagged `v0.15.0`, live; ADR-028).
+- M12e: backups, restore and deploy fixes (implemented, pending review; ADR-029).
+- M12f, M12g and M12h: three further fix rounds, each with its own prompt.
+- Track Days: its own milestone after M12h (route hidden and 404 since M12c).
 - M13: invite-only manual friends beta; connected friends require a separate BMW/provider/legal/privacy gate.
 
 Dependencies flow from canonical records: Overview consumes existing data; maintenance/history establishes events/expenses/attachments; tires and fuel add their canonical records; statistics derives only from adequately covered records; media/storage precedes broader attachments/sharing; deployment follows backup/restore and security verification.

@@ -8,10 +8,17 @@
  *                                 snapshot, so a restore can be compared with exactly what was saved
  *   report                        database report (JSON) for comparing a database with a restore
  *   compare <expected> <actual>   compares two reports; exit 1 on any difference
+ *   report-accounts <report>      prints the number of accounts in a report
+ *   snapshot-summary <snapshots> <report> <bytes>   what a restore shows before it asks (restic's
+ *                                 JSON list of one snapshot, its report, its restored size);
+ *                                 exit 5 without an account, 6 when it comes from a newer version
+ *   database-size                 the database's size in bytes
  *   storage-verify                compares the file rows with MBOARD_STORAGE_DIR; exit 1 if not
  *   transfer-check                exit 3 when the target already has an account
  *   purge-after-transfer          signs everyone out, drops unconsumed tokens and turns two-factor
  *                                 sign-in off (one transaction)
+ *   purge-after-restore           signs everyone out and drops every verification row; two-factor
+ *                                 sign-in stays as it was in the backup (one transaction)
  *   reset-two-factor <email>      lost phone and backup codes (M12b): turns one account's
  *                                 two-factor sign-in off and signs it out (one transaction);
  *                                 exit 3 for an unknown address, 4 without two-factor
@@ -23,16 +30,18 @@ import { readFile, writeFile } from "node:fs/promises";
 import {
   databaseReport,
   formatStorageVerification,
+  OPERATIONS_LOCK_TIMEOUT_MS,
+  purgeAfterRestore,
   purgeAfterTransfer,
   resetTwoFactor,
   transferTargetUserCount,
   verifyStorage,
-  createDatabase,
+  createOperationsDatabase,
   type DatabaseReport
 } from "@mboard/db";
 import { LocalFileStorage, resolveStorageDirectory } from "@mboard/integrations";
 
-import { compareReports, formatCounts } from "./reports";
+import { compareReports, formatCounts, snapshotSummary, type BackupReport } from "./reports";
 
 const FAILURE_CODE = /^[a-z][a-z0-9_]{0,47}$/;
 /** A plausible address only; the database decides whether it exists. */
@@ -53,7 +62,7 @@ class OpsError extends Error {}
 type Client = Parameters<typeof databaseReport>[0];
 
 async function withClient<T>(work: (client: Client) => Promise<T>): Promise<T> {
-  const database = createDatabase(databaseUrl());
+  const database = createOperationsDatabase(databaseUrl());
   const client = await database.pool.connect();
   try {
     return await work(client);
@@ -70,7 +79,7 @@ async function readReport(path: string): Promise<DatabaseReport> {
 /** pg_dump of one exported snapshot, plus the report of that same snapshot. */
 async function dumpWithReport(dumpFile: string, reportFile: string): Promise<void> {
   const url = new URL(databaseUrl());
-  const database = createDatabase(url.href);
+  const database = createOperationsDatabase(url.href);
   const holder = await database.pool.connect();
   const reader = await database.pool.connect();
   try {
@@ -83,7 +92,13 @@ async function dumpWithReport(dumpFile: string, reportFile: string): Promise<voi
     const code = await new Promise<number | null>((resolve, reject) => {
       const child = spawn(
         "pg_dump",
-        ["--format=custom", "--no-password", `--snapshot=${snapshot}`, `--file=${dumpFile}`],
+        [
+          "--format=custom",
+          "--no-password",
+          `--lock-wait-timeout=${OPERATIONS_LOCK_TIMEOUT_MS}`,
+          `--snapshot=${snapshot}`,
+          `--file=${dumpFile}`
+        ],
         {
           stdio: ["ignore", "inherit", "inherit"],
           env: {
@@ -100,7 +115,10 @@ async function dumpWithReport(dumpFile: string, reportFile: string): Promise<voi
       child.on("close", resolve);
     });
     if (code !== 0) throw new OpsError("pg_dump failed.");
-    const report = await databaseReport(reader, { snapshot });
+    const report: BackupReport = {
+      ...(await databaseReport(reader, { snapshot })),
+      ...(process.env.MBOARD_VERSION ? { appVersion: process.env.MBOARD_VERSION } : {})
+    };
     await writeFile(reportFile, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
     await holder.query("commit");
   } finally {
@@ -148,12 +166,38 @@ async function main(argv: string[]): Promise<number> {
         );
       return 1;
     }
+    case "report-accounts": {
+      const [path] = rest;
+      if (!path) throw new OpsError("report-accounts needs a report file.");
+      process.stdout.write(`${(await readReport(path)).tables.users ?? 0}\n`);
+      return 0;
+    }
+    case "snapshot-summary": {
+      const [snapshotsPath, reportPath, bytes] = rest;
+      if (!snapshotsPath || !reportPath || !bytes)
+        throw new OpsError("snapshot-summary needs a snapshot list, a report file and a size.");
+      const summary = snapshotSummary(
+        JSON.parse(await readFile(snapshotsPath, "utf8")),
+        await readReport(reportPath),
+        Number(bytes)
+      );
+      process.stdout.write(summary.text);
+      if (summary.fromNewerVersion) return 6;
+      return summary.accounts === 0 ? 5 : 0;
+    }
+    case "database-size": {
+      const size = await withClient((client) =>
+        client.query<{ size: string }>("select pg_database_size(current_database())::text as size")
+      );
+      process.stdout.write(`${size.rows[0]?.size ?? "0"}\n`);
+      return 0;
+    }
     case "storage-verify": {
       const directory = resolveStorageDirectory({
         APP_ENV: "production",
         MBOARD_STORAGE_DIR: process.env.MBOARD_STORAGE_DIR
       });
-      const database = createDatabase(databaseUrl());
+      const database = createOperationsDatabase(databaseUrl());
       try {
         const result = await verifyStorage(database.db, new LocalFileStorage(directory));
         process.stdout.write(formatStorageVerification(result));
@@ -179,6 +223,14 @@ async function main(argv: string[]): Promise<number> {
         `Removed ${result.sessions} session(s), ${result.developmentEmails} captured development email(s), ` +
           `${result.verifications} verification or reset token(s), ${result.invitations} unconsumed invitation(s) ` +
           `and ${result.twoFactorSecrets} two-factor secret(s); two-factor sign-in is off for every account.\n`
+      );
+      return 0;
+    }
+    case "purge-after-restore": {
+      const result = await withClient((client) => purgeAfterRestore(client));
+      process.stdout.write(
+        `Signed out ${result.sessions} session(s) and removed ${result.verifications} verification row(s) ` +
+          `(reset links, pending code steps, remembered devices); two-factor sign-in is unchanged.\n`
       );
       return 0;
     }
