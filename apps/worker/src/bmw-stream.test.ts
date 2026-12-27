@@ -251,7 +251,7 @@ describe("a refusal by BMW", () => {
 
 describe("a token refresh that keeps failing", () => {
   it("runs on the current tokens until they end, then waits and comes back by itself", async () => {
-    const { run, stop, row, endpoint, connections } = session();
+    const { run, stop, row, endpoint, connections, until } = session();
     endpoint.always = () => new Response("", { status: 503 });
     await run(59 * MINUTE);
     expect(row).toMatchObject({ status: "ready", streamStatus: "subscribed" });
@@ -259,7 +259,7 @@ describe("a token refresh that keeps failing", () => {
     expect(broker.logins).toHaveLength(1);
     await run(3 * HOUR);
     expect(broker.logins).toHaveLength(1);
-    expect(broker.openConnections()).toBe(0);
+    await until(() => broker.openConnections() === 0);
     expect(row).toMatchObject({
       status: "ready",
       streamStatus: "backoff",
@@ -294,7 +294,8 @@ describe("a restart of the worker", () => {
     const first = session({ connections });
     await first.run(20 * MINUTE);
     await first.stop();
-    expect(broker.openConnections()).toBe(0);
+    // The client's socket is closed; the broker notices it a moment later.
+    await first.until(() => broker.openConnections() === 0);
     expect(connections.row).toMatchObject({ streamStatus: "stopped", leaseOwner: null });
     expect(connections.disconnects).toEqual([20 * MINUTE]);
 

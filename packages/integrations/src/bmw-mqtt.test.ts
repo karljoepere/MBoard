@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 
+import type { IClientOptions, MqttClient } from "mqtt";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startLocalMqttBroker, type LocalMqttBroker } from "../test/local-mqtt-broker";
@@ -16,6 +18,7 @@ import {
 
 class FakeClient extends EventEmitter {
   grantedQos: 0 | 128 = 0;
+  readonly stream = new PassThrough();
 
   subscribe(
     _topic: string,
@@ -440,7 +443,8 @@ describe("BMW MQTT stream", () => {
       const stopped = stream.stop();
       await vi.advanceTimersByTimeAsync(5_001);
       await expect(stopped).resolves.toBeUndefined();
-      expect(client.endCalls).toBe(2);
+      expect(client.endCalls).toBe(1);
+      expect(client.stream.closed).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -450,13 +454,18 @@ describe("BMW MQTT stream", () => {
 /** The errors of the real library, produced by a real (local) broker. */
 describe("BMW MQTT stream against a local broker", () => {
   let broker: LocalMqttBroker;
-  const start = (stream: BmwMqttStream, onError: (error: Error) => void = () => undefined) =>
+  const start = (
+    stream: BmwMqttStream,
+    onError: (error: Error) => void = () => undefined,
+    signal?: AbortSignal
+  ) =>
     stream.start({
       username: "synthetic-account",
       idToken: "synthetic-id-token",
       vin: "WBADUMMY000000001",
       onEnvelope: async () => undefined,
-      onError
+      onError,
+      ...(signal ? { signal } : {})
     });
 
   beforeEach(async () => {
@@ -514,5 +523,48 @@ describe("BMW MQTT stream against a local broker", () => {
     await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0));
     expect(errors.some((error) => error instanceof BmwStreamRefusedError)).toBe(false);
     await stream.stop();
+  });
+
+  describe("stop() resolves only when the client's socket is closed", () => {
+    let client: MqttClient;
+    const connectFactory = (url: string, options: IClientOptions) =>
+      (client = broker.connectFactory(url, options));
+
+    it("after a subscription that worked", async () => {
+      const stream = new BmwMqttStream(connectFactory);
+      await start(stream);
+      expect(client.stream.closed).toBe(false);
+      await stream.stop();
+      expect(client.stream.closed).toBe(true);
+    });
+
+    it("when the login was never answered", async () => {
+      broker.ignoreLogins = true;
+      const abort = new AbortController();
+      const started = start(new BmwMqttStream(connectFactory), undefined, abort.signal);
+      await vi.waitFor(() => expect(broker.logins).toHaveLength(1));
+      expect(client.stream.closed).toBe(false);
+      abort.abort();
+      await expect(started).rejects.toThrow(/cancelled/i);
+      expect(client.stream.closed).toBe(true);
+      await vi.waitFor(() => expect(broker.openConnections()).toBe(0));
+    });
+
+    it("when the broker never closes its side", async () => {
+      broker.keepOpen = true;
+      const stream = new BmwMqttStream(connectFactory);
+      await start(stream);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const stopped = stream.stop();
+        await vi.advanceTimersByTimeAsync(BMW_MQTT_POLICY.shutdownTimeoutMs - 1);
+        expect(client.stream.closed).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await stopped;
+        expect(client.stream.closed).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

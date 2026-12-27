@@ -26,6 +26,10 @@ export type LocalMqttBroker = {
   /** Reason codes for the next logins or subscriptions; 0 (accepted) when the list is empty. */
   loginAnswers: number[];
   subscriptionAnswers: number[];
+  /** Accepts connections, but never answers a login. */
+  ignoreLogins: boolean;
+  /** Never closes its side of a connection, whatever the client does. */
+  keepOpen: boolean;
   publish: (topic: string, payload: unknown) => void;
   /** Ends every open connection, as a lost network or a broker restart does. */
   drop: () => void;
@@ -41,10 +45,15 @@ export async function startLocalMqttBroker(
   const subscriptions: string[] = [];
   const loginAnswers: number[] = [];
   const subscriptionAnswers: number[] = [];
+  const faults = { ignoreLogins: false, keepOpen: false };
 
-  const server = createServer((socket) => {
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    const end = () => {
+      if (!faults.keepOpen) socket.end();
+    };
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
+    socket.on("end", end);
     socket.on("error", () => undefined);
     const parser = mqttPacket.parser({ protocolVersion: 5 });
     const send = (packet: Packet) =>
@@ -59,31 +68,33 @@ export async function startLocalMqttBroker(
           at: now(),
           maximumPacketSize: login.properties?.maximumPacketSize ?? null
         });
+        if (faults.ignoreLogins) return;
         const reasonCode = loginAnswers.shift() ?? 0;
         send({ cmd: "connack", sessionPresent: false, reasonCode });
-        if (reasonCode !== 0) socket.end();
+        if (reasonCode !== 0) end();
       } else if (packet.cmd === "subscribe") {
         const { messageId, subscriptions: requested } = packet as ISubscribePacket;
         subscriptions.push(...requested.map(({ topic }) => topic));
         const reasonCode = subscriptionAnswers.shift() ?? 0;
         send({ cmd: "suback", messageId: messageId!, granted: [reasonCode as 0] });
       } else if (packet.cmd === "pingreq") send({ cmd: "pingresp" });
-      else if (packet.cmd === "disconnect") socket.end();
+      else if (packet.cmd === "disconnect") end();
     });
     socket.on("data", (data) => parser.parse(data));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = assertLocalBroker(`mqtt://127.0.0.1:${(server.address() as AddressInfo).port}`);
 
-  return {
+  return Object.assign(faults, {
     url,
-    connectFactory: (_url, clientOptions) => connect(assertLocalBroker(url), clientOptions),
+    connectFactory: (_url: string, clientOptions: IClientOptions) =>
+      connect(assertLocalBroker(url), clientOptions),
     logins,
     subscriptions,
     openConnections: () => sockets.size,
     loginAnswers,
     subscriptionAnswers,
-    publish: (topic, payload) => {
+    publish: (topic: string, payload: unknown) => {
       const packet = mqttPacket.generate(
         {
           cmd: "publish",
@@ -105,7 +116,7 @@ export async function startLocalMqttBroker(
     },
     close: async () => {
       for (const socket of sockets) socket.destroy();
-      await new Promise((resolve) => server.close(resolve));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  };
+  });
 }

@@ -13,11 +13,15 @@ export const BMW_MQTT_POLICY = {
   maximumPendingMessages: 32,
   connectionTimeoutMs: 10_000,
   shutdownTimeoutMs: 5_000,
+  socketCloseTimeoutMs: 1_000,
   minimumReconnectMs: 65_000,
   maximumReconnectMs: 15 * 60_000
 } as const;
 
-type MqttClientLike = Pick<MqttClient, "on" | "once" | "removeListener" | "subscribe" | "end">;
+type MqttClientLike = Pick<
+  MqttClient,
+  "on" | "once" | "removeListener" | "subscribe" | "end" | "stream"
+>;
 type ConnectFactory = (url: string, options: IClientOptions) => MqttClientLike;
 const supportedDescriptors = new Set<string>(supportedDescriptorAllowlist());
 
@@ -194,6 +198,25 @@ export function parseBmwMqttEnvelope(
   };
 }
 
+/**
+ * Closes what `end()` left open. MQTT.js calls back at once when the login wasn't answered yet, with
+ * the socket still open, and a second, forced `end()` does nothing while the first one is waiting
+ * for a broker that doesn't close its side.
+ */
+async function closeSocket(socket: MqttClient["stream"]): Promise<void> {
+  if (socket.closed) return;
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timeout);
+      socket.removeListener("close", finish);
+      resolve();
+    };
+    const timeout = setTimeout(finish, BMW_MQTT_POLICY.socketCloseTimeoutMs);
+    socket.once("close", finish);
+    socket.destroy();
+  });
+}
+
 export class BmwMqttStream {
   private client: MqttClientLike | null = null;
   private cleanupListeners: (() => void) | null = null;
@@ -330,6 +353,7 @@ export class BmwMqttStream {
     });
   }
 
+  /** Resolves once the socket is closed (all waits are limited), so the 65 seconds start there. */
   async stop(): Promise<void> {
     this.accepting = false;
     const client = this.client;
@@ -347,12 +371,10 @@ export class BmwMqttStream {
         clearTimeout(timeout);
         resolve();
       };
-      const timeout = setTimeout(() => {
-        client.end(true, {}, () => undefined);
-        finish();
-      }, BMW_MQTT_POLICY.shutdownTimeoutMs);
+      const timeout = setTimeout(finish, BMW_MQTT_POLICY.shutdownTimeoutMs);
       client.end(false, {}, finish);
     });
+    await closeSocket(client.stream);
     await new Promise<void>((resolve) => {
       const timeout = setTimeout(resolve, BMW_MQTT_POLICY.shutdownTimeoutMs);
       void this.processing.finally(() => {

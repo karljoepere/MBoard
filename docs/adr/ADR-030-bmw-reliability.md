@@ -31,6 +31,8 @@ MQTT.js 5 reports a refused login in `error.code` and a refused subscription onl
 
 `last_stream_disconnected_at` is written before the lease is released, and `acquireLease` waits for the rest of the 65 seconds. If it isn't known (rows from before `0024`), the worker's own start counts. A lease lasts 95 seconds, so a worker that died can't be followed too early either.
 
+The time counts from the moment the client's socket is really closed. MQTT.js's `end()` doesn't guarantee that: it calls back at once while a login is unanswered, and a second, forced `end()` does nothing while the first waits for a broker that never closes its side. `BmwMqttStream.stop()` therefore destroys a socket that is still open after the 5-second graceful close and waits for its `close`, at most 1 more second.
+
 ### A snapshot after an interruption
 
 After an interruption (an unplanned end, or a gap of more than 3 minutes) the worker requests a REST snapshot, because the stream doesn't repeat what it missed. The earlier rule skipped it when any sync had run within six hours, also one from before the gap. Now only two things hold it back: a requested snapshot that hasn't started yet covers the gap already, and between two such snapshots there is at least one hour. That is at most 24 a day, about half of BMW's 50 requests, so "Sync now" and the regular sync still fit.
