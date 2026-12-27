@@ -46,6 +46,13 @@ pass() { printf '  ok    %s\n' "$*"; }
 problem() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 check() { local label=$1; shift; if "$@"; then pass "$label"; else problem "$label"; fi; }
 section() { printf '\n== %s (%ss)\n' "$*" "$(($(date +%s) - started))"; }
+# Two outputs of `tools counts`; prints the lines that differ (table names and row counts only).
+same_counts() {
+  if [[ -n $1 && $1 == "$2" ]]; then return 0; fi
+  printf '        rows per table, before (-) and after (+):\n'
+  diff -U0 <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n '3,${/^@@/!s/^/        /p;}'
+  return 1
+}
 
 cleanup() {
   local code=$?
@@ -273,10 +280,13 @@ check "the worker recorded its heartbeat with version $VERSION" test "$seen" = t
 section "Reminder emails"
 check "the worker's reminder job is on" bash -c "! grep -q reminders_disabled \"\$0\"" "$WORK/all.log"
 sql "insert into action_items (owner_id, vehicle_id, kind, title, status, priority, deadline_on, idempotency_key) values ('$owner', '$vehicle', 'task', 'Smoke reminder', 'open', 'medium', '2031-01-01', gen_random_uuid())" >/dev/null
-# One pass in the real worker container and role, with the clock at 08:00 on a future day and the
-# sender replaced by a counter: nothing leaves the stack (Resend also resolves to nowhere).
+# One pass in the real worker image and role, with the clock at 08:00 on a future day and the
+# sender replaced by a counter: nothing leaves the stack (Resend also resolves to nowhere). The
+# worker itself is stopped meanwhile: its own pass every minute locks each user for a moment, and
+# a pass that meets such a lock skips the user.
+compose stop worker >/dev/null
 reminder_pass() {
-  compose exec -T worker node --import tsx --input-type=module -e '
+  compose run --rm -T worker node --import tsx --input-type=module -e '
     import { ReminderRunRepository, createDatabase } from "@mboard/db";
     import { runReminderPass } from "./src/reminders.ts";
     const { db, pool } = createDatabase(process.env.DATABASE_WORKER_URL);
@@ -298,6 +308,7 @@ second=$(reminder_pass | tail -n 1)
 check "a second pass on the same day sends nothing (got: $second)" test "$second" = "0 0 - false"
 check "the day is recorded as sent, with one reminder" \
   test "$(sql "select d.status, count(r.id) from reminder_digests d join reminder_records r on r.digest_id = d.id where d.digest_on = '2031-01-01' group by d.status")" = "sent|1"
+compose start worker >/dev/null
 compose logs --no-color worker >"$WORK/worker.log" 2>&1
 check "no worker log line has an address, the API key or a reminder's text" \
   bash -c "! grep -q -e 'example.invalid' -e 're_smoke' -e 'Smoke reminder' \"\$0\"" "$WORK/worker.log"
@@ -311,6 +322,9 @@ drill=$(compose run --rm tools restore-drill --cleanup 2>&1 || true)
 check "the restore drill passes (counts, checksums, files)" grep -q "Restore drill PASSED" <<<"$drill"
 check "the drill compared row counts and checksums" grep -q "Row counts and checksums match" <<<"$drill"
 check "the drill found the stored files consistent" grep -q "Storage is consistent" <<<"$drill"
+# Only the failed drills may touch the database between the two counts. The worker's reminder pass
+# writes a row for every user without one for today, on the real clock (every minute from 08:00).
+compose stop web worker backup >/dev/null
 before=$(compose run --rm tools counts)
 if compose run --rm -e RESTIC_PASSWORD=wrong-password tools restore-drill >"$WORK/wrong.txt" 2>&1; then
   problem "a wrong restic password fails the drill"
@@ -319,7 +333,9 @@ if compose run --rm tools restore-drill --snapshot deadbeef >"$WORK/missing.txt"
   problem "a missing snapshot fails the drill"
 else pass "a missing snapshot fails the drill"; fi
 check "the failed drills left no drill database" test "$(sql "select count(*) from pg_database where datname like 'mboard_drill_%'")" = 0
-check "the failed drills changed nothing in the source" test "$before" = "$(compose run --rm tools counts)"
+after=$(compose run --rm tools counts) || true
+check "the failed drills changed nothing in the source" same_counts "$before" "$after"
+compose up -d --wait >/dev/null
 
 section "Backup scheduler"
 # The real service, with the backup time moved to one of the next two minutes.
