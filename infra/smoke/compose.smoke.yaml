@@ -1,7 +1,8 @@
 # Production smoke test override (Milestone 12a): the real production compose file with a
 # throwaway environment, its own volume and network names, Caddy on https://localhost:8443 with
-# Caddy's internal CA, and no external request (Resend resolves to nowhere; a local restic
-# repository, no Healthchecks URL). Used only by the scripts in infra/smoke; never on the server.
+# Caddy's internal CA, and no external request (Resend and every BMW host resolve to nowhere; a
+# local restic repository; the only Healthchecks URL is a stub inside the stack, whose certificate
+# is on the smoke_ping volume). Used only by the scripts in infra/smoke; never on the server.
 # MBOARD_SMOKE_HUB=mirror.gcr.io pulls the same pinned digests through a Docker
 # Hub mirror when Docker Hub rate-limits anonymous pulls; CI leaves it unset.
 services:
@@ -12,9 +13,19 @@ services:
   web:
     extra_hosts:
       - "api.resend.com:127.0.0.1"
+      - "customer.bmwgroup.com:127.0.0.1"
+      - "api-cardata.bmwgroup.com:127.0.0.1"
+      - "customer.streaming-cardata.bmwgroup.com:127.0.0.1"
   worker:
     extra_hosts:
       - "api.resend.com:127.0.0.1"
+      - "customer.bmwgroup.com:127.0.0.1"
+      - "api-cardata.bmwgroup.com:127.0.0.1"
+      - "customer.streaming-cardata.bmwgroup.com:127.0.0.1"
+    environment:
+      NODE_EXTRA_CA_CERTS: /smoke-ping/cert.pem
+    volumes:
+      - smoke_ping:/smoke-ping:ro
   postgres:
     image: ${MBOARD_SMOKE_HUB:-docker.io}/library/postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
   # The disk of the test machine is not under test here (infra/smoke/ops-tests.sh covers disk_low).
@@ -42,3 +53,5 @@ volumes:
     name: mboard_smoke_caddy_config
   ops_work:
     name: mboard_smoke_ops_work
+  smoke_ping:
+    name: mboard_smoke_ping

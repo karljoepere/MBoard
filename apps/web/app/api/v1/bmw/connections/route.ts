@@ -1,3 +1,5 @@
+import { BmwConnectionInUseError } from "@mboard/domain";
+
 import {
   privateJson,
   rejectUntrustedMutationOrigin,
@@ -32,6 +34,8 @@ export async function POST(request: Request): Promise<Response> {
     await bmwService.requestSync(principal, connection.id, vehicleId);
     return privateJson({ data: connection }, { status: 201 });
   } catch (error) {
+    if (error instanceof BmwConnectionInUseError)
+      return apiError(409, "bmw_connection_in_use", error.message);
     return invalidRequest(error);
   }
 }

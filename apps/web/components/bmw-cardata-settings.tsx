@@ -5,7 +5,13 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { connectionStateText, connectionTitle } from "@/lib/bmw-presentation";
+import {
+  connectionCarText,
+  connectionNotice,
+  connectionStateText,
+  connectionTitle,
+  syncRequestedText
+} from "@/lib/bmw-presentation";
 import { bmwActionErrorText } from "@/lib/client/bmw-error";
 import { formatAbsoluteTime } from "@/lib/time-format";
 
@@ -17,7 +23,14 @@ type Connection = {
   lastSuccessfulSyncAt: string | null;
   lastMeasurementAt: string | null;
   lastErrorCode: string | null;
+  vehicle: { id: string; model: string; linked: boolean } | null;
+  openSignIn: SignedIn | null;
 };
+
+/** Signed in at BMW; the car is still to be chosen. */
+type SignedIn = { attemptId: string; vehicleId: string };
+
+type Mapping = { vin: string; mappingType: "PRIMARY" };
 
 type Vehicle = { id: string; model: string; vin: string | null };
 
@@ -48,7 +61,10 @@ export function BmwCarDataSettings({
   const router = useRouter();
   const [vehicleId, setVehicleId] = useState(vehicles[0]?.id ?? "");
   const [authorization, setAuthorization] = useState<Authorization | null>(null);
-  const [mappings, setMappings] = useState<Array<{ vin: string; mappingType: "PRIMARY" }>>([]);
+  // From the answer to "Check authorization", until the reloaded page data has it too.
+  const [justSignedIn, setJustSignedIn] = useState<SignedIn | null>(null);
+  const [linkedAttemptId, setLinkedAttemptId] = useState<string>();
+  const [mappings, setMappings] = useState<Mapping[] | null>(null);
   const [selectedVin, setSelectedVin] = useState("");
   const [allowCreateContainer, setAllowCreateContainer] = useState(false);
   const [message, setMessage] = useState<string>();
@@ -59,26 +75,55 @@ export function BmwCarDataSettings({
     [vehicleId, vehicles]
   );
 
+  // The sign-in is stored before the cars are loaded, so this step survives a reload (M12f).
+  const openSignIn = connections.find((connection) => connection.openSignIn)?.openSignIn ?? null;
+  const signedIn = [justSignedIn, openSignIn].find(
+    (candidate) => candidate && candidate.attemptId !== linkedAttemptId
+  );
+  const signedInVehicle = vehicles.find(({ id }) => id === signedIn?.vehicleId);
+
   async function mutate(url: string, body?: unknown) {
     setPending(true);
     setError(undefined);
-    const response = await fetch(url, {
-      method: "POST",
-      ...(body === undefined
-        ? {}
-        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-    });
-    const payload = (await response.json()) as {
-      data?: Record<string, unknown>;
-      error?: { code?: string; message?: string };
-    };
-    setPending(false);
-    if (!response.ok) {
-      setError(bmwActionErrorText(payload.error));
+    setMessage(undefined);
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        ...(body === undefined
+          ? {}
+          : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      });
+      const payload = (await response.json()) as {
+        data?: Record<string, unknown>;
+        error?: { code?: string; message?: string };
+      };
+      // Also after a refusal: it may have changed the connection's state.
+      router.refresh();
+      if (!response.ok) {
+        setError(bmwActionErrorText(payload.error));
+        return null;
+      }
+      return payload.data ?? null;
+    } catch {
+      setError("MBoard didn't answer. Check your internet connection and try again.");
       return null;
+    } finally {
+      setPending(false);
     }
-    router.refresh();
-    return payload.data ?? null;
+  }
+
+  async function loadVehicles({ attemptId, vehicleId: intended }: SignedIn) {
+    const data = await mutate(`/api/v1/bmw/authorize/${attemptId}/vehicles`);
+    if (!data) return;
+    const available = (data.mappings ?? []) as Mapping[];
+    const vin = vehicles.find(({ id }) => id === intended)?.vin;
+    setMappings(available);
+    setSelectedVin((available.find((mapping) => mapping.vin === vin) ?? available[0])?.vin ?? "");
+    if (available.length === 0)
+      setError(
+        "This BMW account has no car you are the main user of. Add the car in the My BMW app first, then load the vehicles again."
+      );
+    else setMessage("Confirm the car to finish.");
   }
 
   return (
@@ -135,7 +180,9 @@ export function BmwCarDataSettings({
               disabled={pending || !vehicleId || !selectedVehicle?.vin}
               onClick={async () => {
                 const data = await mutate("/api/v1/bmw/authorize", { vehicleId });
-                if (data) setAuthorization(data as Authorization);
+                if (!data) return;
+                setMappings(null);
+                setAuthorization(data as Authorization);
               }}
             >
               Start personal authorization
@@ -174,18 +221,21 @@ export function BmwCarDataSettings({
                   );
                   if (!data) return;
                   if (data.status === "pending") {
+                    const wait = `Check again in ${String(data.retryAfterSeconds)} seconds.`;
                     setMessage(
-                      `Authorization is pending. Wait ${String(data.retryAfterSeconds)} seconds.`
+                      data.unanswered
+                        ? `BMW didn't answer; your sign-in is still open. ${wait}`
+                        : `BMW is still waiting for your approval. ${wait}`
                     );
                     return;
                   }
-                  const available = (data.mappings ?? []) as Array<{
-                    vin: string;
-                    mappingType: "PRIMARY";
-                  }>;
-                  setMappings(available);
-                  setSelectedVin(available[0]?.vin ?? "");
-                  setMessage("Authorization succeeded. Confirm the exact vehicle mapping.");
+                  const next = {
+                    attemptId: authorization.attemptId,
+                    vehicleId: String(data.intendedVehicleId)
+                  };
+                  setAuthorization(null);
+                  setJustSignedIn(next);
+                  await loadVehicles(next);
                 }}
               >
                 Check authorization
@@ -193,48 +243,66 @@ export function BmwCarDataSettings({
             </div>
           </div>
         ) : null}
-        {mappings.length > 0 && authorization ? (
-          <div className="space-y-3 rounded-xl border border-border p-4">
-            <label className="block text-sm font-medium">
-              Verified BMW mapping
-              <select
-                className="mt-1 min-h-11 w-full rounded-xl border border-border bg-background px-3"
-                value={selectedVin}
-                onChange={(event) => setSelectedVin(event.target.value)}
+        {signedIn && !authorization ? (
+          <div
+            className="space-y-3 rounded-xl border border-border p-4"
+            data-testid="bmw-choose-car"
+          >
+            <p className="text-sm font-semibold">
+              Signed in to BMW. Choose the BMW car for {signedInVehicle?.model ?? "your vehicle"}
+            </p>
+            {mappings && mappings.length > 0 ? (
+              <>
+                <label className="block text-sm font-medium">
+                  Car in your BMW account
+                  <select
+                    className="mt-1 min-h-11 w-full rounded-xl border border-border bg-background px-3"
+                    value={selectedVin}
+                    onChange={(event) => setSelectedVin(event.target.value)}
+                  >
+                    {mappings.map((mapping) => (
+                      <option key={mapping.vin} value={mapping.vin}>
+                        {mapping.vin}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex min-h-11 items-center gap-3 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={allowCreateContainer}
+                    onChange={(event) => setAllowCreateContainer(event.target.checked)}
+                  />
+                  Create a compatible container if none can be reused
+                </label>
+                <Button
+                  type="button"
+                  disabled={pending || !selectedVin}
+                  onClick={async () => {
+                    const data = await mutate(`/api/v1/bmw/authorize/${signedIn.attemptId}/link`, {
+                      vehicleId: signedIn.vehicleId,
+                      vin: selectedVin,
+                      allowCreateContainer
+                    });
+                    if (!data) return;
+                    setMappings(null);
+                    setLinkedAttemptId(signedIn.attemptId);
+                    setMessage("Vehicle linked. The first data is on its way.");
+                  }}
+                >
+                  Confirm mapping and link
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => void loadVehicles(signedIn)}
               >
-                {mappings.map((mapping) => (
-                  <option key={mapping.vin} value={mapping.vin}>
-                    {mapping.vin}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex min-h-11 items-center gap-3 text-sm">
-              <input
-                type="checkbox"
-                checked={allowCreateContainer}
-                onChange={(event) => setAllowCreateContainer(event.target.checked)}
-              />
-              Create a compatible container if none can be reused
-            </label>
-            <Button
-              type="button"
-              disabled={pending || !selectedVin}
-              onClick={async () => {
-                const data = await mutate(`/api/v1/bmw/authorize/${authorization.attemptId}/link`, {
-                  vehicleId,
-                  vin: selectedVin,
-                  allowCreateContainer
-                });
-                if (data) {
-                  setMappings([]);
-                  setAuthorization(null);
-                  setMessage("Vehicle linked. The first data is on its way.");
-                }
-              }}
-            >
-              Confirm mapping and link
-            </Button>
+                Load vehicles from BMW
+              </Button>
+            )}
           </div>
         ) : null}
         <div aria-live="polite">
@@ -255,7 +323,10 @@ export function BmwCarDataSettings({
               <li key={connection.id} className="rounded-xl border border-border p-4 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="font-semibold">{connectionTitle(connection.providerMode)}</p>
+                    <p className="font-semibold" data-testid="bmw-connection-car">
+                      {connectionTitle(connection.providerMode)} ·{" "}
+                      {connectionCarText(connection.vehicle)}
+                    </p>
                     <p className="mt-1 text-muted" data-testid="bmw-connection-state">
                       {connectionStateText(connection.status, connection.streamStatus)}
                     </p>
@@ -269,22 +340,23 @@ export function BmwCarDataSettings({
                         ? formatAbsoluteTime(connection.lastMeasurementAt)
                         : "Unavailable"}
                     </p>
-                    {connection.lastErrorCode ? (
-                      <p className="mt-1 text-warning">
-                        Action required: {connection.lastErrorCode}
-                      </p>
-                    ) : null}
+                    <ConnectionNoticeText connection={connection} />
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={pending || !vehicleId || connection.status === "disconnected"}
+                      disabled={
+                        pending || connection.status !== "ready" || !connection.vehicle?.linked
+                      }
                       onClick={async () => {
                         const data = await mutate(`/api/v1/bmw/connections/${connection.id}/sync`, {
-                          vehicleId
+                          vehicleId: connection.vehicle?.id
                         });
-                        if (data) setMessage("Sync requested.");
+                        if (data)
+                          setMessage(
+                            syncRequestedText((data.delayedUntil as string | null) ?? null)
+                          );
                       }}
                     >
                       Sync now
@@ -296,7 +368,7 @@ export function BmwCarDataSettings({
                       onClick={async () => {
                         if (
                           !window.confirm(
-                            "Disconnect this connection? Recorded history will remain."
+                            `Disconnect ${connection.vehicle?.model ?? "this connection"} from ${connectionTitle(connection.providerMode)}? Recorded history will remain.`
                           )
                         )
                           return;
@@ -317,5 +389,18 @@ export function BmwCarDataSettings({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function ConnectionNoticeText({ connection }: { connection: Connection }) {
+  const notice = connectionNotice(connection);
+  if (!notice) return null;
+  return (
+    <p
+      className={`mt-1 ${notice.action ? "text-warning" : "text-muted"}`}
+      data-testid="bmw-connection-notice"
+    >
+      {notice.text}
+    </p>
   );
 }

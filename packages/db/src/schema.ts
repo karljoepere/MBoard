@@ -424,6 +424,12 @@ export const bmwConnections = pgTable(
     lastErrorCode: text("last_error_code"),
     consentedAt: utcTimestamp("consented_at"),
     disconnectedAt: utcTimestamp("disconnected_at"),
+    /** When the last live-stream connection (or attempt) ended: BMW wants 65 seconds between two. */
+    lastStreamDisconnectedAt: utcTimestamp("last_stream_disconnected_at"),
+    /** When `status` last changed; null for a row that hasn't changed state since M12f. */
+    statusChangedAt: utcTimestamp("status_changed_at"),
+    /** Since when every token refresh has failed without BMW refusing the token; null: none has. */
+    tokenRefreshFailingSince: utcTimestamp("token_refresh_failing_since"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull(),
     updatedAt: utcTimestamp("updated_at").defaultNow().notNull()
   },
@@ -2372,7 +2378,7 @@ export const operationsStatus = pgTable(
   (table) => [
     check(
       "operations_status_component_valid",
-      sql`${table.component} in ('worker', 'backup', 'reminders')`
+      sql`${table.component} in ('worker', 'backup', 'reminders', 'data_alarm')`
     ),
     check(
       "operations_status_emails_sent_valid",
@@ -2380,7 +2386,8 @@ export const operationsStatus = pgTable(
     ),
     check(
       "operations_status_failure_code_valid",
-      sql`${table.failureCode} is null or ${table.failureCode} ~ '^[a-z][a-z0-9_]{0,47}$'`
+      // The data alarm (M12f) can hold several codes at once, separated by commas.
+      sql`${table.failureCode} is null or ${table.failureCode} ~ '^[a-z][a-z0-9_]{0,47}$' or (${table.component} = 'data_alarm' and ${table.failureCode} ~ '^[a-z][a-z0-9_]{0,47}(,[a-z][a-z0-9_]{0,47}){1,5}$')`
     ),
     check(
       "operations_status_backup_bytes_valid",
@@ -2494,7 +2501,7 @@ export const reminderRecords = pgTable(
     index("reminder_records_owner_digest_idx").on(table.ownerId, table.digestId),
     check(
       "reminder_records_kind_valid",
-      sql`${table.kind} in ('maintenance_approaching', 'maintenance_due', 'deadline_approaching', 'deadline_due', 'bmw_reauthorization', 'bmw_reauthorization_followup')`
+      sql`${table.kind} in ('maintenance_approaching', 'maintenance_due', 'deadline_approaching', 'deadline_due', 'bmw_reauthorization', 'bmw_reauthorization_followup', 'bmw_sign_in_unfinished', 'bmw_sign_in_unfinished_followup')`
     ),
     check("reminder_records_cycle_key_valid", sql`${table.cycleKey} ~ '^[a-z0-9:|-]{1,80}$'`)
   ]

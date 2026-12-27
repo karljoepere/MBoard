@@ -8,12 +8,31 @@ const APPLICATION_STATEMENT_TIMEOUT_MS = 10_000;
 /** How long a migration or an operations command waits for a lock before it gives up. */
 export const OPERATIONS_LOCK_TIMEOUT_MS = 15_000;
 
+/**
+ * A dropped connection is an `error` event, and Node ends the process for one that nobody listens
+ * to. The pool replaces an idle connection by itself, so one fixed line is all that's needed (never
+ * the message: it can name the host or the user). A connection in use reports the error to its
+ * query as well; its own listener only keeps the event from ending the process.
+ */
+export function observeConnectionErrors(
+  pool: Pool,
+  write: (line: string) => void = (line) => void process.stderr.write(line)
+): void {
+  pool.on("error", () =>
+    write(
+      `${JSON.stringify({ level: "error", event: "database_connection_lost", at: new Date().toISOString() })}\n`
+    )
+  );
+  pool.on("connect", (client) => client.on("error", () => undefined));
+}
+
 function openDatabase(connectionString: string, limits: PoolConfig) {
   const pool = new Pool({
     connectionString,
     max: process.env.APP_ENV === "test" ? 4 : 10,
     ...limits
   });
+  observeConnectionErrors(pool);
   const db = drizzle(pool, { schema });
   return { db, pool };
 }

@@ -62,15 +62,16 @@ Every reading is append-only with `manual` provenance and its own timestamp. Mea
 ## BMW CarData and telemetry
 
 - `GET /api/v1/bmw/connections` — safe owner-scoped connection status; no credentials or external account identifier.
-- `POST /api/v1/bmw/connections` — body `{ vehicleId }`; creates/reuses the deterministic mock and queues a snapshot.
-- `POST /api/v1/bmw/connections/{connectionId}/sync` — body `{ vehicleId }`; owner-scoped, rate-limited, and coalesced.
+- `POST /api/v1/bmw/connections` — body `{ vehicleId }`; creates/reuses the deterministic mock and queues a snapshot. `409 bmw_connection_in_use` when the connection is linked to another car (M12f: one car per connection).
+- `POST /api/v1/bmw/connections/{connectionId}/sync` — body `{ vehicleId }`; owner-scoped, rate-limited, and coalesced. `202 { requested: true, delayedUntil }`: `delayedUntil` is `null`, or the next midnight UTC when the day's 50 BMW requests are used up.
 - `POST /api/v1/bmw/connections/{connectionId}/disconnect` — clears credentials/stops future work while preserving normalized history.
-- `POST /api/v1/bmw/authorize` — body `{ vehicleId }`; starts personal device authorization only after the local exact-owner feature gate.
-- `POST /api/v1/bmw/authorize/{attemptId}/poll` — respects provider interval/state; returns pending status or PRIMARY mapping choices, never tokens.
-- `POST /api/v1/bmw/authorize/{attemptId}/link` — body `{ vehicleId, vin, allowCreateContainer }`; verifies exact stored vehicle VIN and PRIMARY mapping, reuses a compatible container, and creates one only after explicit consent.
+- `POST /api/v1/bmw/authorize` — body `{ vehicleId }`; starts personal device authorization only after the exact-owner feature gate. BMW is asked first: `503 bmw_unavailable` (no answer) and `502 bmw_sign_in_refused` change nothing, and a working connection keeps running until the new sign-in is stored. `409 bmw_connection_in_use` for a second car.
+- `POST /api/v1/bmw/authorize/{attemptId}/poll` — respects provider interval/state. `202` with `status: "pending"`, `retryAfterSeconds` and `unanswered` (BMW didn't answer; the sign-in is still open), or `mapping_required` with `intendedVehicleId` once the tokens are stored. Safe to repeat; never returns tokens or cars.
+- `POST /api/v1/bmw/authorize/{attemptId}/vehicles` — no body (M12f); the PRIMARY cars of the BMW account just signed in to: `{ mappings, intendedVehicleId }`. Changes nothing and can be repeated until a car is linked (10 an hour). `409 bmw_link_claim_unavailable` when the sign-in is no longer open, `503 bmw_provider_unavailable` when BMW doesn't answer.
+- `POST /api/v1/bmw/authorize/{attemptId}/link` — body `{ vehicleId, vin, allowCreateContainer }`; verifies exact stored vehicle VIN and PRIMARY mapping, reuses a compatible container, and creates one only after explicit consent. `409 bmw_connection_in_use` for a second car.
 - `GET /api/v1/vehicles/{vehicleId}/telemetry` — latest allowlisted measurements for that owner/vehicle; a foreign or unknown vehicle returns an empty collection.
 
-All responses are private/no-store. Personal endpoints fail with `403 personal_bmw_disabled` unless local development, provider selection, complete server-only configuration, and exact owner email all agree. Administrator role is not a bypass. The browser never calls BMW. Device authorization start, token polling, PRIMARY mapping and container inspection/creation run server-side inside these web routes; REST snapshots, MQTT streaming, token refresh and all telemetry writes run in the worker through a separately privileged database role. The Overview page reads normalized data server-side and its automatic refresh performs no provider request.
+All responses are private/no-store. Personal endpoints fail with `403 personal_bmw_disabled` unless the environment (local development or the owner's production server), provider selection, complete server-only configuration, and exact owner email all agree. Administrator role is not a bypass. The browser never calls BMW. Device authorization start, token polling, PRIMARY mapping and container inspection/creation run server-side inside these web routes; REST snapshots, MQTT streaming, token refresh and all telemetry writes run in the worker through a separately privileged database role. The Overview page reads normalized data server-side and its automatic refresh performs no provider request.
 
 ## Status behavior
 
@@ -259,3 +260,8 @@ Signed-in and admitted users only, own settings only; `Cache-Control: private, n
 - `PATCH /api/v1/reminder-preferences` with one or more of the three booleans → the saved preferences. Unknown fields are refused with `400`.
 - `POST /api/v1/reminder-preferences/preview` (no body) → `{ data: { empty } }` after sending today's digest to the user's own address; `empty` is true when there is nothing to remind about. `429 preview_limit` after 3 in one Tallinn day, `502 delivery_failed` when the email could not be sent.
 - `GET /api/v1/admin/overview`: `health.reminders` has `lastRunAt`, `lastSuccessAt`, `lastFailureAt` and `emailsSent`.
+
+## BMW reliability (Milestone 12f)
+
+- `GET /api/v1/bmw/connections`: each connection also has `vehicle` (`{ id, model, linked }` or `null`; after a disconnect the last car with `linked: false`) and `openSignIn` (`{ attemptId, vehicleId }` while a car is still to be chosen, else `null`).
+- `GET /api/v1/admin/overview`: `health.dataAlarm` has the time of the last check and the codes of what is failing (ADR-030); empty when all is well.

@@ -59,6 +59,7 @@ const factsSchema = z.object({
       bmw: z
         .object({
           id: z.uuid(),
+          status: z.enum(["reauthorization_required", "authorization_pending", "mapping_required"]),
           stateVersion: z.number().int(),
           tokenVersion: z.number().int(),
           since: z.coerce.date()

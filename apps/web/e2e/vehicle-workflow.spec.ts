@@ -30,9 +30,9 @@ test("login, empty garage onboarding, vehicle creation, and manual odometer work
   await openPage(page, "/settings/bmw");
   // M12c: plain wording; the mock is offered in test (hidden in production, unit-tested).
   await page.getByRole("button", { name: "Connect synthetic mock" }).click();
-  await expect(page.getByText("Synthetic mock", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("bmw-connection-car")).toHaveText("Synthetic mock · M2");
   await expect(page.getByTestId("bmw-connection-state")).toHaveText(
-    "Connected · live updates stopped"
+    "Connected. Live updates are off."
   );
   await expect(page.getByRole("main")).not.toContainText(/deterministic|ready · stream/i);
   await reviewScreenshot(page, `settings-bmw-mock-${testInfo.project.name}`);

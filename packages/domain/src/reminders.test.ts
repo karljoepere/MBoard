@@ -284,10 +284,14 @@ describe("deadline reminders", () => {
 });
 
 describe("BMW reminders", () => {
-  const broken = (stateVersion: number) =>
+  const broken = (
+    stateVersion: number,
+    status: NonNullable<ReminderVehicle["bmw"]>["status"] = "reauthorization_required"
+  ) =>
     vehicle({
       bmw: {
         id: uuid(70),
+        status,
         stateVersion,
         tokenVersion: 3,
         since: new Date("2026-12-01T04:00:00Z")
@@ -314,6 +318,21 @@ describe("BMW reminders", () => {
     ]);
   });
 
+  it("mentions an unfinished sign-in once and once more, in its own words", () => {
+    for (const status of ["authorization_pending", "mapping_required"] as const) {
+      expect(
+        simulate([
+          { day: "2026-12-01", vehicle: broken(4, status) },
+          { day: "2026-12-02", vehicle: broken(4, status) },
+          { day: "2026-12-04", vehicle: broken(4, status) },
+          { day: "2026-12-09", vehicle: broken(4, status) }
+        ])
+      ).toEqual([["bmw_sign_in_unfinished"], [], ["bmw_sign_in_unfinished_followup"], []]);
+      const [line] = dueReminders(facts([broken(4, status)]), "2026-12-01");
+      expect(line).toMatchObject({ text: "BMW sign-in not finished", path: "/settings/bmw" });
+    }
+  });
+
   it("sends no follow-up when the connection recovered in time", () => {
     expect(
       simulate([
@@ -330,6 +349,7 @@ describe("preferences", () => {
     actionItems: [{ id: uuid(50), title: "Synthetic task", deadlineOn: "2026-12-26" }],
     bmw: {
       id: uuid(70),
+      status: "reauthorization_required",
       stateVersion: 1,
       tokenVersion: 1,
       since: new Date("2026-12-20T10:00:00Z")
@@ -425,7 +445,13 @@ describe("the digest", () => {
       id: uuid(200),
       model: "Synthetic i4",
       schedules: [],
-      bmw: { id: uuid(70), stateVersion: 1, tokenVersion: 1, since: new Date() }
+      bmw: {
+        id: uuid(70),
+        status: "reauthorization_required",
+        stateVersion: 1,
+        tokenVersion: 1,
+        since: new Date()
+      }
     });
     const quiet = vehicle({ id: uuid(300), model: "Quiet" });
     const digest = (vehicles: ReminderVehicle[]) =>

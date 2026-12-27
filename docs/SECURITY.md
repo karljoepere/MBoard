@@ -156,3 +156,14 @@ ADR-025 records the decisions. Guest links are the only way into MBoard without 
 - **Containers.** Every service has `no-new-privileges` and a memory limit, so a runaway service is stopped itself instead of PostgreSQL. Caddy, the only one reachable from the internet, has a read-only file system and no capability except `NET_BIND_SERVICE`; it writes only to its data and config volumes and `/tmp`.
 - **Release images.** The "Images" workflow publishes only a commit of `main` whose CI run succeeded; the actions of both workflows are pinned by commit.
 - **Worker log.** A refused configuration is logged as `worker_configuration_invalid` with the names of the settings, never their values.
+
+## Milestone 12f BMW reliability and alarms (ADR-030)
+
+- **Stored tokens are dropped only when BMW refuses them** or answers for another account. Any other failure keeps them encrypted as they are. If BMW used up the refresh token in a request whose answer was lost, the next try is refused and a new sign-in is needed.
+- **A refused login ends.** After one more try with fresh tokens the worker stops reconnecting and asks for a new sign-in, so a wrong login is never repeated for ever.
+- **A new sign-in replaces the old one only when it is complete.** Until its tokens are stored, the old connection keeps working. The tokens must belong to the same BMW account.
+- **Less in the log, not more.** Skipped messages are counts without a key or a value. Dropped database connections are one fixed code without the error's text. The data alarm logs its codes without an owner, a car or a VIN.
+- **What the data alarm can see.** `data_alarm_facts` runs as `SECURITY DEFINER` with the `0019` hardening, reads each owner's rows inside that owner's row-level security and returns states and times only. Only the worker may run it and `record_data_alarm`; the web reads just the result. Whether credentials can be decrypted is checked in the worker's memory and nothing decrypted leaves it.
+- **The ping address is a secret of its own kind:** whoever has it can fake "all is well". It is in `.env.production` only, given to the worker only, checked like the other Healthchecks addresses, and never logged. The ping has no content.
+- **Codes and wording.** The page shows sentences. API answers have a fixed code and a sentence, never BMW's own text.
+- **Upper bounds:** `Retry-After` counts for at most one day, MQTT packets have a maximum size, and the counters are bounded.

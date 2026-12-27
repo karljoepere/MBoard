@@ -1,6 +1,13 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 
-import { BmwProviderError, decryptCredential, encryptCredential } from "@mboard/integrations";
+import {
+  BmwProviderError,
+  bmwAccountHash,
+  constantTimeEqual,
+  decryptCredential,
+  encryptBmwTokens,
+  encryptCredential
+} from "@mboard/integrations";
 import { z } from "zod";
 
 import { apiError, privateJson, rejectUntrustedMutationOrigin } from "@/lib/server/api";
@@ -9,6 +16,14 @@ import { personalBmwConfiguration } from "@/lib/server/bmw-personal";
 import { currentPrincipal } from "@/lib/server/session";
 import { bmwConnectionRepository } from "@/lib/server/services";
 
+/** Signed in; the page then loads the account's cars (`…/vehicles`) and links one. */
+const signedIn = (intendedVehicleId: string) =>
+  privateJson({ data: { status: "mapping_required", intendedVehicleId } });
+
+/**
+ * Asks BMW whether the owner has approved. After the approval the tokens are stored first, in one
+ * step with the connection's new state; until then nothing changes (M12f).
+ */
 export async function POST(
   request: Request,
   context: { params: Promise<{ attemptId: string }> }
@@ -35,8 +50,15 @@ export async function POST(
     return apiError(404, "not_found", "Authorization attempt not found.");
   if (claim.kind === "expired")
     return apiError(410, "authorization_expired", "BMW authorization expired.");
-  if (claim.kind === "not_pending")
-    return apiError(409, "authorization_not_pending", "Authorization is no longer pending.");
+  if (claim.kind === "not_pending") {
+    // The tokens may be stored although the page never got that answer.
+    const attempt = await bmwConnectionRepository.getAuthorizationAttempt(
+      principal.userId,
+      attemptId.data
+    );
+    if (attempt?.status === "authorized") return signedIn(attempt.intendedVehicleId);
+    return apiError(409, "authorization_not_pending", "This BMW sign-in is no longer open.");
+  }
   if (claim.kind === "too_soon")
     return apiError(429, "poll_too_soon", "Wait for the displayed polling interval.");
   const attempt = claim.attempt;
@@ -82,62 +104,42 @@ export async function POST(
         {
           data: {
             status: "pending",
-            retryAfterSeconds: attempt.pollIntervalSeconds + result.slowDownSeconds
+            retryAfterSeconds: attempt.pollIntervalSeconds + result.slowDownSeconds,
+            unanswered: result.unanswered === true
           }
         },
         { status: 202 }
       );
     }
-    const actual = Buffer.from(result.gcid);
-    const expected = Buffer.from(configuration.streamingUsername);
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
+    if (!constantTimeEqual(result.gcid, configuration.streamingUsername))
       throw new BmwProviderError(
-        "unauthorized",
-        "BMW account identity did not match the configured streaming identity."
+        "account_mismatch",
+        "This BMW account isn't the one in the server's settings (BMW_STREAMING_USERNAME). The connection wasn't changed."
       );
-    const restConfiguration = personalBmwConfiguration(async () => {
-      const reservation = await bmwConnectionRepository.reserveRestRequest(
-        principal.userId,
-        attempt.connectionId
-      );
-      if (!reservation.allowed)
-        throw new BmwProviderError(
-          "local_quota_exhausted",
-          "BMW request budget is exhausted until the next UTC reset.",
-          Math.ceil((reservation.resetAt.getTime() - Date.now()) / 1_000)
-        );
-    });
-    const mappings = await restConfiguration.provider.listVehicleMappings(result.accessToken);
     const installed = await bmwConnectionRepository.completeAuthorization({
       ownerId: principal.userId,
       attemptId: attempt.id,
       claimToken: claim.claimToken,
       connectionId: attempt.connectionId,
-      externalAccountHash: createHash("sha256").update(result.gcid).digest("hex"),
-      encryptedAccessToken: encryptCredential(
-        result.accessToken,
-        { ...credentialContext, kind: "access_token" },
+      encryptedClientId: encryptCredential(
+        configuration.clientId,
+        { ...credentialContext, kind: "client_id" },
         configuration.keyring
       ),
-      encryptedIdToken: encryptCredential(
-        result.idToken,
-        { ...credentialContext, kind: "id_token" },
+      encryptedStreamingUsername: encryptCredential(
+        configuration.streamingUsername,
+        { ...credentialContext, kind: "streaming_username" },
         configuration.keyring
       ),
-      encryptedRefreshToken: encryptCredential(
-        result.refreshToken,
-        { ...credentialContext, kind: "refresh_token" },
-        configuration.keyring
-      ),
-      accessTokenExpiresAt: result.accessTokenExpiresAt,
-      idTokenExpiresAt: result.idTokenExpiresAt,
-      refreshTokenExpiresAt: result.refreshTokenExpiresAt
+      personalOwnerHash: createHash("sha256")
+        .update(principal.email.trim().toLowerCase())
+        .digest("hex"),
+      externalAccountHash: bmwAccountHash(result.gcid),
+      ...encryptBmwTokens(result, credentialContext, configuration.keyring)
     });
     if (!installed)
       return apiError(409, "authorization_superseded", "Authorization is no longer current.");
-    return privateJson({
-      data: { status: "mapping_required", mappings, intendedVehicleId: attempt.intendedVehicleId }
-    });
+    return signedIn(attempt.intendedVehicleId);
   } catch (error) {
     if (error instanceof BmwProviderError) {
       const status =

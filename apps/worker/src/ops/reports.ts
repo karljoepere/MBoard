@@ -94,3 +94,20 @@ export function formatCounts(report: DatabaseReport): string {
       : `${report.latestMigration ?? "none"} (this version ships ${report.expectedMigration})`;
   return [`Latest applied migration: ${migration}`, "Rows per table:", ...lines, ""].join("\n");
 }
+
+/** BMW values stored per day and the size of their table (with its indexes): counts only (M12f). */
+export function formatTelemetryReport(input: {
+  days: ReadonlyArray<{ day: string; rows: number }>;
+  rows: number;
+  bytes: number;
+}): string {
+  const width = Math.max(4, ...input.days.map(({ rows }) => String(rows).length));
+  return [
+    "Telemetry rows received per day, last 30 days (Europe/Tallinn):",
+    ...(input.days.length > 0
+      ? input.days.map(({ day, rows }) => `  ${day}  ${String(rows).padStart(width)}`)
+      : ["  none"]),
+    `telemetry_samples: ${input.rows} rows, ${(input.bytes / 1_000_000).toFixed(1)} MB with its indexes`,
+    ""
+  ].join("\n");
+}

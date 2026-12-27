@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, gt, gte, isNull, lt, lte, or, sql } from "drizzle-orm";
-import type {
-  BmwConnectionRepositoryPort,
-  LatestTelemetryRecord,
-  NormalizedTelemetryInput,
-  SafeBmwConnection
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import {
+  BmwConnectionInUseError,
+  type BmwConnectionRepositoryPort,
+  type BmwSyncRequest,
+  type LatestTelemetryRecord,
+  type NormalizedTelemetryInput,
+  type SafeBmwConnection
 } from "@mboard/domain";
 
-import type { MBoardDatabase } from "./client";
+import type { MBoardDatabase, MBoardTransaction } from "./client";
 import {
   bmwAuthorizationAttempts,
   bmwConnections,
@@ -28,7 +30,18 @@ const MOCK_EXTERNAL_VIN = "WBADUMMY000000001";
 const RAW_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
 const SYNC_RETENTION_MS = 90 * 24 * 60 * 60 * 1_000;
 
-function safeConnection(row: typeof bmwConnections.$inferSelect): SafeBmwConnection {
+/** BMW wants at least this long between two live-stream connections of one account. */
+export const STREAM_RECONNECT_GAP_MS = 65_000;
+/** BMW CarData allows 50 REST requests per account and UTC day. */
+const REST_REQUESTS_PER_DAY = 50;
+/** After an interrupted stream, syncs of one connection stay at least this far apart. */
+const INTERRUPTED_SYNC_GAP_MS = 60 * 60_000;
+const ROUTINE_SYNC_GAP_MS = 6 * 60 * 60_000;
+
+function safeConnection(
+  row: typeof bmwConnections.$inferSelect,
+  details: Pick<SafeBmwConnection, "vehicle" | "openSignIn"> = { vehicle: null, openSignIn: null }
+): SafeBmwConnection {
   return {
     id: row.id,
     providerMode: row.providerMode,
@@ -36,8 +49,60 @@ function safeConnection(row: typeof bmwConnections.$inferSelect): SafeBmwConnect
     streamStatus: row.streamStatus,
     lastSuccessfulSyncAt: row.lastSuccessfulSyncAt,
     lastMeasurementAt: row.lastMeasurementAt,
-    lastErrorCode: row.lastErrorCode
+    lastErrorCode: row.lastErrorCode,
+    ...details
   };
+}
+
+/** BMW counts the daily limit from midnight UTC. */
+function restBudgetWindow(now: Date): { windowStartedAt: Date; resetAt: Date } {
+  const windowStartedAt = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+  return { windowStartedAt, resetAt: new Date(windowStartedAt.getTime() + 24 * 60 * 60_000) };
+}
+
+/** Everything an ended authorization attempt must not keep. */
+const CLEARED_ATTEMPT = {
+  encryptedDeviceCode: null,
+  encryptedCodeVerifier: null,
+  encryptedUserCode: null,
+  pollClaimToken: null,
+  pollClaimExpiresAt: null,
+  linkClaimToken: null,
+  linkClaimExpiresAt: null,
+  linkClaimVin: null
+} as const;
+
+/** `container_creation_uncertain` protects against a second container, so it outlives a sign-in. */
+const keepContainerMarker = sql`case when ${bmwConnections.lastErrorCode} = 'container_creation_uncertain' then ${bmwConnections.lastErrorCode} end`;
+
+/** One linked car per BMW connection (ADR-030): throws when another active car holds the link. */
+async function refuseSecondVehicle(
+  tx: MBoardTransaction,
+  ownerId: string,
+  connectionId: string,
+  vehicleId: string
+): Promise<void> {
+  const [other] = await tx
+    .select({ model: vehicles.model })
+    .from(bmwVehicleLinks)
+    .innerJoin(
+      vehicles,
+      and(eq(vehicles.ownerId, bmwVehicleLinks.ownerId), eq(vehicles.id, bmwVehicleLinks.vehicleId))
+    )
+    .where(
+      and(
+        eq(bmwVehicleLinks.ownerId, ownerId),
+        eq(bmwVehicleLinks.connectionId, connectionId),
+        eq(bmwVehicleLinks.enabled, true),
+        ne(bmwVehicleLinks.vehicleId, vehicleId),
+        isNull(vehicles.archivedAt)
+      )
+    )
+    .orderBy(asc(bmwVehicleLinks.createdAt), asc(bmwVehicleLinks.id))
+    .limit(1);
+  if (other) throw new BmwConnectionInUseError(other.model);
 }
 
 export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
@@ -51,7 +116,61 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .from(bmwConnections)
         .where(eq(bmwConnections.ownerId, ownerId))
         .orderBy(asc(bmwConnections.createdAt));
-      return rows.map(safeConnection);
+      const links = await tx
+        .select({
+          connectionId: bmwVehicleLinks.connectionId,
+          id: vehicles.id,
+          model: vehicles.model,
+          linked: bmwVehicleLinks.enabled
+        })
+        .from(bmwVehicleLinks)
+        .innerJoin(
+          vehicles,
+          and(
+            eq(vehicles.ownerId, bmwVehicleLinks.ownerId),
+            eq(vehicles.id, bmwVehicleLinks.vehicleId)
+          )
+        )
+        .where(eq(bmwVehicleLinks.ownerId, ownerId))
+        // The car in use first; after a disconnect, the one it was used with last.
+        .orderBy(
+          desc(bmwVehicleLinks.enabled),
+          sql`case when ${bmwVehicleLinks.enabled} then ${bmwVehicleLinks.createdAt} end`,
+          desc(bmwVehicleLinks.updatedAt),
+          asc(bmwVehicleLinks.id)
+        );
+      const signIns = await tx
+        .select({
+          connectionId: bmwAuthorizationAttempts.connectionId,
+          attemptId: bmwAuthorizationAttempts.id,
+          vehicleId: bmwAuthorizationAttempts.intendedVehicleId,
+          stateVersion: bmwAuthorizationAttempts.expectedConnectionStateVersion
+        })
+        .from(bmwAuthorizationAttempts)
+        .where(
+          and(
+            eq(bmwAuthorizationAttempts.ownerId, ownerId),
+            or(
+              eq(bmwAuthorizationAttempts.status, "authorized"),
+              eq(bmwAuthorizationAttempts.status, "linking")
+            )
+          )
+        )
+        .orderBy(desc(bmwAuthorizationAttempts.createdAt));
+      return rows.map((row) => {
+        const link = links.find(({ connectionId }) => connectionId === row.id);
+        const signIn =
+          row.status === "mapping_required"
+            ? signIns.find(
+                (attempt) =>
+                  attempt.connectionId === row.id && attempt.stateVersion === row.stateVersion
+              )
+            : undefined;
+        return safeConnection(row, {
+          vehicle: link ? { id: link.id, model: link.model, linked: link.linked } : null,
+          openSignIn: signIn ? { attemptId: signIn.attemptId, vehicleId: signIn.vehicleId } : null
+        });
+      });
     });
   }
 
@@ -86,7 +205,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}, 17))`);
       const [vehicle] = await tx
-        .select({ id: vehicles.id, vin: vehicles.vin })
+        .select({ id: vehicles.id, model: vehicles.model })
         .from(vehicles)
         .where(
           and(
@@ -117,6 +236,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         })
         .returning();
       if (!connection) throw new Error("Mock BMW connection insert did not return a row.");
+      await refuseSecondVehicle(tx, ownerId, connection.id, vehicleId);
       await tx
         .insert(bmwVehicleLinks)
         .values({
@@ -141,7 +261,10 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             updatedAt: new Date()
           }
         });
-      return safeConnection(connection);
+      return safeConnection(connection, {
+        vehicle: { id: vehicle.id, model: vehicle.model, linked: true },
+        openSignIn: null
+      });
     });
   }
 
@@ -166,14 +289,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .update(bmwAuthorizationAttempts)
         .set({
           status: "cancelled",
-          encryptedDeviceCode: null,
-          encryptedCodeVerifier: null,
-          encryptedUserCode: null,
-          pollClaimToken: null,
-          pollClaimExpiresAt: null,
-          linkClaimToken: null,
-          linkClaimExpiresAt: null,
-          linkClaimVin: null,
+          ...CLEARED_ATTEMPT,
           updatedAt: new Date()
         })
         .where(
@@ -219,7 +335,10 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           leaseOwner: null,
           leaseExpiresAt: null,
           stateVersion: sql`${bmwConnections.stateVersion} + 1`,
+          lastErrorCode: keepContainerMarker,
+          tokenRefreshFailingSince: null,
           disconnectedAt: new Date(),
+          statusChangedAt: new Date(),
           updatedAt: new Date()
         })
         .where(and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.id, connectionId)))
@@ -228,7 +347,16 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     return Boolean(row);
   }
 
-  async requestSync(ownerId: string, connectionId: string, vehicleId: string): Promise<boolean> {
+  /**
+   * "Sync now". `null`: the connection isn't linked to this car. With today's request limit used
+   * up the worker can only run it after the next UTC midnight, which `delayedUntil` says.
+   */
+  async requestSync(
+    ownerId: string,
+    connectionId: string,
+    vehicleId: string,
+    now = new Date()
+  ): Promise<BmwSyncRequest | null> {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
       await tx.execute(
@@ -246,7 +374,22 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           )
         )
         .limit(1);
-      if (!link) return false;
+      if (!link) return null;
+      const { windowStartedAt, resetAt } = restBudgetWindow(now);
+      const [budget] = await tx
+        .select({ used: bmwRestBudgets.used })
+        .from(bmwRestBudgets)
+        .where(
+          and(
+            eq(bmwRestBudgets.ownerId, ownerId),
+            eq(bmwRestBudgets.connectionId, connectionId),
+            eq(bmwRestBudgets.windowStartedAt, windowStartedAt)
+          )
+        )
+        .limit(1);
+      const request: BmwSyncRequest = {
+        delayedUntil: (budget?.used ?? 0) >= REST_REQUESTS_PER_DAY ? resetAt : null
+      };
       const [pending] = await tx
         .select({ id: syncRuns.id })
         .from(syncRuns)
@@ -260,7 +403,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           )
         )
         .limit(1);
-      if (pending) return true;
+      if (pending) return request;
       await tx.insert(syncRuns).values({
         ownerId,
         connectionId,
@@ -268,15 +411,22 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         kind: "manual_snapshot",
         status: "requested"
       });
-      return true;
+      return request;
     });
   }
 
+  /**
+   * Asks for a snapshot that fills what the stream may have missed. Routinely (every few minutes)
+   * it does nothing when any sync was requested in the last six hours. After an interruption the
+   * data of the gap would be missing until then, so `interrupted` only waits for a sync that hasn't
+   * started yet and otherwise keeps an hour between two: at most 24 a day, inside BMW's 50.
+   */
   async requestReconcile(
     ownerId: string,
     connectionId: string,
     vehicleId: string,
-    now = new Date()
+    now = new Date(),
+    options: { interrupted?: boolean } = {}
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
@@ -297,107 +447,46 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .limit(1);
       if (!link) return false;
       const [recent] = await tx
-        .select({ id: syncRuns.id })
+        .select({
+          status: syncRuns.status,
+          requestedAt: syncRuns.requestedAt,
+          startedAt: syncRuns.startedAt
+        })
         .from(syncRuns)
         .where(
           and(
             eq(syncRuns.ownerId, ownerId),
             eq(syncRuns.connectionId, connectionId),
             eq(syncRuns.vehicleId, vehicleId),
-            gte(syncRuns.requestedAt, new Date(now.getTime() - 6 * 60 * 60_000))
+            options.interrupted
+              ? or(
+                  eq(syncRuns.status, "requested"),
+                  sql`greatest(${syncRuns.requestedAt}, ${syncRuns.startedAt}) >= ${new Date(now.getTime() - INTERRUPTED_SYNC_GAP_MS)}`
+                )
+              : gte(syncRuns.requestedAt, new Date(now.getTime() - ROUTINE_SYNC_GAP_MS))
           )
         )
+        .orderBy(
+          desc(sql`${syncRuns.status} = 'requested'`),
+          desc(sql`greatest(${syncRuns.requestedAt}, ${syncRuns.startedAt})`)
+        )
         .limit(1);
-      if (recent) return true;
+      if (recent && (!options.interrupted || recent.status === "requested")) return true;
+      const lastRunAt = recent
+        ? Math.max(recent.requestedAt.getTime(), recent.startedAt?.getTime() ?? 0)
+        : null;
       await tx.insert(syncRuns).values({
         ownerId,
         connectionId,
         vehicleId,
         kind: "reconcile",
         status: "requested",
-        requestedAt: now
+        requestedAt: now,
+        ...(lastRunAt === null
+          ? {}
+          : { nextAttemptAt: new Date(lastRunAt + INTERRUPTED_SYNC_GAP_MS) })
       });
       return true;
-    });
-  }
-
-  async createPersonalConnection(input: {
-    connectionId: string;
-    ownerId: string;
-    vehicleId: string;
-    encryptedClientId: string;
-    encryptedStreamingUsername: string;
-    personalOwnerHash: string;
-  }) {
-    return this.db.transaction(async (tx) => {
-      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.ownerId}, 17))`);
-      const [vehicle] = await tx
-        .select({ id: vehicles.id })
-        .from(vehicles)
-        .where(
-          and(
-            eq(vehicles.ownerId, input.ownerId),
-            eq(vehicles.id, input.vehicleId),
-            isNull(vehicles.archivedAt)
-          )
-        )
-        .limit(1);
-      if (!vehicle) return null;
-      const [connection] = await tx
-        .insert(bmwConnections)
-        .values({
-          id: input.connectionId,
-          ownerId: input.ownerId,
-          providerMode: "personal",
-          status: "authorization_pending",
-          liveEnabled: true,
-          encryptedClientId: input.encryptedClientId,
-          encryptedStreamingUsername: input.encryptedStreamingUsername,
-          personalOwnerHash: input.personalOwnerHash
-        })
-        .onConflictDoUpdate({
-          target: [bmwConnections.ownerId, bmwConnections.providerMode],
-          set: {
-            status: "authorization_pending",
-            liveEnabled: true,
-            encryptedClientId: input.encryptedClientId,
-            encryptedStreamingUsername: input.encryptedStreamingUsername,
-            personalOwnerHash: input.personalOwnerHash,
-            stateVersion: sql`${bmwConnections.stateVersion} + 1`,
-            disconnectedAt: null,
-            updatedAt: new Date()
-          }
-        })
-        .returning();
-      if (connection) {
-        await tx
-          .update(bmwAuthorizationAttempts)
-          .set({
-            status: "cancelled",
-            encryptedDeviceCode: null,
-            encryptedCodeVerifier: null,
-            encryptedUserCode: null,
-            pollClaimToken: null,
-            pollClaimExpiresAt: null,
-            linkClaimToken: null,
-            linkClaimExpiresAt: null,
-            linkClaimVin: null,
-            updatedAt: new Date()
-          })
-          .where(
-            and(
-              eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
-              eq(bmwAuthorizationAttempts.connectionId, connection.id),
-              or(
-                eq(bmwAuthorizationAttempts.status, "pending"),
-                eq(bmwAuthorizationAttempts.status, "authorized"),
-                eq(bmwAuthorizationAttempts.status, "linking")
-              )
-            )
-          );
-      }
-      return connection ?? null;
     });
   }
 
@@ -415,6 +504,43 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     return row?.id ?? null;
   }
 
+  /**
+   * Whether a BMW sign-in may start for this car: checked before BMW is contacted. Throws
+   * `BmwConnectionInUseError` when the owner's BMW connection already belongs to another car.
+   */
+  async canStartAuthorization(ownerId: string, vehicleId: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+      const [vehicle] = await tx
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(
+          and(
+            eq(vehicles.ownerId, ownerId),
+            eq(vehicles.id, vehicleId),
+            isNull(vehicles.archivedAt)
+          )
+        )
+        .limit(1);
+      if (!vehicle) return false;
+      const [connection] = await tx
+        .select({ id: bmwConnections.id })
+        .from(bmwConnections)
+        .where(
+          and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.providerMode, "personal"))
+        )
+        .limit(1);
+      if (connection) await refuseSecondVehicle(tx, ownerId, connection.id, vehicleId);
+      return true;
+    });
+  }
+
+  /**
+   * Saves a started sign-in, after BMW answered the device-code request. An existing connection
+   * keeps its state and tokens until `completeAuthorization` stores the new ones (M12f); only the
+   * very first sign-in creates one, as `authorization_pending`. `null`: the car is gone, or another
+   * first sign-in created the connection meanwhile.
+   */
   async saveAuthorizationAttempt(input: {
     id: string;
     ownerId: string;
@@ -426,39 +552,50 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     verificationUri: string;
     pollIntervalSeconds: number;
     expiresAt: Date;
-    expectedStateVersion: number;
   }) {
+    const now = new Date();
     const [attempt] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.ownerId}, 17))`);
+      const [vehicle] = await tx
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(
+          and(
+            eq(vehicles.ownerId, input.ownerId),
+            eq(vehicles.id, input.vehicleId),
+            isNull(vehicles.archivedAt)
+          )
+        )
+        .limit(1);
+      if (!vehicle) return [];
+      await tx
+        .insert(bmwConnections)
+        .values({
+          id: input.connectionId,
+          ownerId: input.ownerId,
+          providerMode: "personal",
+          status: "authorization_pending",
+          statusChangedAt: now
+        })
+        .onConflictDoNothing({ target: [bmwConnections.ownerId, bmwConnections.providerMode] });
       const [connection] = await tx
-        .select({ id: bmwConnections.id })
+        .select({ id: bmwConnections.id, stateVersion: bmwConnections.stateVersion })
         .from(bmwConnections)
         .where(
           and(
             eq(bmwConnections.ownerId, input.ownerId),
             eq(bmwConnections.id, input.connectionId),
-            eq(bmwConnections.providerMode, "personal"),
-            eq(bmwConnections.status, "authorization_pending"),
-            eq(bmwConnections.stateVersion, input.expectedStateVersion)
+            eq(bmwConnections.providerMode, "personal")
           )
         )
         .for("update")
         .limit(1);
       if (!connection) return [];
+      await refuseSecondVehicle(tx, input.ownerId, connection.id, input.vehicleId);
       await tx
         .update(bmwAuthorizationAttempts)
-        .set({
-          status: "cancelled",
-          encryptedDeviceCode: null,
-          encryptedCodeVerifier: null,
-          encryptedUserCode: null,
-          pollClaimToken: null,
-          pollClaimExpiresAt: null,
-          linkClaimToken: null,
-          linkClaimExpiresAt: null,
-          linkClaimVin: null,
-          updatedAt: new Date()
-        })
+        .set({ status: "cancelled", ...CLEARED_ATTEMPT, updatedAt: now })
         .where(
           and(
             eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
@@ -479,8 +616,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           verificationUri: input.verificationUri,
           pollIntervalSeconds: input.pollIntervalSeconds,
           expiresAt: input.expiresAt,
-          nextPollAt: new Date(),
-          expectedConnectionStateVersion: input.expectedStateVersion
+          nextPollAt: now,
+          expectedConnectionStateVersion: connection.stateVersion
         })
         .returning();
     });
@@ -519,6 +656,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .for("update")
         .limit(1);
       if (!attempt) return { kind: "missing" as const };
+      // First: an approved sign-in must not turn "expired" because its page asks once more.
+      if (attempt.status !== "pending") return { kind: "not_pending" as const };
       if (attempt.expiresAt <= now) {
         await tx
           .update(bmwAuthorizationAttempts)
@@ -534,7 +673,6 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           .where(eq(bmwAuthorizationAttempts.id, attemptId));
         return { kind: "expired" as const };
       }
-      if (attempt.status !== "pending") return { kind: "not_pending" as const };
       if (
         attempt.nextPollAt > now ||
         (attempt.pollClaimExpiresAt && attempt.pollClaimExpiresAt > now)
@@ -547,7 +685,6 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           and(
             eq(bmwConnections.ownerId, ownerId),
             eq(bmwConnections.id, attempt.connectionId),
-            eq(bmwConnections.status, "authorization_pending"),
             eq(bmwConnections.providerMode, "personal"),
             eq(bmwConnections.stateVersion, attempt.expectedConnectionStateVersion)
           )
@@ -603,11 +740,19 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     return Boolean(row);
   }
 
+  /**
+   * The owner approved: replaces the connection's credentials in one step, whatever state it was
+   * in, and leaves it at `mapping_required` until a car is chosen. Only here does a connection that
+   * was working stop using its old tokens.
+   */
   async completeAuthorization(input: {
     ownerId: string;
     attemptId: string;
     claimToken: string;
     connectionId: string;
+    encryptedClientId: string;
+    encryptedStreamingUsername: string;
+    personalOwnerHash: string;
     externalAccountHash: string;
     encryptedAccessToken: string;
     encryptedIdToken: string;
@@ -651,6 +796,20 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .update(bmwConnections)
         .set({
           status: "mapping_required",
+          statusChangedAt: now,
+          stateVersion: sql`${bmwConnections.stateVersion} + 1`,
+          liveEnabled: true,
+          encryptedClientId: input.encryptedClientId,
+          encryptedStreamingUsername: input.encryptedStreamingUsername,
+          personalOwnerHash: input.personalOwnerHash,
+          streamStatus: "stopped",
+          leaseOwner: null,
+          leaseExpiresAt: null,
+          refreshClaimToken: null,
+          refreshClaimExpiresAt: null,
+          tokenRefreshFailingSince: null,
+          lastErrorCode: keepContainerMarker,
+          disconnectedAt: null,
           externalAccountHash: input.externalAccountHash,
           encryptedAccessToken: input.encryptedAccessToken,
           encryptedIdToken: input.encryptedIdToken,
@@ -666,12 +825,48 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           and(
             eq(bmwConnections.ownerId, input.ownerId),
             eq(bmwConnections.id, input.connectionId),
-            eq(bmwConnections.status, "authorization_pending"),
             eq(bmwConnections.stateVersion, attempt.expectedConnectionStateVersion)
           )
         )
-        .returning({ id: bmwConnections.id });
+        .returning({ stateVersion: bmwConnections.stateVersion });
       if (!connection) throw new Error("authorization_state_changed");
+      await tx
+        .update(bmwAuthorizationAttempts)
+        .set({ expectedConnectionStateVersion: connection.stateVersion })
+        .where(
+          and(
+            eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
+            eq(bmwAuthorizationAttempts.id, attempt.id)
+          )
+        );
+      await tx
+        .update(bmwAuthorizationAttempts)
+        .set({ status: "cancelled", ...CLEARED_ATTEMPT, updatedAt: now })
+        .where(
+          and(
+            eq(bmwAuthorizationAttempts.ownerId, input.ownerId),
+            eq(bmwAuthorizationAttempts.connectionId, input.connectionId),
+            ne(bmwAuthorizationAttempts.id, attempt.id),
+            inArray(bmwAuthorizationAttempts.status, ["pending", "authorized", "linking"])
+          )
+        );
+      await tx
+        .update(syncRuns)
+        .set({
+          status: "cancelled",
+          completedAt: now,
+          claimOwner: null,
+          claimToken: null,
+          claimExpiresAt: null,
+          errorCode: "authorization_replaced"
+        })
+        .where(
+          and(
+            eq(syncRuns.ownerId, input.ownerId),
+            eq(syncRuns.connectionId, input.connectionId),
+            inArray(syncRuns.status, ["requested", "running"])
+          )
+        );
       return true;
     });
   }
@@ -751,6 +946,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         )
         .limit(1);
       if (!vehicle?.vin || vehicle.vin.toUpperCase() !== normalizedVin) return [];
+      await refuseSecondVehicle(tx, input.ownerId, attempt.connectionId, input.vehicleId);
       return tx
         .update(bmwAuthorizationAttempts)
         .set({
@@ -934,6 +1130,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         existingLink.connectionId !== input.connectionId
       )
         return false;
+      await refuseSecondVehicle(tx, input.ownerId, input.connectionId, input.vehicleId);
       await tx
         .insert(bmwVehicleLinks)
         .values({
@@ -962,6 +1159,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .update(bmwConnections)
         .set({
           status: "ready",
+          statusChangedAt: now,
           stateVersion: sql`${bmwConnections.stateVersion} + 1`,
           lastErrorCode: null,
           updatedAt: now
@@ -1020,13 +1218,24 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     });
   }
 
+  /**
+   * The right to open the connection's live stream. Refused while another worker holds it, and
+   * (M12f) until 65 seconds have passed since the last stream connection ended, whichever worker
+   * process had it. A row from before M12f has no such time: then the start of this worker counts,
+   * because the previous one was stopped just before. A time further ahead than the gap itself can
+   * only come from a clock that was set back, so it is ignored.
+   */
   async acquireLease(input: {
     ownerId: string;
     connectionId: string;
     workerId: string;
     now: Date;
     durationMs: number;
+    minimumGapMs?: number;
+    workerStartedAt?: Date;
   }) {
+    const gapMs = input.minimumGapMs ?? STREAM_RECONNECT_GAP_MS;
+    const lastEndedAt = sql`coalesce(${bmwConnections.lastStreamDisconnectedAt}, case when ${bmwConnections.leaseGeneration} > 0 then ${input.workerStartedAt ?? null}::timestamptz end)`;
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
       return tx
@@ -1044,12 +1253,17 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(bmwConnections.providerMode, "personal"),
             eq(bmwConnections.status, "ready"),
             eq(bmwConnections.liveEnabled, true),
-            or(isNull(bmwConnections.leaseExpiresAt), lte(bmwConnections.leaseExpiresAt, input.now))
+            or(
+              isNull(bmwConnections.leaseExpiresAt),
+              lte(bmwConnections.leaseExpiresAt, input.now)
+            ),
+            sql`(${lastEndedAt} is null or ${lastEndedAt} not between ${new Date(input.now.getTime() - gapMs + 1)}::timestamptz and ${new Date(input.now.getTime() + gapMs)}::timestamptz)`
           )
         )
         .returning({
           generation: bmwConnections.leaseGeneration,
-          expiresAt: bmwConnections.leaseExpiresAt
+          expiresAt: bmwConnections.leaseExpiresAt,
+          lastStreamDisconnectedAt: bmwConnections.lastStreamDisconnectedAt
         });
     });
     return row ?? null;
@@ -1087,11 +1301,34 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     return Boolean(row);
   }
 
+  /**
+   * After every stream connection or attempt, also one that lost its lease or needs a new sign-in,
+   * so it isn't fenced. `updated_at` stays as it is: the row's state didn't change.
+   */
+  async recordStreamDisconnected(input: {
+    ownerId: string;
+    connectionId: string;
+    at: Date;
+  }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx
+        .update(bmwConnections)
+        .set({ lastStreamDisconnectedAt: input.at })
+        .where(
+          and(eq(bmwConnections.ownerId, input.ownerId), eq(bmwConnections.id, input.connectionId))
+        );
+    });
+  }
+
+  /** `streamStatus` is what stays shown: `backoff` while the same worker will connect again. */
   async releaseLease(input: {
     ownerId: string;
     connectionId: string;
     workerId: string;
     generation: number;
+    streamStatus?: "stopped" | "backoff";
+    errorCode?: string | null;
   }): Promise<boolean> {
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
@@ -1100,7 +1337,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
         .set({
           leaseOwner: null,
           leaseExpiresAt: null,
-          streamStatus: "stopped",
+          streamStatus: input.streamStatus ?? "stopped",
+          ...(input.errorCode === undefined ? {} : { lastErrorCode: input.errorCode }),
           updatedAt: new Date()
         })
         .where(
@@ -1150,12 +1388,9 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     ownerId: string,
     connectionId: string,
     now = new Date(),
-    limit = 50
+    limit = REST_REQUESTS_PER_DAY
   ): Promise<{ allowed: boolean; remaining: number; resetAt: Date }> {
-    const windowStartedAt = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-    );
-    const resetAt = new Date(windowStartedAt.getTime() + 24 * 60 * 60_000);
+    const { windowStartedAt, resetAt } = restBudgetWindow(now);
     const result = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
       await tx
@@ -1324,6 +1559,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     now: Date;
     streamFence?: { leaseOwner: string; leaseGeneration: number };
     syncFence?: { runId: string; claimToken: string };
+    /** The web's vehicle choice after a sign-in: a connection that isn't `ready` yet. */
+    mappingFence?: { stateVersion: number };
     refresh: (connection: typeof bmwConnections.$inferSelect) => Promise<{
       value: T;
       encryptedAccessToken: string;
@@ -1335,7 +1572,9 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
       write?: boolean;
     }>;
   }): Promise<T> {
-    if (!input.streamFence && !input.syncFence) throw new Error("refresh_fence_lost");
+    if (!input.streamFence && !input.syncFence && !input.mappingFence)
+      throw new Error("refresh_fence_lost");
+    const status = input.mappingFence ? "mapping_required" : "ready";
     const claimToken = randomUUID();
     const deadline = Date.now() + 10_000;
     let connection: typeof bmwConnections.$inferSelect | undefined;
@@ -1354,7 +1593,10 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
               eq(bmwConnections.ownerId, input.ownerId),
               eq(bmwConnections.id, input.connectionId),
               eq(bmwConnections.providerMode, "personal"),
-              eq(bmwConnections.status, "ready"),
+              eq(bmwConnections.status, status),
+              input.mappingFence
+                ? eq(bmwConnections.stateVersion, input.mappingFence.stateVersion)
+                : undefined,
               eq(bmwConnections.liveEnabled, true),
               or(
                 isNull(bmwConnections.refreshClaimToken),
@@ -1387,7 +1629,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
       if (
         !current ||
         current.providerMode !== "personal" ||
-        current.status !== "ready" ||
+        current.status !== status ||
+        (input.mappingFence && current.stateVersion !== input.mappingFence.stateVersion) ||
         !current.liveEnabled
       )
         throw new Error("refresh_scope_unavailable");
@@ -1436,7 +1679,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           encryptedIdToken: refreshed.encryptedIdToken,
           accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
           idTokenExpiresAt: refreshed.idTokenExpiresAt,
-          tokenVersion: connection.tokenVersion + 1
+          tokenVersion: connection.tokenVersion + 1,
+          tokenRefreshFailingSince: null
         });
         if (refreshed.encryptedRefreshToken)
           set.encryptedRefreshToken = refreshed.encryptedRefreshToken;
@@ -1454,7 +1698,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
               eq(bmwConnections.id, input.connectionId),
               eq(bmwConnections.stateVersion, connection.stateVersion),
               eq(bmwConnections.tokenVersion, connection.tokenVersion),
-              eq(bmwConnections.status, "ready"),
+              eq(bmwConnections.status, status),
               eq(bmwConnections.liveEnabled, true),
               eq(bmwConnections.refreshClaimToken, claimToken),
               sql`${bmwConnections.refreshClaimExpiresAt} > clock_timestamp()`,
@@ -1500,6 +1744,55 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     }
   }
 
+  /**
+   * A refresh failed without BMW refusing the token: remembers since when. The next successful
+   * refresh, a new sign-in or a disconnect clears it.
+   */
+  async recordRefreshFailure(input: {
+    ownerId: string;
+    connectionId: string;
+    expectedStateVersion: number;
+    expectedTokenVersion: number;
+    at: Date;
+  }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await tx
+        .update(bmwConnections)
+        .set({ tokenRefreshFailingSince: input.at })
+        .where(
+          and(
+            eq(bmwConnections.ownerId, input.ownerId),
+            eq(bmwConnections.id, input.connectionId),
+            eq(bmwConnections.stateVersion, input.expectedStateVersion),
+            eq(bmwConnections.tokenVersion, input.expectedTokenVersion),
+            isNull(bmwConnections.tokenRefreshFailingSince)
+          )
+        );
+    });
+  }
+
+  /** The stored credentials of every connection in use, for the data alarm's keyring check. */
+  async listStoredCredentials() {
+    return this.db
+      .select({
+        ownerId: bmwConnections.ownerId,
+        connectionId: bmwConnections.id,
+        streaming_username: bmwConnections.encryptedStreamingUsername,
+        access_token: bmwConnections.encryptedAccessToken,
+        id_token: bmwConnections.encryptedIdToken,
+        refresh_token: bmwConnections.encryptedRefreshToken
+      })
+      .from(bmwConnections)
+      .where(
+        and(
+          eq(bmwConnections.providerMode, "personal"),
+          eq(bmwConnections.liveEnabled, true),
+          eq(bmwConnections.status, "ready")
+        )
+      );
+  }
+
   async requireReauthorization(input: {
     ownerId: string;
     connectionId: string;
@@ -1508,8 +1801,11 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     expectedTokenVersion: number;
     streamFence?: { leaseOwner: string; leaseGeneration: number };
     syncFence?: { runId: string; claimToken: string };
+    mappingFence?: { stateVersion: number };
   }) {
-    if (!input.streamFence && !input.syncFence) throw new Error("reauthorization_fence_required");
+    if (!input.streamFence && !input.syncFence && !input.mappingFence)
+      throw new Error("reauthorization_fence_required");
+    const status = input.mappingFence ? "mapping_required" : "ready";
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
       const [connection] = await tx
@@ -1521,7 +1817,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(bmwConnections.id, input.connectionId),
             eq(bmwConnections.stateVersion, input.expectedStateVersion),
             eq(bmwConnections.tokenVersion, input.expectedTokenVersion),
-            eq(bmwConnections.status, "ready"),
+            eq(bmwConnections.status, status),
             eq(bmwConnections.liveEnabled, true),
             input.streamFence
               ? and(
@@ -1558,6 +1854,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           status: "reauthorization_required",
           streamStatus: "authorization_failed",
           lastErrorCode: input.errorCode,
+          statusChangedAt: new Date(),
+          tokenRefreshFailingSince: null,
           leaseOwner: null,
           leaseExpiresAt: null,
           updatedAt: new Date()
@@ -1568,7 +1866,7 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
             eq(bmwConnections.id, input.connectionId),
             eq(bmwConnections.stateVersion, input.expectedStateVersion),
             eq(bmwConnections.tokenVersion, input.expectedTokenVersion),
-            eq(bmwConnections.status, "ready"),
+            eq(bmwConnections.status, status),
             eq(bmwConnections.liveEnabled, true),
             input.streamFence
               ? and(
@@ -1605,29 +1903,33 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
   }
 
   async listReadyPersonalStreams(personalOwnerHash: string) {
-    return this.db
-      .select({
-        ownerId: bmwConnections.ownerId,
-        connectionId: bmwConnections.id,
-        vehicleId: bmwVehicleLinks.vehicleId
-      })
-      .from(bmwConnections)
-      .innerJoin(
-        bmwVehicleLinks,
-        and(
-          eq(bmwVehicleLinks.ownerId, bmwConnections.ownerId),
-          eq(bmwVehicleLinks.connectionId, bmwConnections.id),
-          eq(bmwVehicleLinks.enabled, true)
+    return (
+      this.db
+        .select({
+          ownerId: bmwConnections.ownerId,
+          connectionId: bmwConnections.id,
+          vehicleId: bmwVehicleLinks.vehicleId
+        })
+        .from(bmwConnections)
+        .innerJoin(
+          bmwVehicleLinks,
+          and(
+            eq(bmwVehicleLinks.ownerId, bmwConnections.ownerId),
+            eq(bmwVehicleLinks.connectionId, bmwConnections.id),
+            eq(bmwVehicleLinks.enabled, true)
+          )
         )
-      )
-      .where(
-        and(
-          eq(bmwConnections.providerMode, "personal"),
-          eq(bmwConnections.liveEnabled, true),
-          eq(bmwConnections.status, "ready"),
-          eq(bmwConnections.personalOwnerHash, personalOwnerHash)
+        .where(
+          and(
+            eq(bmwConnections.providerMode, "personal"),
+            eq(bmwConnections.liveEnabled, true),
+            eq(bmwConnections.status, "ready"),
+            eq(bmwConnections.personalOwnerHash, personalOwnerHash)
+          )
         )
-      );
+        // One car per connection (ADR-030). Older data could hold two: the first link is streamed.
+        .orderBy(asc(bmwVehicleLinks.createdAt), asc(bmwVehicleLinks.id))
+    );
   }
 
   async claimNextSync(claimOwner: string, now = new Date()) {
@@ -1790,6 +2092,8 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
     errorCode: string;
     nextAttemptAt: Date;
     claimToken: string;
+    /** `false`: BMW was never asked (a token refresh is pausing), so the attempt doesn't count. */
+    countAttempt?: boolean;
   }): Promise<boolean> {
     const [row] = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
@@ -1814,6 +2118,9 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
           completedAt: null,
           errorCode: input.errorCode,
           nextAttemptAt: input.nextAttemptAt,
+          ...(input.countAttempt === false
+            ? { attemptCount: sql`greatest(${syncRuns.attemptCount} - 1, 0)` }
+            : {}),
           claimOwner: null,
           claimToken: null,
           claimExpiresAt: null

@@ -258,3 +258,17 @@ Additive; changes no existing row, policy or grant. Reviewed on the pushed SHA b
 - **RLS** enabled and forced on the three reminder tables, with the owner policy. Web: SELECT, INSERT and UPDATE on preferences; SELECT on records and INSERT without `digest_id`; EXECUTE on `reminder_facts()`. Worker: EXECUTE on `claim_reminder_digest`, `record_reminder_digest`, `finish_reminder_digest` and `record_reminder_run` (`SECURITY DEFINER`, hardened as in `0019`), and INSERT on `development_emails`. PUBLIC: nothing.
 - **`delete_archived_vehicle`** also deletes the vehicle's reminder records.
 - Export: preferences yes (`data/reminder-preferences.json`); digests and records no.
+
+## Milestone 12f physical additions (migration `0024_m12f_bmw_reliability`)
+
+Additive; changes no existing row, policy or grant. Reviewed on the pushed SHA before the owner applies it to `mboard_dev` (production gets it from `scripts/deploy.sh`, after the deploy's backup). Design: ADR-030.
+
+- **`bmw_connections`** gets three nullable times. NULL means "not known", which is also what every existing row has:
+  - `last_stream_disconnected_at` — when the stream last closed; `acquireLease` keeps BMW's 65 seconds from it, also across restarts.
+  - `status_changed_at` — when the state last changed. `updated_at` can't tell, because it moves with every lease renewal. The reminder and the data alarm fall back to `updated_at` (for `ready`: `created_at`).
+  - `token_refresh_failing_since` — since when renewing the tokens has failed; NULL again after a success.
+- **`reminder_records.kind`** also accepts `bmw_sign_in_unfinished` and `bmw_sign_in_unfinished_followup`.
+- **`reminder_facts()`** is replaced by a version that also returns a connection in `authorization_pending` or `mapping_required` for more than an hour. Rights and grants are unchanged.
+- **`operations_status`** accepts the component `data_alarm`, with one row added. Its `failure_code` may hold up to six codes separated by commas.
+- **`data_alarm_facts(timestamptz)`** and **`record_data_alarm(timestamptz, text)`** — `SECURITY DEFINER`, hardened as in `0019`; EXECUTE for the worker roles only. The first returns states and times without an ID, owner, VIN or token.
+- No new table, so `delete_archived_vehicle` and the export stay as they are.

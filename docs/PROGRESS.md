@@ -1,6 +1,6 @@
 # Development progress
 
-Last status update: 2026-12-27. M0–M12d are merged (M12d through PR #24, `d19fe3b`, tagged `v0.15.0` and live); MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5. M12e — Backups, restore and deploy fixes is implemented on `feat/m12e-ops-fixes` (no migration) and awaits review. M12f to M12h, Track Days and M13 follow.
+Last status update: 2026-12-27. M0–M12d are merged (M12d through PR #24, `d19fe3b`, tagged `v0.15.0` and live); MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5. M12e — Backups, restore and deploy fixes is merged (PR #25, `58d9bb9`), tagged `v0.16.0` and live. M12f — BMW reliability and alarms is in progress on `feat/m12f-bmw-reliability` (migration `0024`). M12g, M12h, Track Days and M13 follow.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -27,9 +27,19 @@ Last status update: 2026-12-27. M0–M12d are merged (M12d through PR #24, `d19f
 - [x] 12b Two-factor sign-in (ADR-027) — merged through PR #22 (`5c52754`), tagged `v0.13.0`, live.
 - [x] 12c Polish, help and performance (the owner's iPhone sweep) — merged through PR #23 (`be661c5`), tagged `v0.14.0`, live.
 - [x] 12d Email reminders (ADR-028) — merged through PR #24 (`d19fe3b`), tagged `v0.15.0` and live.
-- [ ] 12e Backups, restore and deploy fixes (ADR-029) — implemented on `feat/m12e-ops-fixes`, pending review.
+- [x] 12e Backups, restore and deploy fixes (ADR-029) — merged through PR #25 (`58d9bb9`), tagged `v0.16.0` and live.
+- [ ] 12f BMW reliability and alarms (ADR-030, migration `0024`) — in progress on `feat/m12f-bmw-reliability`.
 - [ ] Track Days (separate milestone, after 12h).
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-27 / Milestone 12f — BMW reliability and alarms (branch `feat/m12f-bmw-reliability`)
+
+- Baseline checkpoint: `main` at `58d9bb9` (merge of PR #25, M12e, tag `v0.16.0`, live) with a clean tree; created `feat/m12f-bmw-reliability`. Scope: the owner's M12f prompt (decisions of 27 Dec 2026). **No code, test or script of this milestone may resolve or connect to a BMW host**; a network guard in the test setup enforces it.
+- Checked first: MQTT.js 5.16.1 puts the reason of a refused login in `error.code` and of a refused subscription in `error.packet.granted` (found with the real library against the local broker, not from its documentation); aedes has no MQTT 5, so the tests use a small in-process broker built on `mqtt-packet` (already in the lockfile through MQTT.js; dev-only).
+- Application checkpoint: token refresh with pauses, the stream session, message tolerance and the data alarm in `apps/worker/src` (`bmw-tokens.ts`, `bmw-stream.ts`, `data-alarm.ts`); `bmw-mqtt.ts`, `bmw-provider.ts` and `bmw-credentials.ts`; the lease with the 65 seconds, snapshots after an interruption, the sign-in and one car per connection in `bmw-repositories.ts`; `pool.on("error")` in both database clients; the sign-in routes with the new `/vehicles` step; the BMW card and the Health line in sentences; `HEALTHCHECKS_DATA_URL` in compose, template and generator; `mboard-ops telemetry-report`; migration `0024` (**not applied to `mboard_dev`**; the owner applies it after the review); ADR-030, runbook, help and reference docs.
+- Decisions made on the way, all in ADR-030: a snapshot after an interruption at most once an hour; the refresh pause in memory only; the data alarm needs two worker functions and one status row in `0024`, because only the worker can check the stored credentials and its role can't read the other states.
+- Verification checkpoint (2026-12-27, no dev server): `pnpm lint` (zero warnings), `pnpm typecheck`, `pnpm build` and `git diff --check` clean, `pnpm format:check` clean for every file of the repository; ShellCheck clean without SC2016; `pnpm test:unit` 99 files / 1,038 tests (M12e 93 / 940); on locally built images `ops-tests.sh` 41 checks, `production-smoke.sh` 103 checks (M12e 95), `rollback-smoke.sh` 15 checks (from the published `v0.16.0` images to this tree with `0024` and back). `pnpm test:integration` 23 files / 324 tests (M12e 21 / 291) with every upgrade check, now also 0023 → 0024 with a live connection that stays unchanged; `pnpm test:e2e` against the production build with the installed Chrome: 242 passed, 11 skipped by project or opt-in, 3.8 min. No test, build or script contacted BMW, production, Backblaze, Healthchecks or Resend.
+- Corrected on the way: a new integration test left requested syncs in the shared queue and broke eleven others (it now removes its own); the route tests compared the database's clock with the PC's and gave every synthetic owner the same BMW account, which the database refuses; the smoke test made its stand-in's certificate on the PC, which fails in Git Bash on Windows (now in the tools container); an existing E2E check looked for the old card title.
 
 ## Session log — 2026-12-27 / Milestone 12e — Backups, restore and deploy fixes (branch `feat/m12e-ops-fixes`)
 

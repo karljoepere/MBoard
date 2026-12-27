@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
+import { z } from "zod";
 
 import migrationJournal from "../migrations/meta/_journal.json";
 import type { MBoardDatabase } from "./client";
@@ -28,7 +29,10 @@ export type RemindersStatus = {
   /** Emails sent on the day of the last run. */
   emailsSent: number | null;
 };
+/** The worker's hourly data alarm (M12f); several codes when several conditions hold. */
+export type DataAlarmStatus = { lastCheckedAt: Date | null; failureCodes: string[] };
 export type OperationsStatus = {
+  dataAlarm: DataAlarmStatus;
   worker: WorkerStatus;
   backup: BackupStatus;
   reminders: RemindersStatus;
@@ -46,7 +50,12 @@ export class OperationsStatusRepository {
     const worker = rows.find((row) => row.component === "worker");
     const backup = rows.find((row) => row.component === "backup");
     const reminders = rows.find((row) => row.component === "reminders");
+    const dataAlarm = rows.find((row) => row.component === "data_alarm");
     return {
+      dataAlarm: {
+        lastCheckedAt: dataAlarm?.lastSeenAt ?? null,
+        failureCodes: dataAlarm?.failureCode?.split(",") ?? []
+      },
       worker: { lastSeenAt: worker?.lastSeenAt ?? null, version: worker?.version ?? null },
       backup: {
         lastSuccessAt: backup?.lastSuccessAt ?? null,
@@ -68,6 +77,46 @@ export class OperationsStatusRepository {
   async recordWorkerHeartbeat(version: string): Promise<void> {
     const bounded = WORKER_VERSION_PATTERN.test(version) ? version : null;
     await this.db.execute(sql`select public.record_worker_heartbeat(${bounded})`);
+  }
+}
+
+const dataAlarmFactsSchema = z.object({
+  connections: z.array(
+    z.object({
+      status: z.enum([
+        "ready",
+        "reauthorization_required",
+        "authorization_pending",
+        "mapping_required"
+      ]),
+      since: z.coerce.date(),
+      lastDataAt: z.coerce.date().nullable(),
+      refreshFailingSince: z.coerce.date().nullable()
+    })
+  ),
+  remindersFailed: z.boolean()
+});
+
+/** States and times of every personal BMW connection, without anything that names it. */
+export type DataAlarmFacts = z.infer<typeof dataAlarmFactsSchema>;
+
+/** The worker's data alarm, through the two functions of migration 0024 only. */
+export class DataAlarmRepository {
+  constructor(private readonly db: MBoardDatabase) {}
+
+  async facts(now: Date): Promise<DataAlarmFacts> {
+    const result = await this.db.execute<{ facts: unknown }>(
+      sql`select public.data_alarm_facts(${now.toISOString()}::timestamptz) as facts`
+    );
+    return dataAlarmFactsSchema.parse(result.rows[0]?.facts);
+  }
+
+  async record(now: Date, failureCodes: readonly string[]): Promise<void> {
+    await this.db.execute(
+      sql`select public.record_data_alarm(
+            ${now.toISOString()}::timestamptz, ${failureCodes.length > 0 ? failureCodes.join(",") : null}::text
+          )`
+    );
   }
 }
 

@@ -68,6 +68,14 @@ export class OverviewReadRepository implements OverviewReadPort {
         linkUpdatedAt: bmwVehicleLinks.updatedAt,
         connectionStatus: bmwConnections.status,
         streamStatus: bmwConnections.streamStatus,
+        // The worker streams the connection's first link only (one car per connection, ADR-030).
+        streamed: sql<boolean>`not exists (
+          select 1 from bmw_vehicle_links as earlier
+          where earlier.owner_id = ${bmwVehicleLinks.ownerId}
+            and earlier.connection_id = ${bmwVehicleLinks.connectionId}
+            and earlier.enabled
+            and (earlier.created_at, earlier.id) < (${bmwVehicleLinks.createdAt}, ${bmwVehicleLinks.id})
+        )`,
         leaseActive: sql<boolean>`coalesce(${bmwConnections.leaseExpiresAt} > now(), false)`,
         disconnectedAt: bmwConnections.disconnectedAt
       })
@@ -107,6 +115,7 @@ export class OverviewReadRepository implements OverviewReadPort {
       connectionStatus: row.connectionStatus,
       streamStatus: row.streamStatus,
       leaseActive: row.leaseActive === true,
+      streamed: row.streamed === true,
       lastDataReceivedAt: received?.at ?? null,
       historicalSince
     };

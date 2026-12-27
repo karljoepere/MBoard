@@ -13,8 +13,9 @@
 #   step, no secret in any log), a restore drill with two-factor on, and reset-two-factor.
 #   M12e: the containers' limits, the real backup scheduler (also on a day when the clocks change),
 #   the disaster restore's summary, its refusals (failed safety dump, empty or newer snapshot) and
-#   its sign-out, and the off-server copy. Deploy and rollback: rollback-smoke.sh; the ops script's
-#   own rules: ops-tests.sh.
+#   its sign-out, and the off-server copy. M12f: the data alarm without and with its Healthchecks
+#   URL (a stub inside the stack), and its failure for a connection that receives nothing.
+#   Deploy and rollback: rollback-smoke.sh; the ops script's own rules: ops-tests.sh.
 #
 #   infra/smoke/production-smoke.sh            # uses images tagged local-smoke
 #   MBOARD_SMOKE_VERSION=ci-123 infra/smoke/production-smoke.sh
@@ -32,6 +33,7 @@ readonly PROJECT=mboard-smoke
 readonly NETWORK=mboard_smoke_internal
 readonly TOOLS=ghcr.io/karljoepere/mboard-tools:$VERSION
 readonly ORIGIN=https://localhost:8443
+readonly PING=mboard-smoke-ping
 WORK=$(mktemp -d)
 ENV_FILE=$WORK/smoke.env
 if command -v cygpath >/dev/null; then ENV_FILE=$(cygpath -m "$ENV_FILE"); fi
@@ -56,6 +58,7 @@ same_counts() {
 
 cleanup() {
   local code=$?
+  docker rm -f "$PING" >/dev/null 2>&1 || true
   if ((code != 0 || failures != 0)) && [[ ${MBOARD_SMOKE_KEEP_LOGS:-} != "" ]]; then
     compose logs --no-color >"$MBOARD_SMOKE_KEEP_LOGS" 2>&1 || true
   fi
@@ -89,6 +92,7 @@ if grep -q 'mboard_production_\|mboard_postgres_data' <<<"$(compose config)"; th
 fi
 
 section "Start the stack"
+docker rm -f "$PING" >/dev/null 2>&1 || true
 compose --profile tools down --volumes --remove-orphans >/dev/null 2>&1 || true
 compose up -d --wait postgres
 compose run --rm migrate | tail -n 1
@@ -312,6 +316,53 @@ compose start worker >/dev/null
 compose logs --no-color worker >"$WORK/worker.log" 2>&1
 check "no worker log line has an address, the API key or a reminder's text" \
   bash -c "! grep -q -e 'example.invalid' -e 're_smoke' -e 'Smoke reminder' \"\$0\"" "$WORK/worker.log"
+
+section "Data alarm"
+# So far without HEALTHCHECKS_DATA_URL: the worker runs and checks, and pings nothing.
+check "without its URL the worker starts and still checks (data_alarm_ok)" \
+  grep -q '"event":"data_alarm_ok"' "$WORK/worker.log"
+# A stand-in for Healthchecks inside the stack: HTTPS with its own certificate, which only the
+# smoke worker trusts. It prints the method and path of each request.
+docker run --rm -u 0 -v mboard_smoke_ping:/smoke-ping -w /smoke-ping --entrypoint bash "$TOOLS" -ec '
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=data-ping" \
+    -addext "subjectAltName=DNS:data-ping" -keyout key.pem -out cert.pem 2>/dev/null
+  cat key.pem cert.pem >both.pem
+  chmod 644 cert.pem both.pem'
+docker run -d --name "$PING" --network "$NETWORK" --network-alias data-ping \
+  -v mboard_smoke_ping:/smoke-ping:ro --entrypoint node "$TOOLS" -e '
+    const pem = require("node:fs").readFileSync("/smoke-ping/both.pem");
+    require("node:https").createServer({ key: pem, cert: pem }, (request, response) => {
+      console.log(request.method, request.url);
+      response.end("OK");
+    }).listen(8443);' >/dev/null
+pinged() { docker logs "$PING" 2>&1; }
+wait_ping() {
+  for _ in $(seq 30); do if grep -qxF "$1" <<<"$(pinged)"; then return 0; fi; sleep 1; done
+  return 1
+}
+echo "HEALTHCHECKS_DATA_URL=https://data-ping:8443/smoke-check" >>"$ENV_FILE"
+compose up -d worker >/dev/null 2>&1
+check "with its URL it reports success right after the start" wait_ping "GET /smoke-check"
+check "and no failure" bash -c '! grep -q fail <<<"$0"' "$(pinged)"
+# A live connection whose last data is two days old. Personal BMW mode is off in this stack and the
+# rows hold no credentials, so nothing tries to reach BMW.
+connection=$(sql "insert into bmw_connections (owner_id, provider_mode, status, live_enabled, status_changed_at, last_successful_sync_at) values ('$owner', 'personal', 'ready', true, now() - interval '9 days', now() - interval '2 days') returning id")
+sql "insert into bmw_vehicle_links (owner_id, vehicle_id, provider_mode, connection_id, external_vin, container_id, enabled, verified_at) values ('$owner', '$vehicle', 'personal', '$connection', 'WBADUMMY000000001', 'smoke', true, now())" >/dev/null
+compose restart worker >/dev/null 2>&1
+check "a connection without data for two days is reported as a failure" wait_ping "GET /smoke-check/fail"
+check "Administration's status holds the reason" \
+  test "$(sql "select failure_code from operations_status where component = 'data_alarm'")" = bmw_no_data
+compose logs --no-color worker >"$WORK/worker.log" 2>&1
+check "the worker logs the reason as a fixed code" \
+  grep -q '"event":"data_alarm_failing","errorCode":"bmw_no_data"' "$WORK/worker.log"
+check "without the owner, the car, the VIN or the ping address" \
+  bash -c '! grep -q -e "$1" -e "$2" -e "$3" -e WBADUMMY -e smoke-check "$0"' "$WORK/worker.log" "$owner" "$vehicle" "$connection"
+check "the telemetry report prints counts only" \
+  grep -q "^telemetry_samples: 0 rows" <<<"$(compose run --rm tools telemetry-report 2>/dev/null)"
+sql "delete from bmw_vehicle_links; delete from bmw_connections" >/dev/null
+sed -i '/^HEALTHCHECKS_DATA_URL=/d' "$ENV_FILE"
+compose up -d --wait worker >/dev/null 2>&1
+docker rm -f "$PING" >/dev/null
 
 section "Backup and restore drill"
 compose run --rm tools init-repository | tail -n 1

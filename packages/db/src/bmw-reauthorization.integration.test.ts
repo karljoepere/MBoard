@@ -10,6 +10,8 @@ import {
   type CredentialKeyring
 } from "../../integrations/src/credential-crypto";
 
+import { linkVehicle, signIn } from "../test/bmw-sign-in";
+
 import { BmwConnectionRepository, TelemetryRepository } from "./bmw-repositories";
 import { createDatabase } from "./client";
 import { readDatabaseEnvironment } from "./config";
@@ -65,95 +67,17 @@ const ownerGateHash = (value: string) =>
 /** The authorize → poll → link sequence of the routes, with synthetic provider results. */
 async function authorize(ring: CredentialKeyring, label: string): Promise<string> {
   const connectionId = (await connections.getPersonalConnectionId(ownerId)) ?? randomUUID();
-  const context = { ownerId, connectionId };
-  const connection = await connections.createPersonalConnection({
+  const attemptId = await signIn(connections, {
+    ownerId,
+    vehicleId,
     connectionId,
-    ownerId,
-    vehicleId,
-    encryptedClientId: encryptCredential(
-      `client-${label}`,
-      { ...context, kind: "client_id" },
-      ring
-    ),
-    encryptedStreamingUsername: encryptCredential(
-      `stream-${label}`,
-      { ...context, kind: "streaming_username" },
-      ring
-    ),
-    personalOwnerHash: ownerGateHash(email)
+    personalOwnerHash: ownerGateHash(email),
+    externalAccountHash: `synthetic-account-${ownerId}`,
+    encrypt: (kind) => encryptCredential(`${kind}-${label}`, { ownerId, connectionId, kind }, ring)
   });
-  if (!connection) throw new Error("connection_not_created");
-  const attemptId = randomUUID();
-  expect(
-    await connections.saveAuthorizationAttempt({
-      id: attemptId,
-      ownerId,
-      connectionId,
-      vehicleId,
-      encryptedDeviceCode: encryptCredential(
-        `device-${label}`,
-        { ...context, kind: "device_code" },
-        ring
-      ),
-      encryptedCodeVerifier: encryptCredential(
-        `verifier-${label}`,
-        { ...context, kind: "code_verifier" },
-        ring
-      ),
-      encryptedUserCode: encryptCredential(
-        `user-${label}`,
-        { ...context, kind: "user_code" },
-        ring
-      ),
-      verificationUri: "https://customer.bmwgroup.com/device",
-      pollIntervalSeconds: 5,
-      expiresAt: new Date(Date.now() + 20 * 60_000),
-      expectedStateVersion: connection.stateVersion
-    })
-  ).toMatchObject({ id: attemptId, status: "pending" });
-  const poll = await connections.claimAuthorizationPoll(ownerId, attemptId, new Date());
-  if (poll.kind !== "claimed") throw new Error("poll_not_claimed");
-  expect(
-    await connections.completeAuthorization({
-      ownerId,
-      attemptId,
-      claimToken: poll.claimToken,
-      connectionId,
-      externalAccountHash: `synthetic-account-${ownerId}`,
-      encryptedAccessToken: encryptCredential(
-        `access-${label}`,
-        { ...context, kind: "access_token" },
-        ring
-      ),
-      encryptedIdToken: encryptCredential(`id-${label}`, { ...context, kind: "id_token" }, ring),
-      encryptedRefreshToken: encryptCredential(
-        `refresh-${label}`,
-        { ...context, kind: "refresh_token" },
-        ring
-      ),
-      accessTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-      idTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-      refreshTokenExpiresAt: new Date(Date.now() + 14 * 24 * 60 * 60_000)
-    })
-  ).toBe(true);
-  const claim = await connections.claimAuthorizationLink({
-    ownerId,
-    attemptId,
-    vehicleId,
-    externalVin: vin
-  });
-  if (!claim) throw new Error("link_not_claimed");
-  expect(
-    await connections.linkVerifiedVehicle({
-      ownerId,
-      attemptId,
-      claimToken: claim.claimToken,
-      connectionId,
-      vehicleId,
-      externalVin: vin,
-      containerId: "synthetic-container"
-    })
-  ).toBe(true);
+  expect(await linkVehicle(connections, { ownerId, vehicleId, connectionId, attemptId, vin })).toBe(
+    true
+  );
   return connectionId;
 }
 
@@ -265,11 +189,11 @@ describe("BMW re-authorization after the data move (M12a)", () => {
     expect(ready).toMatchObject({ status: "ready", liveEnabled: true });
     const context = { ownerId, connectionId };
     for (const [column, kind, plaintext] of [
-      [ready!.encryptedClientId, "client_id", "client-production"],
-      [ready!.encryptedStreamingUsername, "streaming_username", "stream-production"],
-      [ready!.encryptedAccessToken, "access_token", "access-production"],
-      [ready!.encryptedIdToken, "id_token", "id-production"],
-      [ready!.encryptedRefreshToken, "refresh_token", "refresh-production"]
+      [ready!.encryptedClientId, "client_id", "client_id-production"],
+      [ready!.encryptedStreamingUsername, "streaming_username", "streaming_username-production"],
+      [ready!.encryptedAccessToken, "access_token", "access_token-production"],
+      [ready!.encryptedIdToken, "id_token", "id_token-production"],
+      [ready!.encryptedRefreshToken, "refresh_token", "refresh_token-production"]
     ] as const)
       expect(decryptCredential(column!, { ...context, kind }, productionKeyring)).toBe(plaintext);
     // No attempt keeps development ciphertext that anything would try to read.

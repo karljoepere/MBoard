@@ -132,6 +132,7 @@ try {
   await verifyMilestone12aUpgrade();
   await verifyMilestone12bUpgrade();
   await verifyMilestone12dUpgrade();
+  await verifyMilestone12fUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -2073,7 +2074,7 @@ async function verifyMilestone12bUpgrade(): Promise<void> {
 }
 
 /**
- * Milestone 12d upgrade (0022 → current): every existing row, policy and grant stays; the three
+ * Milestone 12d upgrade (0022 → 0023): every existing row, policy and grant stays; the three
  * reminder tables arrive empty with forced RLS, so everybody's reminders start switched on; the
  * worker gets its functions and nothing else.
  */
@@ -2144,9 +2145,21 @@ async function verifyMilestone12dUpgrade(): Promise<void> {
     const rowsBefore = await pool.query<{ snapshot: string }>(rowsQuery, [vehicleId]);
     const structureBefore = await pool.query<{ snapshot: string }>(structureQuery);
 
+    const through0023 = (
+      JSON.parse(await readFile(join(migrations, "meta", "_journal.json"), "utf8")) as {
+        entries: Array<{ idx: number; tag: string; when: number }>;
+      }
+    ).entries.filter(({ idx }) => idx <= 23);
+    for (const { idx, tag } of through0023)
+      if (idx === 23)
+        await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(
+      join(priorHistory, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: through0023 })
+    );
     const current = createDatabase(connectionString as string);
     try {
-      await migrate(current.db, { migrationsFolder: migrations });
+      await migrate(current.db, { migrationsFolder: priorHistory });
     } finally {
       await current.pool.end();
     }
@@ -2202,6 +2215,171 @@ async function verifyMilestone12dUpgrade(): Promise<void> {
         throw new Error(`Unexpected reminder grants for ${grantee}: ${granted}`);
     process.stdout.write(
       "Verified guarded 0022 to 0023 upgrade: rows, grants and policies preserved; reminder tables empty with forced RLS.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 12f upgrade (0023 → current): a live BMW connection keeps its state, tokens, lease and
+ * every other value, down to `updated_at`; all other rows, policies and grants stay; the reminder
+ * function keeps its grants; the worker gets the two data-alarm functions and nothing else.
+ */
+async function verifyMilestone12fUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0023-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 23);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const live = { ownerId: randomUUID(), vehicleId: randomUUID(), connectionId: randomUUID() };
+    const stale = { ownerId: randomUUID(), vehicleId: randomUUID(), connectionId: randomUUID() };
+    for (const [{ ownerId, vehicleId }, name] of [
+      [live, "live"],
+      [stale, "stale"]
+    ] as const) {
+      await pool.query(
+        "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0023 User', $2, true, true)",
+        [ownerId, `upgrade-0023-${name}@example.invalid`]
+      );
+      await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+      await pool.query(
+        "insert into vehicles (id, owner_id, model, vin) values ($1, $2, 'Synthetic 0023 Model', 'WBADUMMY000000023')",
+        [vehicleId, ownerId]
+      );
+    }
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [live.ownerId]);
+    await pool.query(
+      `insert into bmw_connections (id, owner_id, provider_mode, status, live_enabled, personal_owner_hash,
+         encrypted_client_id, encrypted_streaming_username, external_account_hash,
+         encrypted_access_token, encrypted_id_token, encrypted_refresh_token,
+         access_token_expires_at, id_token_expires_at, refresh_token_expires_at,
+         token_version, state_version, lease_owner, lease_expires_at, lease_generation,
+         stream_status, last_successful_sync_at, last_measurement_at, updated_at)
+       values ($1, $2, 'personal', 'ready', true, 'synthetic-gate',
+         'synthetic-client', 'synthetic-stream', 'synthetic-account',
+         'synthetic-access', 'synthetic-id', 'synthetic-refresh',
+         now() + interval '30 minutes', now() + interval '30 minutes', now() + interval '10 days',
+         42, 3, 'synthetic-worker', now() + interval '60 seconds', 17,
+         'subscribed', now() - interval '2 hours', now() - interval '3 hours', now() - interval '5 seconds')`,
+      [live.connectionId, live.ownerId]
+    );
+    await pool.query(
+      `insert into bmw_vehicle_links (owner_id, vehicle_id, provider_mode, connection_id, external_vin, container_id, enabled, verified_at)
+       values ($1, $2, 'personal', $3, 'WBADUMMY000000023', 'synthetic-container', true, now())`,
+      [live.ownerId, live.vehicleId, live.connectionId]
+    );
+    await pool.query(
+      "insert into reminder_records (owner_id, vehicle_id, kind, subject_id, cycle_key, recorded_on) values ($1, $2, 'bmw_reauthorization', $3, 'synthetic', '2026-12-20')",
+      [live.ownerId, live.vehicleId, live.connectionId]
+    );
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [stale.ownerId]);
+    await pool.query(
+      `insert into bmw_connections (id, owner_id, provider_mode, status, live_enabled, updated_at)
+       values ($1, $2, 'personal', 'authorization_pending', true, now() - interval '30 hours')`,
+      [stale.connectionId, stale.ownerId]
+    );
+    await pool.query(
+      `insert into bmw_authorization_attempts (owner_id, connection_id, intended_vehicle_id, status, verification_uri, poll_interval_seconds, next_poll_at, expected_connection_state_version, expires_at)
+       values ($1, $2, $3, 'expired', 'https://customer.bmwgroup.com/device', 5, now() - interval '30 hours', 0, now() - interval '29 hours')`,
+      [stale.ownerId, stale.connectionId, stale.vehicleId]
+    );
+    await pool.query(
+      "update operations_status set last_success_at = '2026-12-26T01:10:00Z', backup_bytes = 42 where component = 'backup'"
+    );
+
+    const newColumns =
+      "'last_stream_disconnected_at', 'status_changed_at', 'token_refresh_failing_since'";
+    const rowsQuery = `select concat_ws('|',
+         (select string_agg(row(u.*)::text, ',' order by u.id) from users u),
+         (select string_agg((to_jsonb(c) - array[${newColumns}])::text, ',' order by c.id) from bmw_connections c),
+         (select string_agg(row(l.*)::text, ',' order by l.id) from bmw_vehicle_links l),
+         (select string_agg(row(a.*)::text, ',' order by a.id) from bmw_authorization_attempts a),
+         (select string_agg(to_jsonb(r)::text, ',' order by to_jsonb(r)::text) from reminder_records r),
+         (select string_agg(row(o.*)::text, ',' order by o.component) from operations_status o where o.component <> 'data_alarm')
+       ) as snapshot`;
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public'
+              and not (table_name = 'bmw_connections' and column_name in (${newColumns}))),
+         (select string_agg(concat_ws(':', tablename, policyname, qual, with_check), ',' order by tablename, policyname)
+            from pg_policies where schemaname = 'public'),
+         (select string_agg(concat_ws(':', p.proname, p.prosecdef, p.proacl::text), ',' order by p.proname)
+            from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname not like '%data_alarm%')
+       ) as snapshot`;
+    // Every owner's rows: this connection belongs to a superuser of the throwaway test database.
+    const snapshot = async (query: string) => {
+      const result = await pool.query<{ snapshot: string }>(query);
+      if (!result.rows[0]?.snapshot) throw new Error("The upgrade check read nothing.");
+      return result.rows[0].snapshot;
+    };
+    const rowsBefore = await snapshot(rowsQuery);
+    const structureBefore = await snapshot(structureQuery);
+    for (const expected of ["synthetic-refresh", "synthetic-worker", "bmw_reauthorization"])
+      if (!rowsBefore.includes(expected))
+        throw new Error("The upgrade check doesn't see the rows it compares.");
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    if ((await snapshot(rowsQuery)) !== rowsBefore)
+      throw new Error("The BMW reliability upgrade did not preserve the existing rows.");
+    if ((await snapshot(structureQuery)) !== structureBefore)
+      throw new Error("The BMW reliability upgrade must not change another table or grant.");
+
+    const added = await pool.query<{ filled: number; component: number }>(
+      `select (select count(*)::int from bmw_connections where last_stream_disconnected_at is not null
+                 or status_changed_at is not null or token_refresh_failing_since is not null) as filled,
+              (select count(*)::int from operations_status where component = 'data_alarm' and last_seen_at is null) as component`
+    );
+    if (added.rows[0]?.filled !== 0 || added.rows[0].component !== 1)
+      throw new Error("The new columns must start empty, with one data-alarm row.");
+
+    // A sign-in left unfinished before the upgrade is reminded about, by its last change.
+    const facts = await pool.query<{
+      facts: { vehicles: Array<{ id: string; bmw: { id: string; status: string } | null }> };
+    }>("select reminder_facts() as facts");
+    const [vehicle] = facts.rows[0]?.facts.vehicles ?? [];
+    if (vehicle?.id !== stale.vehicleId || vehicle.bmw?.status !== "authorization_pending")
+      throw new Error("An unfinished sign-in from before the upgrade isn't found.");
+
+    const grants = await pool.query<{ role: string; allowed: boolean }>(
+      `select r.rolname as role,
+              bool_or(has_function_privilege(r.rolname, p.oid, 'EXECUTE')) as allowed
+         from pg_roles r cross join pg_proc p
+        where r.rolname in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker')
+          and p.pronamespace = 'public'::regnamespace and p.proname in ('data_alarm_facts', 'record_data_alarm')
+        group by r.rolname`
+    );
+    if (!grants.rows.some(({ role }) => role.endsWith("_worker")))
+      throw new Error("The worker role is missing in the test database.");
+    for (const { role, allowed } of grants.rows)
+      if (allowed !== role.endsWith("_worker"))
+        throw new Error(`Unexpected data-alarm grant for ${role}.`);
+    process.stdout.write(
+      "Verified guarded 0023 to 0024 upgrade: a live BMW connection unchanged; rows, grants and policies preserved.\n"
     );
   } finally {
     await pool.end();

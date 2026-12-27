@@ -1,7 +1,6 @@
 export type BmwApiError = { code?: string; message?: string } | undefined;
 
+/** The API's own sentence; the code stays in the response and the server log (M12f). */
 export function bmwActionErrorText(error: BmwApiError): string {
-  const message = error?.message?.trim() || "The BMW action could not be completed.";
-  const code = error?.code?.trim();
-  return code ? `${message} (${code})` : message;
+  return error?.message?.trim() || "The BMW action could not be completed.";
 }

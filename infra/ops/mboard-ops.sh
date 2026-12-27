@@ -14,6 +14,8 @@
 #                                          the source with a read-only key; --first starts a new copy
 #   mboard-ops storage-verify              compare the file rows with the storage volume
 #   mboard-ops counts                      rows per table and the latest migration
+#   mboard-ops telemetry-report            BMW values stored per day (last 30 days) and the size of
+#                                          their table; reads only
 #   mboard-ops restore-drill [--tag daily|transfer] [--snapshot ID] [--cleanup]
 #                                          restore into a NEW database and directory, compare, report
 #   mboard-ops drill-cleanup <database>    drop a drill database (mboard_drill_* only)
@@ -461,6 +463,8 @@ cmd_reset_two_factor() {
 }
 cmd_counts() { pg_env; ops_on "$DB_NAME" counts; }
 
+cmd_telemetry_report() { pg_env; ops_on "$DB_NAME" telemetry-report; }
+
 parse_restore_options() {
   TAG=daily SNAPSHOT="" CLEANUP=no UNREADABLE=no
   while (($#)); do
@@ -669,6 +673,7 @@ main() {
     offsite-copy) cmd_offsite_copy "$@" ;;
     storage-verify) cmd_storage_verify ;;
     counts) cmd_counts ;;
+    telemetry-report) cmd_telemetry_report ;;
     restore-drill) cmd_restore_drill "$@" ;;
     drill-cleanup) cmd_drill_cleanup "$@" ;;
     transfer-export) cmd_transfer_export ;;

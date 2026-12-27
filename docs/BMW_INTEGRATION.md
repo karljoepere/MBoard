@@ -99,3 +99,34 @@ Personal BMW mode is owner-only, local development or the owner's production ser
 - **After the data move** the owner's local copy never connects to BMW again (`docs/DEPLOYMENT.md` step 15). The transferred connection is disconnected; production has its own keyring (the development keyring is never copied). Reconnecting from production Settings is a separate, explicit owner action (step 16).
 - **Re-authorization across keyrings needs no SQL.** `packages/db/src/bmw-reauthorization.integration.test.ts` (synthetic owner, mock transport) authorizes, links and ingests a snapshot under a development keyring, disconnects, then authorizes the same link under a production keyring with the same version number and new key bytes: the old ciphertext no longer decrypts, all five credential columns decrypt with the new keyring, the authorization attempts keep no encrypted codes, the stream is ready for the owner-gate hash of the same email, the link is enabled and the telemetry and odometer history are unchanged.
 - **Friends (M13, recorded only):** the owner decided on 14 Dec 2026 not to ask BMW for permission and accepts the risk; per-user client IDs, BMW enabled per person and a one-step disable. Until M13 hosted friend connections remain prohibited (AGENTS.md).
+
+## Failure handling (Milestone 12f, ADR-030)
+
+Where this section and an older one differ, this one applies.
+
+**Token refresh** (`apps/worker/src/bmw-tokens.ts`). Tokens are renewed 10 minutes before they end.
+
+| What BMW's token endpoint does | Connection | Next |
+| --- | --- | --- |
+| Answers with new tokens | `ready` | Stored in one step (compare-and-swap on the token version); planned reconnect of the stream |
+| `invalid_grant`, `400`, `401` | `reauthorization_required`, code `invalid_grant` | The owner signs in again |
+| Answers for another account | `reauthorization_required`, code `account_mismatch` | The owner signs in again |
+| Doesn't answer, `429`, `5xx`, unreadable answer | stays `ready`, code `token_refresh_failing`, `token_refresh_failing_since` set | The stored tokens stay; tried again after 1, 2, 5, 10, then every 15 minutes, or later if `Retry-After` says so (one day at most) |
+
+While renewing fails, the stream runs on until its token ends, and syncs wait without using up their attempts. Two refreshes of one connection at the same time are not an error: the second looks again after a minute.
+
+**A lost answer.** BMW's refresh token works once. If BMW used it up and the answer never arrived, the next try gets `invalid_grant` and the connection ends in `reauthorization_required`. MBoard can't see this earlier, so an outage can still cost a new sign-in, but only in this case.
+
+**Stream** (`apps/worker/src/bmw-stream.ts`). MQTT.js 5 puts the reason of a refused login in `error.code`, and of a refused subscription only in `error.packet.granted`. After a refusal the worker renews the tokens and tries once more; refused again, the connection becomes `reauthorization_required` with `stream_login_refused` or `stream_subscription_refused` and reconnecting stops. Other failures reconnect after at least 65 seconds, with longer pauses while they repeat. A planned reconnect, a received message or a connection of 10 minutes starts the count over. The 65 seconds also hold across a restart or a deploy (`last_stream_disconnected_at`).
+
+**Messages.** One without a supported key is skipped. A malformed entry is set aside and the rest is stored. The worker logs the sums at most hourly (`mqtt_messages_skipped`), never a key or a value. A message for another VIN or topic ends the session. The packet size is limited in the connect options.
+
+**Snapshot after an interruption.** After an unplanned end, or a gap of more than 3 minutes, a snapshot is requested, at most one an hour (24 a day, inside BMW's 50 requests). A snapshot that is already waiting isn't requested twice.
+
+**Request limit.** "Sync now" with the 50 requests used up is accepted and runs after the next midnight UTC: 02:00 in Tallinn, 03:00 in summer. The page says so.
+
+**Signing in.** The device code is requested before anything changes. The working connection keeps its state and tokens until the new ones are stored. The list of cars is loaded afterwards and can be loaded again without a new sign-in. An unanswered request while waiting for the approval counts as "still pending".
+
+**One car per connection.** Linking a second car is refused (`409 bmw_connection_in_use`). To use the connection for another car, disconnect first. Each invited friend will have their own BMW account and connection (M13).
+
+**No test contacts BMW.** `docs/TESTING.md`, "Milestone 12f", describes the guard. How BMW itself behaves in these cases is not verified.

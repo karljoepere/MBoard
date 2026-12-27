@@ -125,10 +125,13 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     title: "BMW connection",
     blocks: [
       p(
-        "“Last data received” on the Overview is when new values last arrived, through the live updates after a drive or a full sync. “Last full sync” in Settings › BMW CarData is the last complete snapshot MBoard asked BMW for."
+        "“Last data received” on the Overview is when new values last arrived, after a drive or a full sync. “Last full sync” in Settings › BMW CarData is the last snapshot from BMW. Each BMW connection holds one car."
       ),
       p(
-        "Sync now asks for a full snapshot. BMW allows 50 requests a day, counted again from midnight UTC, so use it sparingly; live updates arrive by themselves. If the connection says to sign in to BMW again, start the authorization in Settings › BMW CarData."
+        "Sync now asks for a full snapshot. BMW allows 50 requests a day, counted again from midnight UTC. When they are used up, the sync waits and MBoard says until when; live updates arrive by themselves."
+      ),
+      p(
+        "When BMW doesn't answer, MBoard tries again by itself. Only when Settings › BMW CarData says to sign in again, use Start personal authorization there. Your old connection keeps working until the new sign-in is complete. If the list of cars doesn't load after it, choose Load vehicles from BMW."
       )
     ]
   },
@@ -157,7 +160,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       list(
         "Maintenance: once when a schedule is within 1,000 km or 30 days, and once when it is due. Logging the work starts over.",
         "Issues and tasks: 7 days before the deadline and on the day.",
-        "BMW connection: when BMW needs you to sign in again, and once more after 3 days."
+        "BMW connection: when BMW needs you to sign in again or a sign-in isn't finished, and once more after 3 days."
       ),
       p(
         "Turn each type on or off in Settings › Account. What you missed while a type was off isn't sent later. Send me a preview shows today's email, up to three times a day."

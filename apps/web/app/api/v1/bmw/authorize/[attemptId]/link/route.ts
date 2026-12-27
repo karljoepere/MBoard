@@ -1,4 +1,4 @@
-import { BmwProviderError, decryptCredential, liveDescriptorAllowlist } from "@mboard/integrations";
+import { liveDescriptorAllowlist } from "@mboard/integrations";
 import { z } from "zod";
 
 import { apiError, privateJson, rejectUntrustedMutationOrigin } from "@/lib/server/api";
@@ -10,7 +10,7 @@ import {
   type BmwLinkFailure,
   type BmwLinkStage
 } from "@/lib/server/bmw-link-diagnostics";
-import { personalBmwConfiguration } from "@/lib/server/bmw-personal";
+import { budgetedBmwConfiguration, mappingAccessToken } from "@/lib/server/bmw-mapping";
 import { currentPrincipal } from "@/lib/server/session";
 import { bmwConnectionRepository } from "@/lib/server/services";
 
@@ -73,27 +73,22 @@ export async function POST(
         category: "authorization_failure"
       });
     stage = "configure_provider";
-    const configuration = personalBmwConfiguration(async () => {
-      const requestStage = stage;
-      stage = "reserve_rest_budget";
-      const reservation = await bmwConnectionRepository.reserveRestRequest(
-        principal.userId,
-        attempt.connectionId
-      );
-      if (!reservation.allowed)
-        throw new BmwProviderError(
-          "local_quota_exhausted",
-          "BMW request budget is exhausted until the next UTC reset.",
-          Math.ceil((reservation.resetAt.getTime() - Date.now()) / 1_000)
-        );
-      stage = requestStage;
-    });
-    stage = "decrypt_access_token";
-    const accessToken = decryptCredential(
-      connection.encryptedAccessToken,
-      { ownerId: principal.userId, connectionId: connection.id, kind: "access_token" },
-      configuration.keyring
+    const configuration = budgetedBmwConfiguration(
+      principal.userId,
+      attempt.connectionId,
+      async (reserve) => {
+        const requestStage = stage;
+        stage = "reserve_rest_budget";
+        await reserve();
+        stage = requestStage;
+      }
     );
+    stage = "decrypt_access_token";
+    const accessToken = await mappingAccessToken({
+      ownerId: principal.userId,
+      connection,
+      configuration
+    });
     stage = "list_vehicle_mappings";
     const mappings = await configuration.provider.listVehicleMappings(accessToken);
     stage = "validate_primary_mapping";

@@ -9,6 +9,8 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { linkVehicle, signIn } from "../test/bmw-sign-in";
+
 import { BmwConnectionRepository, TelemetryRepository } from "./bmw-repositories";
 import { createDatabase } from "./client";
 import { readDatabaseEnvironment } from "./config";
@@ -343,60 +345,19 @@ describe("Overview read model against real PostgreSQL", () => {
     });
 
     const personalId = randomUUID();
-    const attemptId = randomUUID();
-    const pending = await runtimeConnections.createPersonalConnection({
-      connectionId: personalId,
+    const attemptId = await signIn(runtimeConnections, {
       ownerId,
       vehicleId,
-      encryptedClientId: "synthetic-overview-client",
-      encryptedStreamingUsername: "synthetic-overview-stream",
+      connectionId: personalId,
       personalOwnerHash: "synthetic-overview-gate"
     });
-    await runtimeConnections.saveAuthorizationAttempt({
-      id: attemptId,
-      ownerId,
-      connectionId: personalId,
-      vehicleId,
-      encryptedDeviceCode: "synthetic-overview-device",
-      encryptedCodeVerifier: "synthetic-overview-verifier",
-      encryptedUserCode: "synthetic-overview-code",
-      verificationUri: "https://customer.bmwgroup.com/device",
-      pollIntervalSeconds: 5,
-      expiresAt: new Date(Date.now() + 20 * 60_000),
-      expectedStateVersion: pending!.stateVersion
-    });
-    const poll = await runtimeConnections.claimAuthorizationPoll(ownerId, attemptId, new Date());
-    if (poll.kind !== "claimed") throw new Error("Synthetic authorization poll was not claimed.");
     expect(
-      await runtimeConnections.completeAuthorization({
+      await linkVehicle(runtimeConnections, {
         ownerId,
-        attemptId,
-        claimToken: poll.claimToken,
-        connectionId: personalId,
-        externalAccountHash: `synthetic-overview-account-${personalId}`,
-        encryptedAccessToken: "synthetic-overview-access",
-        encryptedIdToken: "synthetic-overview-id",
-        encryptedRefreshToken: "synthetic-overview-refresh",
-        accessTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-        idTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-        refreshTokenExpiresAt: new Date(Date.now() + 14 * 24 * 60 * 60_000)
-      })
-    ).toBe(true);
-    const claim = await runtimeConnections.claimAuthorizationLink({
-      ownerId,
-      attemptId,
-      vehicleId,
-      externalVin: "WBAMVERV000000001"
-    });
-    expect(
-      await runtimeConnections.linkVerifiedVehicle({
-        ownerId,
-        attemptId,
-        claimToken: claim!.claimToken,
-        connectionId: personalId,
         vehicleId,
-        externalVin: "WBAMVERV000000001",
-        containerId: "synthetic-overview-container"
+        connectionId: personalId,
+        attemptId,
+        vin: "WBAMVERV000000001"
       })
     ).toBe(true);
 

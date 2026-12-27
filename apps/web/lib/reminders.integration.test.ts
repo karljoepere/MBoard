@@ -424,6 +424,75 @@ describe("the daily reminder email", () => {
   });
 });
 
+describe("a BMW sign-in that isn't finished (M12f)", () => {
+  /** A connection in this state since the given time, with a sign-in started for the car. */
+  async function startedSignIn(
+    owner: ApplicationPrincipal,
+    vehicleId: string,
+    status: string,
+    changedAt: Date
+  ) {
+    const id = randomUUID();
+    await rows(
+      "insert into bmw_connections (id, owner_id, provider_mode, status, state_version, status_changed_at) values ($1, $2, 'personal', $3::bmw_connection_status, 2, $4)",
+      [id, owner.userId, status, changedAt]
+    );
+    await rows(
+      "insert into bmw_authorization_attempts (owner_id, connection_id, intended_vehicle_id, status, verification_uri, poll_interval_seconds, next_poll_at, expected_connection_state_version, expires_at) values ($1, $2, $3, 'expired', 'https://customer.bmwgroup.com/device', 5, $4, 0, $4)",
+      [owner.userId, id, vehicleId, changedAt]
+    );
+    return id;
+  }
+  // reminder_facts compares with the database's own clock.
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+
+  it.each(["authorization_pending", "mapping_required"])(
+    "is mentioned once and once more after three days (%s)",
+    async (status) => {
+      const owner = await createUser();
+      const car = await createVehicle(owner, "Synthetic unfinished");
+      const id = await startedSignIn(owner, car, status, hoursAgo(2));
+      const mail = mailbox();
+      const days = ["2026-12-27", "2026-12-28", "2026-12-30", "2027-01-05"];
+      for (const day of days) await pass(new Date(`${day}T07:00:00Z`), mail.deliver);
+      expect(mail.of(owner).map((message) => lines(message)[0])).toEqual([
+        expect.stringContaining("BMW sign-in not finished"),
+        expect.stringContaining("BMW sign-in still not finished")
+      ]);
+      expect(await kindsOf(owner)).toEqual([
+        "bmw_sign_in_unfinished",
+        "bmw_sign_in_unfinished_followup"
+      ]);
+      // A refusal afterwards is a different message, so it isn't swallowed by the earlier one.
+      await rows("update bmw_connections set status = 'reauthorization_required' where id = $1", [
+        id
+      ]);
+      await rows(
+        "insert into bmw_vehicle_links (owner_id, vehicle_id, provider_mode, connection_id, external_vin, enabled, verified_at) values ($1, $2, 'personal', $3, 'WBADUMMY000000001', true, now())",
+        [owner.userId, car, id]
+      );
+      await pass(new Date("2027-01-06T07:00:00Z"), mail.deliver);
+      expect(lines(mail.of(owner)[2])[0]).toContain("BMW connection needs you to sign in again");
+    }
+  );
+
+  it("isn't mentioned within the first hour, after finishing or after a disconnect", async () => {
+    const owner = await createUser();
+    const car = await createVehicle(owner, "Synthetic quick");
+    const id = await startedSignIn(owner, car, "authorization_pending", hoursAgo(0.5));
+    const mail = mailbox();
+    await pass(at(), mail.deliver);
+    for (const status of ["ready", "disconnected"]) {
+      await rows(
+        "update bmw_connections set status = $2::bmw_connection_status, status_changed_at = $3 where id = $1",
+        [id, status, hoursAgo(5)]
+      );
+      await pass(new Date("2026-12-28T07:00:00Z"), mail.deliver);
+    }
+    expect(mail.of(owner)).toEqual([]);
+  });
+});
+
 describe("the switches", () => {
   it("stop a type from the next run and don't send what was missed", async () => {
     const owner = await createUser();

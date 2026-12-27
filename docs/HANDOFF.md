@@ -36,7 +36,8 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M12b — Two-factor sign-in | Merged through [PR #22](https://github.com/karljoepere/MBoard/pull/22) (feature `c59c986`, follow-up `89e1e8d`), tagged `v0.13.0` and live; the owner applied `0022` to `mboard_dev` | `main` `5c52754` |
 | M12c — Polish, help and performance | Merged through [PR #23](https://github.com/karljoepere/MBoard/pull/23) (feature `17a28c6`, follow-up `4716d66`), tagged `v0.14.0` and live; no migration | `main` `be661c5` |
 | M12d — Email reminders | Merged through [PR #24](https://github.com/karljoepere/MBoard/pull/24) (feature `c5e7021`), tagged `v0.15.0` and live | `main` `d19fe3b` |
-| M12e — Backups, restore and deploy fixes | Implemented on `feat/m12e-ops-fixes` from `d19fe3b`; no migration; nothing deployed or tagged | Branch `feat/m12e-ops-fixes` |
+| M12e — Backups, restore and deploy fixes | Merged through [PR #25](https://github.com/karljoepere/MBoard/pull/25) (feature `1ae8586`, follow-up `0e672cb`), tagged `v0.16.0` and live; no migration | `main` `58d9bb9` |
+| M12f — BMW reliability and alarms | Implemented on `feat/m12f-bmw-reliability` from `58d9bb9`; migration `0024` awaits review and isn't applied to `mboard_dev`; nothing deployed or tagged | Branch `feat/m12f-bmw-reliability` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
@@ -282,13 +283,23 @@ Map: `packages/domain/src/reminders.ts` (rules and wording, pure), `packages/db/
 
 ## J18. Milestone 12e — Backups, restore and deploy fixes
 
-M12e is implemented on `feat/m12e-ops-fixes` (from `d19fe3b`), without a migration or a new dependency. ADR-029 has the decisions (retention, restore safety, rollback with the previous image, memory limits, off-server copy); `docs/DEPLOYMENT.md` has the owner's steps and `docs/TESTING.md`, "Milestone 12e", the tests. `docs/PROGRESS.md` has the current verification state.
+M12e is merged through PR #25 (from `d19fe3b`), without a migration or a new dependency. ADR-029 has the decisions (retention, restore safety, rollback with the previous image, memory limits, off-server copy); `docs/DEPLOYMENT.md` has the owner's steps and `docs/TESTING.md`, "Milestone 12e", the tests. `docs/PROGRESS.md` has the current verification state.
 
 Map: `infra/ops/mboard-ops.sh` (backup, check, scheduler, restore, `snapshot-info`, `offsite-copy`), `apps/worker/src/ops` (reports, snapshot summary, purge), `scripts/deploy.sh`, `scripts/rollback.sh` and their shared `scripts/lib/production.sh`, `scripts/check-release-commit.sh` (gate of the "Images" workflow), `infra/drill/compose.yaml` (drill and off-server copy on the PC), `infra/smoke` (three test scripts).
 
 Two things to keep in mind: a rollback runs the **previous** tag's image and files, so `rollback.sh` must work with older versions; and after each release `MBOARD_SMOKE_PREVIOUS` in `infra/smoke/rollback-smoke.sh` should name the newest published tag.
 
 Unverified: real Backblaze B2 and its read-only key, the real server, a disk that is really full.
+
+## J19. Milestone 12f — BMW reliability and alarms
+
+M12f is implemented on `feat/m12f-bmw-reliability` (from `58d9bb9`) with the additive migration `0024_m12f_bmw_reliability`. ADR-030 has the decisions; `docs/BMW_INTEGRATION.md`, "Failure handling", the rules; `docs/DEPLOYMENT.md` the owner's steps (the `mboard-data` check **before** `v0.17.0`, "BMW stopped sending data", the encryption key); `docs/TESTING.md`, "Milestone 12f", the tests. `docs/PROGRESS.md` has the current verification state.
+
+Map: `apps/worker/src/bmw-tokens.ts` (refresh, pauses), `bmw-stream.ts` (one connection's stream session), `data-alarm.ts`, `clock.ts` and `log.ts`; `packages/integrations/src/bmw-mqtt.ts` (client, message parsing, refusals) and `bmw-credentials.ts`; `packages/db/src/bmw-repositories.ts` (lease with the 65 seconds, snapshots after an interruption, sign-in, one car per connection); `apps/web/lib/server/bmw-mapping.ts` and the routes under `apps/web/app/api/v1/bmw`; `apps/web/lib/bmw-presentation.ts` and `data-alarm-presentation.ts` (every sentence).
+
+Three things to keep in mind: **no test or script may contact BMW**, and the guard in `packages/integrations/test` must stay in both Vitest configurations; the pause after failed refreshes is in the worker's memory only; and a new error code of the worker needs a sentence in `bmw-presentation.ts`, otherwise the page shows the general one.
+
+Unverified: BMW's real behaviour in every failure case, Healthchecks with the new check, production.
 
 ## K. Remaining roadmap
 
@@ -310,8 +321,9 @@ Unverified: real Backblaze B2 and its read-only key, the real server, a disk tha
 - M12b: two-factor sign-in (merged through PR #22, tagged `v0.13.0`, live; ADR-027).
 - M12c: polish from the owner's iPhone sweep, Settings › Help and a performance baseline (merged through PR #23, tagged `v0.14.0`, live).
 - M12d: email reminders from the worker, one a day at 08:00 (merged through PR #24, tagged `v0.15.0`, live; ADR-028).
-- M12e: backups, restore and deploy fixes (implemented, pending review; ADR-029).
-- M12f, M12g and M12h: three further fix rounds, each with its own prompt.
+- M12e: backups, restore and deploy fixes (merged through PR #25, tagged `v0.16.0`, live; ADR-029).
+- M12f: BMW reliability and alarms (implemented, pending review; ADR-030, migration `0024`).
+- M12g and M12h: two further fix rounds, each with its own prompt.
 - Track Days: its own milestone after M12h (route hidden and 404 since M12c).
 - M13: invite-only manual friends beta; connected friends require a separate BMW/provider/legal/privacy gate.
 

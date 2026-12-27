@@ -20,7 +20,8 @@ describe("worker REST retry policy", () => {
   it("honors Retry-After within conservative bounds", () => {
     expect(nextRestRetryDelay(1, 1)).toBe(60_000);
     expect(nextRestRetryDelay(1, 120)).toBe(120_000);
-    expect(nextRestRetryDelay(1, 99_999)).toBe(99_999_000);
+    // Never longer than a day, whatever BMW asks for.
+    expect(nextRestRetryDelay(1, 99_999)).toBe(86_400_000);
   });
 });
 
@@ -254,6 +255,18 @@ describe("worker environments (M12a)", () => {
         MBOARD_WEB_HEALTH_URL: "http://web:3000/api/health"
       }).success
     ).toBe(false);
+    // The data check (M12f) needs HTTPS only: the worker pings it by itself.
+    for (const [url, valid] of [
+      ["https://hc-ping.example.invalid/synthetic", true],
+      ["http://hc-ping.example.invalid/synthetic", false],
+      ["hc-ping", false]
+    ] as const)
+      expect(environmentSchema.safeParse({ ...base, HEALTHCHECKS_DATA_URL: url }).success).toBe(
+        valid
+      );
+    expect(
+      environmentSchema.parse({ ...base, HEALTHCHECKS_DATA_URL: "" }).HEALTHCHECKS_DATA_URL
+    ).toBeUndefined();
     expect(environmentSchema.safeParse({ ...base, MBOARD_VERSION: "v0.12.0" }).success).toBe(true);
     expect(environmentSchema.safeParse({ ...base, MBOARD_VERSION: "v0.12 0" }).success).toBe(false);
   });

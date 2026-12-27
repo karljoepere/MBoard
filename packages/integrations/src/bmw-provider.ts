@@ -26,6 +26,7 @@ export const BMW_PERSONAL_POLICY = {
   maximumContainers: 10,
   documentedRefreshTokenSeconds: 1_209_600,
   requestTimeoutMs: 10_000,
+  maximumRetryAfterSeconds: 86_400,
   maximumResponseBytes: 262_144
 } as const;
 
@@ -58,6 +59,13 @@ export type BmwTokens = {
   scope: string;
 };
 
+export type BmwAuthorizationPending = {
+  pending: true;
+  slowDownSeconds: number;
+  /** BMW didn't answer properly; that is still pending, not a refusal. */
+  unanswered?: true;
+};
+
 export type BmwVehicleMapping = { vin: string; mappingType: "PRIMARY" | "SECONDARY" };
 export type BmwContainer = {
   id: string;
@@ -88,7 +96,7 @@ export interface BmwProvider {
   pollDeviceAuthorization?(
     authorization: Pick<BmwDeviceAuthorization, "deviceCode" | "codeVerifier" | "expiresAt">,
     now?: Date
-  ): Promise<BmwTokens | { pending: true; slowDownSeconds: number }>;
+  ): Promise<BmwTokens | BmwAuthorizationPending>;
   refreshTokens?(
     refreshToken: string,
     now?: Date,
@@ -119,6 +127,7 @@ export class BmwProviderError extends Error {
       | "invalid_grant"
       | "rate_limited"
       | "local_quota_exhausted"
+      | "account_mismatch"
       | "unauthorized"
       | "forbidden"
       | "request_rejected"
@@ -222,7 +231,9 @@ async function boundedJson(response: Response): Promise<unknown> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(() => {
+      throw new BmwProviderError("provider_unavailable", "BMW's answer was interrupted.");
+    });
     if (done) break;
     size += value.byteLength;
     if (size > BMW_PERSONAL_POLICY.maximumResponseBytes) {
@@ -239,13 +250,29 @@ async function boundedJson(response: Response): Promise<unknown> {
   }
 }
 
-function retryAfter(response: Response): number | undefined {
-  const value = response.headers.get("retry-after");
+/** The pause BMW asks for, in seconds; never more than a day, whatever the header says. */
+export function retryAfterSeconds(value: string | null, now = Date.now()): number | undefined {
   if (!value) return undefined;
   const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+  if (Number.isFinite(seconds) && seconds >= 0)
+    return Math.min(seconds, BMW_PERSONAL_POLICY.maximumRetryAfterSeconds);
   const at = new Date(value).getTime();
-  return Number.isFinite(at) ? Math.max(0, Math.ceil((at - Date.now()) / 1_000)) : undefined;
+  return Number.isFinite(at)
+    ? Math.min(
+        Math.max(0, Math.ceil((at - now) / 1_000)),
+        BMW_PERSONAL_POLICY.maximumRetryAfterSeconds
+      )
+    : undefined;
+}
+
+/** The OAuth error word of a refused token request, if the body holds one. */
+async function oauthError(response: Response): Promise<string | null> {
+  try {
+    const error = asPlainRecord(await boundedJson(response))?.error;
+    return typeof error === "string" ? error : null;
+  } catch {
+    return null;
+  }
 }
 
 function tokensFromResponse(
@@ -313,7 +340,7 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       code_challenge: pkce.challenge,
       code_challenge_method: "S256"
     });
-    const response = await this.transport(BMW_PERSONAL_ENDPOINTS.deviceCode, {
+    const response = await this.send(BMW_PERSONAL_ENDPOINTS.deviceCode, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body,
@@ -344,10 +371,24 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
   async pollDeviceAuthorization(
     authorization: Pick<BmwDeviceAuthorization, "deviceCode" | "codeVerifier" | "expiresAt">,
     now = new Date()
-  ): Promise<BmwTokens | { pending: true; slowDownSeconds: number }> {
+  ): Promise<BmwTokens | BmwAuthorizationPending> {
+    try {
+      return await this.requestDeviceTokens(authorization, now);
+    } catch (error) {
+      // BMW's own trouble says nothing about the owner's approval: keep asking (M12f).
+      if (error instanceof BmwProviderError && error.code === "provider_unavailable")
+        return { pending: true, slowDownSeconds: 0, unanswered: true };
+      throw error;
+    }
+  }
+
+  private async requestDeviceTokens(
+    authorization: Pick<BmwDeviceAuthorization, "deviceCode" | "codeVerifier" | "expiresAt">,
+    now: Date
+  ): Promise<BmwTokens | BmwAuthorizationPending> {
     if (authorization.expiresAt <= now)
       throw new BmwProviderError("expired_token", "BMW authorization expired.");
-    const response = await this.transport(BMW_PERSONAL_ENDPOINTS.token, {
+    const response = await this.send(BMW_PERSONAL_ENDPOINTS.token, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -359,10 +400,10 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs),
       redirect: "error"
     });
-    const value = await boundedJson(response);
-    if (response.ok) return tokensFromResponse(value, now);
-    const record = asRecord(value);
-    const error = record && typeof record.error === "string" ? record.error : "unexpected_error";
+    if (response.ok) return tokensFromResponse(await boundedJson(response), now);
+    if (response.status >= 500) throw this.httpError(response);
+    if (response.status === 429) return { pending: true, slowDownSeconds: 5, unanswered: true };
+    const error = await oauthError(response);
     if (error === "authorization_pending") return { pending: true, slowDownSeconds: 0 };
     if (error === "slow_down") return { pending: true, slowDownSeconds: 5 };
     if (error === "access_denied")
@@ -372,12 +413,17 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
     throw this.httpError(response);
   }
 
+  /**
+   * Exchanges the refresh token. `invalid_grant` means BMW refused it (that error word, or a 400 or
+   * 401 answer); every other failure says nothing about the token, so the caller keeps it and tries
+   * again later.
+   */
   async refreshTokens(
     refreshToken: string,
     now = new Date(),
     previousRefreshExpiresAt?: Date
   ): Promise<BmwTokens> {
-    const response = await this.transport(BMW_PERSONAL_ENDPOINTS.token, {
+    const response = await this.send(BMW_PERSONAL_ENDPOINTS.token, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -388,13 +434,22 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
       signal: AbortSignal.timeout(BMW_PERSONAL_POLICY.requestTimeoutMs),
       redirect: "error"
     });
-    const value = await boundedJson(response);
-    if (!response.ok) {
-      const error = asRecord(value)?.error === "invalid_grant";
-      if (error) throw new BmwProviderError("invalid_grant", "BMW requires reauthorization.");
-      throw this.httpError(response);
-    }
-    return tokensFromResponse(value, now, refreshToken, previousRefreshExpiresAt);
+    if (response.ok)
+      return tokensFromResponse(
+        await boundedJson(response),
+        now,
+        refreshToken,
+        previousRefreshExpiresAt
+      );
+    if (
+      response.status === 400 ||
+      response.status === 401 ||
+      (response.status !== 429 &&
+        response.status < 500 &&
+        (await oauthError(response)) === "invalid_grant")
+    )
+      throw new BmwProviderError("invalid_grant", "BMW requires reauthorization.");
+    throw this.httpError(response);
   }
 
   async listVehicleMappings(accessToken: string): Promise<readonly BmwVehicleMapping[]> {
@@ -623,7 +678,7 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
     assertPersonalUrl(url, BMW_PERSONAL_ENDPOINTS.apiOrigin);
     await this.beforeRestRequest?.();
     await beforeDispatch?.();
-    const response = await this.transport(url, {
+    const response = await this.send(url, {
       ...init,
       method: init.method ?? "GET",
       headers: {
@@ -641,16 +696,31 @@ export class PersonalBmwCarDataProvider implements BmwProvider {
     return { value: await boundedJson(response), receivedAt };
   }
 
+  /** Every request; a lost connection, DNS failure or timeout becomes `provider_unavailable`. */
+  private async send(url: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.transport(url, init);
+    } catch (error) {
+      if (error instanceof BmwProviderError) throw error;
+      throw new BmwProviderError("provider_unavailable", "BMW could not be reached.");
+    }
+  }
+
   private httpError(response: Response): BmwProviderError {
+    const pause = retryAfterSeconds(response.headers.get("retry-after"));
     if (response.status === 401)
       return new BmwProviderError("unauthorized", "BMW authentication failed.");
     if (response.status === 403)
       return new BmwProviderError("forbidden", "BMW denied access to the requested resource.");
     if (response.status === 429)
-      return new BmwProviderError("rate_limited", "BMW rate limit reached.", retryAfter(response));
+      return new BmwProviderError("rate_limited", "BMW rate limit reached.", pause);
     if (response.status >= 400 && response.status < 500)
       return new BmwProviderError("request_rejected", "BMW rejected the requested operation.");
-    return new BmwProviderError("provider_unavailable", "BMW service is temporarily unavailable.");
+    return new BmwProviderError(
+      "provider_unavailable",
+      "BMW service is temporarily unavailable.",
+      pause
+    );
   }
 }
 

@@ -13,6 +13,8 @@
  *                                 JSON list of one snapshot, its report, its restored size);
  *                                 exit 5 without an account, 6 when it comes from a newer version
  *   database-size                 the database's size in bytes
+ *   telemetry-report              rows of telemetry_samples per day (last 30 days) and its size;
+ *                                 read-only
  *   storage-verify                compares the file rows with MBOARD_STORAGE_DIR; exit 1 if not
  *   transfer-check                exit 3 when the target already has an account
  *   purge-after-transfer          signs everyone out, drops unconsumed tokens and turns two-factor
@@ -41,7 +43,13 @@ import {
 } from "@mboard/db";
 import { LocalFileStorage, resolveStorageDirectory } from "@mboard/integrations";
 
-import { compareReports, formatCounts, snapshotSummary, type BackupReport } from "./reports";
+import {
+  compareReports,
+  formatCounts,
+  formatTelemetryReport,
+  snapshotSummary,
+  type BackupReport
+} from "./reports";
 
 const FAILURE_CODE = /^[a-z][a-z0-9_]{0,47}$/;
 /** A plausible address only; the database decides whether it exists. */
@@ -190,6 +198,25 @@ async function main(argv: string[]): Promise<number> {
         client.query<{ size: string }>("select pg_database_size(current_database())::text as size")
       );
       process.stdout.write(`${size.rows[0]?.size ?? "0"}\n`);
+      return 0;
+    }
+    case "telemetry-report": {
+      const text = await withClient(async (client) => {
+        await client.query("begin read only");
+        const days = await client.query<{ day: string; rows: number }>(
+          `select to_char(received_at at time zone 'Europe/Tallinn', 'YYYY-MM-DD') as day, count(*)::int as rows
+             from telemetry_samples where received_at >= now() - interval '30 days'
+            group by 1 order by 1`
+        );
+        const table = await client.query<{ rows: number; bytes: string }>(
+          `select count(*)::int as rows, pg_total_relation_size('telemetry_samples')::text as bytes
+             from telemetry_samples`
+        );
+        await client.query("commit");
+        const { rows, bytes } = table.rows[0]!;
+        return formatTelemetryReport({ days: days.rows, rows, bytes: Number(bytes) });
+      });
+      process.stdout.write(text);
       return 0;
     }
     case "storage-verify": {
