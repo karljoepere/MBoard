@@ -60,6 +60,7 @@ function link(overrides: Partial<OverviewLinkRecord> = {}): OverviewLinkRecord {
     connectionStatus: "ready",
     streamStatus: "subscribed",
     leaseActive: true,
+    streamed: true,
     lastDataReceivedAt: measuredAt,
     historicalSince: null,
     ...overrides
@@ -139,6 +140,10 @@ describe("connection health classification", () => {
   it("requires a database-valid lease for live; an expired or null lease is not live", () => {
     expect(classifyConnectionHealth(link({ leaseActive: true }))).toBe("live");
     expect(classifyConnectionHealth(link({ leaseActive: false }))).toBe("connected_not_streaming");
+  });
+
+  it("is live only for the car the stream belongs to", () => {
+    expect(classifyConnectionHealth(link({ streamed: false }))).toBe("connected_not_streaming");
   });
 
   it("treats a disabled link as disconnected even when the connection is ready", () => {

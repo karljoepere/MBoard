@@ -14,6 +14,8 @@ export default defineConfig({
     fileParallelism: false,
     include: ["apps/**/*.integration.test.ts", "packages/**/*.integration.test.ts"],
     maxWorkers: 1,
+    // M12f: refuses any connection that leaves this machine, so no test can contact BMW.
+    setupFiles: ["packages/integrations/test/setup-network-guard.ts"],
     testTimeout: 15_000
   }
 });

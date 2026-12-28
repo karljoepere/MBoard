@@ -13,6 +13,8 @@ export default defineConfig({
     },
     exclude: ["**/*.integration.test.ts", "**/node_modules/**"],
     include: ["apps/**/*.test.ts", "packages/**/*.test.ts", "scripts/**/*.test.ts"],
-    passWithNoTests: false
+    passWithNoTests: false,
+    // M12f: refuses any connection that leaves this machine, so no test can contact BMW.
+    setupFiles: ["packages/integrations/test/setup-network-guard.ts"]
   }
 });

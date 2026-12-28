@@ -69,6 +69,11 @@ export function encryptCredential(
   ].join(".");
 }
 
+/** The stored credential can't be read with this keyring (a missing or different key). */
+export class CredentialUnreadableError extends Error {
+  override readonly name = "CredentialUnreadableError";
+}
+
 export function decryptCredential(
   envelope: string,
   context: CredentialContext,
@@ -82,18 +87,20 @@ export function decryptCredential(
     !ciphertextEncoded ||
     extra.length > 0
   ) {
-    throw new Error("Encrypted BMW credential is malformed.");
+    throw new CredentialUnreadableError("Encrypted BMW credential is malformed.");
   }
   const version = Number(versionLabel.slice(1));
   const key = keyring.keys.get(version);
   if (!Number.isSafeInteger(version) || !key) {
-    throw new Error("Encrypted BMW credential uses an unavailable key version.");
+    throw new CredentialUnreadableError(
+      "Encrypted BMW credential uses an unavailable key version."
+    );
   }
   const nonce = Buffer.from(nonceEncoded, "base64url");
   const tag = Buffer.from(tagEncoded, "base64url");
   const ciphertext = Buffer.from(ciphertextEncoded, "base64url");
   if (nonce.length !== NONCE_BYTES || tag.length !== 16 || ciphertext.length === 0) {
-    throw new Error("Encrypted BMW credential is malformed.");
+    throw new CredentialUnreadableError("Encrypted BMW credential is malformed.");
   }
   try {
     const decipher = createDecipheriv(ALGORITHM, key, nonce);
@@ -101,7 +108,7 @@ export function decryptCredential(
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
   } catch {
-    throw new Error("BMW credential authentication failed.");
+    throw new CredentialUnreadableError("BMW credential authentication failed.");
   }
 }
 

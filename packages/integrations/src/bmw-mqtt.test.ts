@@ -1,15 +1,24 @@
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 
-import { describe, expect, it, vi } from "vitest";
+import type { IClientOptions, MqttClient } from "mqtt";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { startLocalMqttBroker, type LocalMqttBroker } from "../test/local-mqtt-broker";
 import {
+  BMW_MQTT_POLICY,
   BmwMqttStream,
+  BmwStreamIdentityError,
+  BmwStreamRefusedError,
   isPermanentMqttAuthenticationError,
-  nextBmwReconnectDelay
+  nextBmwReconnectDelay,
+  type BmwMqttEnvelope,
+  type BmwSkippedMessage
 } from "./bmw-mqtt";
 
 class FakeClient extends EventEmitter {
   grantedQos: 0 | 128 = 0;
+  readonly stream = new PassThrough();
 
   subscribe(
     _topic: string,
@@ -58,6 +67,11 @@ describe("BMW MQTT stream", () => {
     ).toBe(true);
     expect(
       isPermanentMqttAuthenticationError(Object.assign(new Error("offline"), { reasonCode: 0x88 }))
+    ).toBe(false);
+    expect(
+      isPermanentMqttAuthenticationError(
+        Object.assign(new Error("refused"), { code: "ECONNREFUSED" })
+      )
     ).toBe(false);
   });
 
@@ -229,7 +243,7 @@ describe("BMW MQTT stream", () => {
       onError: vi.fn()
     });
     client.emit("connect");
-    await expect(started).rejects.toThrow(/subscription was rejected/i);
+    await expect(started).rejects.toThrow(/subscription was refused/i);
   });
 
   it("cancels startup and reports processing failures", async () => {
@@ -284,81 +298,87 @@ describe("BMW MQTT stream", () => {
     expect(errors.map(({ message }) => message)).toContain("synthetic_processing_failure");
   });
 
-  it("distinguishes broker and payload topics and rejects arrays and unknown-only data", async () => {
+  it("skips and counts what it can't use, and ends only for another car's message", async () => {
     const client = new FakeClient();
     const errors: Error[] = [];
+    const envelopes: BmwMqttEnvelope[] = [];
+    const skipped: BmwSkippedMessage[] = [];
     const stream = new BmwMqttStream(() => client as never);
     const started = stream.start({
       username: "synthetic-account",
       idToken: "synthetic-id-token",
       vin: "WBADUMMY000000001",
-      onEnvelope: vi.fn(),
+      onEnvelope: async (envelope) => {
+        envelopes.push(envelope);
+      },
+      onSkipped: (message) => skipped.push(message),
       onError: (error) => errors.push(error)
     });
     client.emit("connect");
     await started;
-    const brokerTopic = "synthetic-account/WBADUMMY000000001";
-    client.emit(
-      "message",
-      brokerTopic,
-      Buffer.from(
-        JSON.stringify({
-          vin: "WBADUMMY000000001",
-          topic: "WBADUMMY000000002",
-          data: {
-            "vehicle.vehicle.travelledDistance": {
-              timestamp: "2026-11-26T10:00:00Z",
-              unit: "km",
-              value: 64000
-            }
-          }
-        })
-      )
-    );
-    client.emit(
-      "message",
-      brokerTopic,
-      Buffer.from(
-        JSON.stringify({
-          vin: "WBADUMMY000000001",
-          topic: "WBADUMMY000000001",
-          data: [
-            {
-              name: "vehicle.vehicle.travelledDistance",
-              timestamp: "2026-11-26T10:00:00Z",
-              unit: "km",
-              value: 64000
-            }
-          ]
-        })
-      )
-    );
-    client.emit(
-      "message",
-      brokerTopic,
-      Buffer.from(
-        JSON.stringify({
-          vin: "WBADUMMY000000001",
-          topic: "WBADUMMY000000001",
-          data: {
-            "vehicle.location.latitude": {
-              timestamp: "2026-11-26T10:00:00Z",
-              unit: "degrees",
-              value: 59
-            }
-          }
-        })
-      )
-    );
+    const send = (message: unknown) =>
+      client.emit(
+        "message",
+        "synthetic-account/WBADUMMY000000001",
+        Buffer.from(typeof message === "string" ? message : JSON.stringify(message))
+      );
+    const own = { vin: "WBADUMMY000000001", topic: "WBADUMMY000000001" };
+    const odometer = { timestamp: "2026-11-26T10:00:00Z", unit: "km", value: 64_000 };
+    const position = { timestamp: "2026-11-26T10:00:00Z", unit: "degrees", value: 59 };
+    // Skipped whole.
+    send("{not json");
+    send([]);
+    send({ data: { "vehicle.vehicle.travelledDistance": odometer } });
+    send({ ...own, data: [{ name: "vehicle.vehicle.travelledDistance", ...odometer }] });
+    send({ ...own, data: { "vehicle.location.latitude": position } });
+    send({ ...own, data: { "vehicle.vehicle.travelledDistance": { value: 1 } } });
+    send("x".repeat(BMW_MQTT_POLICY.maximumMessageBytes + 1));
+    // One malformed and one unsupported entry are set aside; the odometer is kept.
+    send({
+      ...own,
+      data: {
+        "vehicle.location.latitude": position,
+        "vehicle.drivetrain.fuelSystem.remainingFuel": { ...odometer, value: "3\u00001" },
+        "vehicle.vehicle.travelledDistance": odometer
+      }
+    });
+    await allowQueuedMessagesToRun();
+    expect(errors).toEqual([]);
+    expect(skipped).toEqual([
+      { reason: "malformed", unsupportedEntries: 0, malformedEntries: 0 },
+      { reason: "malformed", unsupportedEntries: 0, malformedEntries: 0 },
+      { reason: "malformed", unsupportedEntries: 0, malformedEntries: 0 },
+      { reason: "malformed", unsupportedEntries: 0, malformedEntries: 0 },
+      { reason: "unsupported", unsupportedEntries: 1, malformedEntries: 0 },
+      { reason: "malformed", unsupportedEntries: 0, malformedEntries: 1 },
+      { reason: "too_large", unsupportedEntries: 0, malformedEntries: 0 }
+    ]);
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({
+      unsupportedEntries: 1,
+      malformedEntries: 1,
+      measurements: [{ descriptor: "vehicle.vehicle.travelledDistance", value: 64_000 }]
+    });
+
+    send({
+      ...own,
+      topic: "WBADUMMY000000002",
+      data: { "vehicle.vehicle.travelledDistance": odometer }
+    });
+    send({
+      ...own,
+      vin: "WBADUMMY000000002",
+      data: { "vehicle.vehicle.travelledDistance": odometer }
+    });
+    client.emit("message", "synthetic-account/WBADUMMY000000002", Buffer.from("{}"));
     await allowQueuedMessagesToRun();
     await stream.stop();
-    expect(errors.map(({ message }) => message)).toEqual(
-      expect.arrayContaining([
-        expect.stringMatching(/payload topic/i),
-        expect.stringMatching(/data object/i),
-        expect.stringMatching(/no supported measurements/i)
-      ])
-    );
+    expect(errors).toHaveLength(3);
+    for (const error of errors) {
+      expect(error).toBeInstanceOf(BmwStreamIdentityError);
+      expect(error.message).not.toContain("WBADUMMY");
+    }
+    expect(envelopes).toHaveLength(1);
   });
 
   it("preserves observed duplicate delivery for repository deduplication", async () => {
@@ -423,9 +443,128 @@ describe("BMW MQTT stream", () => {
       const stopped = stream.stop();
       await vi.advanceTimersByTimeAsync(5_001);
       await expect(stopped).resolves.toBeUndefined();
-      expect(client.endCalls).toBe(2);
+      expect(client.endCalls).toBe(1);
+      expect(client.stream.closed).toBe(true);
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/** The errors of the real library, produced by a real (local) broker. */
+describe("BMW MQTT stream against a local broker", () => {
+  let broker: LocalMqttBroker;
+  const start = (
+    stream: BmwMqttStream,
+    onError: (error: Error) => void = () => undefined,
+    signal?: AbortSignal
+  ) =>
+    stream.start({
+      username: "synthetic-account",
+      idToken: "synthetic-id-token",
+      vin: "WBADUMMY000000001",
+      onEnvelope: async () => undefined,
+      onError,
+      ...(signal ? { signal } : {})
+    });
+
+  beforeEach(async () => {
+    broker = await startLocalMqttBroker();
+  });
+  afterEach(() => broker.close());
+
+  it("logs in with the token, limits the packet size and subscribes to the car's topic", async () => {
+    const stream = new BmwMqttStream(broker.connectFactory);
+    await start(stream);
+    expect(broker.logins).toMatchObject([
+      {
+        username: "synthetic-account",
+        password: "synthetic-id-token",
+        maximumPacketSize: BMW_MQTT_POLICY.maximumPacketBytes
+      }
+    ]);
+    expect(broker.subscriptions).toEqual(["synthetic-account/WBADUMMY000000001"]);
+    await stream.stop();
+  });
+
+  it.each([0x86, 0x87])("recognises a refused login (reason code %i)", async (reasonCode) => {
+    broker.loginAnswers.push(reasonCode);
+    const refused = await start(new BmwMqttStream(broker.connectFactory)).catch(
+      (error: unknown) => error
+    );
+    expect(refused).toBeInstanceOf(BmwStreamRefusedError);
+    expect(refused).toMatchObject({ refused: "login", mqttReasonCode: reasonCode });
+  });
+
+  it.each([0x80, 0x87, 0x8f])(
+    "recognises a refused subscription (reason code %i)",
+    async (reasonCode) => {
+      broker.subscriptionAnswers.push(reasonCode);
+      const refused = await start(new BmwMqttStream(broker.connectFactory)).catch(
+        (error: unknown) => error
+      );
+      expect(refused).toBeInstanceOf(BmwStreamRefusedError);
+      expect(refused).toMatchObject({ refused: "subscription", mqttReasonCode: reasonCode });
+    }
+  );
+
+  it("treats a busy broker and a dropped connection as ordinary failures", async () => {
+    broker.loginAnswers.push(0x88);
+    const busy = await start(new BmwMqttStream(broker.connectFactory)).catch(
+      (error: unknown) => error
+    );
+    expect(busy).toBeInstanceOf(Error);
+    expect(busy).not.toBeInstanceOf(BmwStreamRefusedError);
+
+    const errors: Error[] = [];
+    const stream = new BmwMqttStream(broker.connectFactory);
+    await start(stream, (error) => errors.push(error));
+    broker.drop();
+    await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0));
+    expect(errors.some((error) => error instanceof BmwStreamRefusedError)).toBe(false);
+    await stream.stop();
+  });
+
+  describe("stop() resolves only when the client's socket is closed", () => {
+    let client: MqttClient;
+    const connectFactory = (url: string, options: IClientOptions) =>
+      (client = broker.connectFactory(url, options));
+
+    it("after a subscription that worked", async () => {
+      const stream = new BmwMqttStream(connectFactory);
+      await start(stream);
+      expect(client.stream.closed).toBe(false);
+      await stream.stop();
+      expect(client.stream.closed).toBe(true);
+    });
+
+    it("when the login was never answered", async () => {
+      broker.ignoreLogins = true;
+      const abort = new AbortController();
+      const started = start(new BmwMqttStream(connectFactory), undefined, abort.signal);
+      await vi.waitFor(() => expect(broker.logins).toHaveLength(1));
+      expect(client.stream.closed).toBe(false);
+      abort.abort();
+      await expect(started).rejects.toThrow(/cancelled/i);
+      expect(client.stream.closed).toBe(true);
+      await vi.waitFor(() => expect(broker.openConnections()).toBe(0));
+    });
+
+    it("when the broker never closes its side", async () => {
+      broker.keepOpen = true;
+      const stream = new BmwMqttStream(connectFactory);
+      await start(stream);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const stopped = stream.stop();
+        await vi.advanceTimersByTimeAsync(BMW_MQTT_POLICY.shutdownTimeoutMs - 1);
+        expect(client.stream.closed).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await stopped;
+        expect(client.stream.closed).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

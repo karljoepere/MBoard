@@ -25,3 +25,4 @@ export * from "./guest-links";
 export * from "./guest-view";
 export * from "./client-label";
 export * from "./reminders";
+export * from "./data-alarm";

@@ -1,8 +1,9 @@
 import { pathToFileURL } from "node:url";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   BmwConnectionRepository,
+  DataAlarmRepository,
   DevelopmentEmailRepository,
   OperationsStatusRepository,
   ReminderRunRepository,
@@ -10,19 +11,16 @@ import {
   createDatabase
 } from "@mboard/db";
 import {
+  BMW_PERSONAL_POLICY,
   BmwMqttStream,
   BmwProviderError,
+  CredentialUnreadableError,
   DeterministicMockBmwProvider,
   PersonalBmwCarDataProvider,
-  decryptCredential,
-  encryptCredential,
-  isPermanentMqttAuthenticationError,
+  constantTimeEqual,
   normalizeMeasurement,
-  nextBmwReconnectDelay,
   parseCredentialKeyring,
-  redactCredentialFields,
-  type CredentialKeyring,
-  type NormalizedMeasurement
+  type CredentialKeyring
 } from "@mboard/integrations";
 import {
   createEmailDelivery,
@@ -32,12 +30,29 @@ import {
 import { z } from "zod";
 
 import {
+  runPersonalStreamSession,
+  sanitizedTelemetryEnvelope,
+  type StreamDependencies
+} from "./bmw-stream";
+import {
+  RefreshPauses,
+  TokenRefreshDeferredError,
+  sessionTokens,
+  type PersonalTarget,
+  type TokenDependencies
+} from "./bmw-tokens";
+import { cancellableDelay, systemClock, type Clock } from "./clock";
+import { startDataAlarm } from "./data-alarm";
+import {
   LOOP_HEALTHY_WITHIN_MS,
   sendHealthcheckPing,
   startHeartbeat,
   webHealthCheck
 } from "./heartbeat";
+import { log } from "./log";
 import { startReminders } from "./reminders";
+
+export { createObservedFailureSignal, shouldLogMqttIngestionSummary } from "./bmw-stream";
 
 /**
  * The database and role each environment's worker must connect to. Production uses the same
@@ -108,6 +123,8 @@ const workerEnvironmentObject = z
     ),
     /** Healthchecks.io check for "worker alive and site up"; no request at all when unset. */
     HEALTHCHECKS_WORKER_URL: optionalUrl,
+    /** M12f: the check for "BMW data and reminder emails arrive"; no request at all when unset. */
+    HEALTHCHECKS_DATA_URL: optionalUrl,
     /** The web's internal health route (e.g. http://web:3000/api/health). */
     MBOARD_WEB_HEALTH_URL: optionalUrl,
     /**
@@ -133,6 +150,12 @@ const workerEnvironmentObject = z
         path: ["DATABASE_WORKER_URL"]
       });
     }
+    if (value.HEALTHCHECKS_DATA_URL && !value.HEALTHCHECKS_DATA_URL.startsWith("https://"))
+      context.addIssue({
+        code: "custom",
+        message: "The Healthchecks URL must use HTTPS.",
+        path: ["HEALTHCHECKS_DATA_URL"]
+      });
     if (value.HEALTHCHECKS_WORKER_URL) {
       if (!value.HEALTHCHECKS_WORKER_URL.startsWith("https://"))
         context.addIssue({
@@ -195,9 +218,10 @@ type WorkerDependencies = {
   keyring: CredentialKeyring | null;
   processId: string;
   ownerGateHash: string | null;
+  startedAt: Date;
+  clock: Clock;
+  refreshPauses: RefreshPauses;
 };
-
-type PersonalTarget = { ownerId: string; connectionId: string; vehicleId: string };
 
 export function nextRestRetryDelay(
   attemptCount: number,
@@ -205,28 +229,17 @@ export function nextRestRetryDelay(
   random = Math.random
 ): number {
   if (retryAfterSeconds !== undefined) {
-    return Math.max(retryAfterSeconds * 1_000, 60_000);
+    return Math.max(
+      Math.min(retryAfterSeconds, BMW_PERSONAL_POLICY.maximumRetryAfterSeconds) * 1_000,
+      60_000
+    );
   }
   const base = Math.min(60_000 * 2 ** Math.max(0, attemptCount - 1), 15 * 60_000);
   return Math.round(base * (0.8 + random() * 0.4));
 }
 
-export function shouldLogMqttIngestionSummary(
-  result: { inserted: number; conflicts: number },
-  lastLoggedAt: number,
-  now: number
-): boolean {
-  return (result.inserted > 0 || result.conflicts > 0) && now - lastLoggedAt >= 60_000;
-}
-
 function ownerGateHash(email: string): string {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
-}
-
-function sameIdentity(left: string, right: string): boolean {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function personalProvider(dependencies: WorkerDependencies, target: PersonalTarget) {
@@ -246,28 +259,37 @@ function personalProvider(dependencies: WorkerDependencies, target: PersonalTarg
   });
 }
 
-function sanitizedTelemetryEnvelope(measurements: readonly NormalizedMeasurement[]) {
-  return measurements.map((measurement) => ({
-    descriptor: measurement.descriptor,
-    measuredAt: measurement.measuredAt?.toISOString() ?? null,
-    observedAt: measurement.observedAt.toISOString(),
-    providerEnvelopeAt: measurement.providerEnvelopeAt?.toISOString() ?? null,
-    normalizedValue: measurement.normalizedValue,
-    normalizedStatusCode: measurement.normalizedStatusCode,
-    structuredValue: measurement.structuredValue,
-    canonicalUnit: measurement.canonicalUnit,
-    originalValue: measurement.originalValue,
-    originalUnit: measurement.originalUnit,
-    availability: measurement.availability,
-    reason: measurement.reason
-  }));
+/** What the token module needs; `null` while personal BMW access isn't configured. */
+function tokenDependencies(
+  dependencies: WorkerDependencies,
+  target: PersonalTarget
+): TokenDependencies | null {
+  if (!dependencies.keyring || !dependencies.environment.BMW_PERSONAL_CLIENT_ID) return null;
+  return {
+    connections: dependencies.connections,
+    keyring: dependencies.keyring,
+    provider: personalProvider(dependencies, target),
+    pauses: dependencies.refreshPauses,
+    clock: dependencies.clock,
+    log
+  };
 }
 
-function log(level: "info" | "error", event: string, details: Record<string, unknown> = {}) {
-  const redacted = redactCredentialFields(details) as Record<string, unknown>;
-  process.stdout.write(
-    `${JSON.stringify({ level, event, ...redacted, at: new Date().toISOString() })}\n`
-  );
+function streamDependencies(
+  dependencies: WorkerDependencies,
+  target: PersonalTarget
+): StreamDependencies {
+  const tokens = tokenDependencies(dependencies, target);
+  if (!tokens) throw new Error("personal_provider_configuration_missing");
+  return {
+    ...tokens,
+    connections: dependencies.connections,
+    telemetry: dependencies.telemetry,
+    ownerGateHash: dependencies.ownerGateHash,
+    processId: dependencies.processId,
+    startedAt: dependencies.startedAt,
+    createStream: () => new BmwMqttStream()
+  };
 }
 
 const allowedWorkerErrors = new Set([
@@ -351,424 +373,11 @@ function readWorkerEnvironment(source: Record<string, string | undefined>): {
 }
 
 function workerErrorCode(error: unknown): string {
-  if (error instanceof BmwProviderError) return error.code;
+  if (error instanceof BmwProviderError || error instanceof TokenRefreshDeferredError)
+    return error.code;
+  if (error instanceof CredentialUnreadableError) return "credentials_unreadable";
   if (error instanceof Error && allowedWorkerErrors.has(error.message)) return error.message;
   return "unexpected_worker_error";
-}
-
-function abortWait(signal: AbortSignal): { promise: Promise<void>; cancel: () => void } {
-  let listener: (() => void) | null = null;
-  const promise = new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve();
-    listener = resolve;
-    signal.addEventListener("abort", listener, { once: true });
-  });
-  return {
-    promise,
-    cancel: () => {
-      if (listener) signal.removeEventListener("abort", listener);
-      listener = null;
-    }
-  };
-}
-
-export function createObservedFailureSignal(): {
-  promise: Promise<void>;
-  fail: (error: Error) => void;
-  throwIfFailed: () => void;
-} {
-  let failure: Error | null = null;
-  let resolveFailure!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    resolveFailure = resolve;
-  });
-  return {
-    promise,
-    fail: (error) => {
-      if (failure) return;
-      failure = error;
-      resolveFailure();
-    },
-    throwIfFailed: () => {
-      if (failure) throw failure;
-    }
-  };
-}
-
-function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve();
-    const onAbort = () => {
-      clearTimeout(timeout);
-      resolve();
-    };
-    const timeout = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, delayMs);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-async function freshPersonalTokens(
-  dependencies: WorkerDependencies,
-  target: PersonalTarget,
-  connection: Awaited<ReturnType<BmwConnectionRepository["getPrivateConnection"]>>,
-  now: Date,
-  fence:
-    | { streamFence: { leaseOwner: string; leaseGeneration: number } }
-    | { syncFence: { runId: string; claimToken: string } }
-) {
-  if (!connection || !dependencies.keyring || !dependencies.environment.BMW_PERSONAL_CLIENT_ID)
-    throw new Error("personal_provider_configuration_missing");
-  const context = { ownerId: target.ownerId, connectionId: target.connectionId };
-  let refreshRequested = false;
-  let authGeneration = {
-    stateVersion: connection.stateVersion,
-    tokenVersion: connection.tokenVersion
-  };
-  try {
-    const tokens = await dependencies.connections.withSerializedRefresh({
-      ownerId: target.ownerId,
-      connectionId: target.connectionId,
-      now,
-      ...fence,
-      refresh: async (current) => {
-        authGeneration = {
-          stateVersion: current.stateVersion,
-          tokenVersion: current.tokenVersion
-        };
-        const currentAccess = current.encryptedAccessToken
-          ? decryptCredential(
-              current.encryptedAccessToken,
-              { ...context, kind: "access_token" },
-              dependencies.keyring!
-            )
-          : null;
-        const currentId = current.encryptedIdToken
-          ? decryptCredential(
-              current.encryptedIdToken,
-              { ...context, kind: "id_token" },
-              dependencies.keyring!
-            )
-          : null;
-        const stillFresh =
-          currentAccess &&
-          currentId &&
-          current.accessTokenExpiresAt &&
-          current.idTokenExpiresAt &&
-          Math.min(current.accessTokenExpiresAt.getTime(), current.idTokenExpiresAt.getTime()) >
-            now.getTime() + 5 * 60_000;
-        if (stillFresh)
-          return {
-            value: {
-              accessToken: currentAccess,
-              idToken: currentId,
-              idTokenExpiresAt: current.idTokenExpiresAt!,
-              authStateVersion: current.stateVersion,
-              authTokenVersion: current.tokenVersion
-            },
-            encryptedAccessToken: current.encryptedAccessToken!,
-            encryptedIdToken: current.encryptedIdToken!,
-            accessTokenExpiresAt: current.accessTokenExpiresAt!,
-            idTokenExpiresAt: current.idTokenExpiresAt!,
-            write: false
-          };
-        if (!current.encryptedRefreshToken || !current.encryptedStreamingUsername)
-          throw new Error("refresh_token_unavailable");
-        const refreshToken = decryptCredential(
-          current.encryptedRefreshToken,
-          { ...context, kind: "refresh_token" },
-          dependencies.keyring!
-        );
-        const expectedIdentity = decryptCredential(
-          current.encryptedStreamingUsername,
-          { ...context, kind: "streaming_username" },
-          dependencies.keyring!
-        );
-        refreshRequested = true;
-        const tokens = await personalProvider(dependencies, target).refreshTokens(
-          refreshToken,
-          now,
-          current.refreshTokenExpiresAt ?? undefined
-        );
-        const accountHash = createHash("sha256").update(tokens.gcid).digest("hex");
-        if (
-          !sameIdentity(tokens.gcid, expectedIdentity) ||
-          !current.externalAccountHash ||
-          !sameIdentity(accountHash, current.externalAccountHash)
-        )
-          throw new BmwProviderError("unauthorized", "BMW account identity changed.");
-        return {
-          value: {
-            accessToken: tokens.accessToken,
-            idToken: tokens.idToken,
-            idTokenExpiresAt: tokens.idTokenExpiresAt,
-            authStateVersion: current.stateVersion,
-            authTokenVersion: current.tokenVersion + 1
-          },
-          encryptedAccessToken: encryptCredential(
-            tokens.accessToken,
-            { ...context, kind: "access_token" },
-            dependencies.keyring!
-          ),
-          encryptedIdToken: encryptCredential(
-            tokens.idToken,
-            { ...context, kind: "id_token" },
-            dependencies.keyring!
-          ),
-          ...(tokens.refreshTokenReplaced
-            ? {
-                encryptedRefreshToken: encryptCredential(
-                  tokens.refreshToken,
-                  { ...context, kind: "refresh_token" },
-                  dependencies.keyring!
-                ),
-                refreshTokenExpiresAt: tokens.refreshTokenExpiresAt
-              }
-            : {}),
-          accessTokenExpiresAt: tokens.accessTokenExpiresAt,
-          idTokenExpiresAt: tokens.idTokenExpiresAt
-        };
-      }
-    });
-    if (refreshRequested)
-      log("info", "token_refresh_persisted", { tokenVersion: tokens.authTokenVersion });
-    return tokens;
-  } catch (error) {
-    if (error instanceof BmwProviderError && error.code === "invalid_grant") {
-      await dependencies.connections.requireReauthorization({
-        ownerId: target.ownerId,
-        connectionId: target.connectionId,
-        errorCode: "invalid_grant",
-        expectedStateVersion: authGeneration.stateVersion,
-        expectedTokenVersion: authGeneration.tokenVersion,
-        ...fence
-      });
-    } else if (
-      refreshRequested &&
-      !(
-        error instanceof Error &&
-        ["refresh_fence_lost", "refresh_scope_unavailable"].includes(error.message)
-      )
-    ) {
-      await dependencies.connections.requireReauthorization({
-        ownerId: target.ownerId,
-        connectionId: target.connectionId,
-        errorCode: "refresh_outcome_uncertain",
-        expectedStateVersion: authGeneration.stateVersion,
-        expectedTokenVersion: authGeneration.tokenVersion,
-        ...fence
-      });
-    }
-    throw error;
-  }
-}
-
-async function runPersonalStreamSession(
-  dependencies: WorkerDependencies,
-  target: PersonalTarget,
-  signal: AbortSignal
-): Promise<void> {
-  if (!dependencies.keyring) throw new Error("personal_provider_configuration_missing");
-  let attempt = 0;
-  let hasConnected = false;
-  let lastIngestionSummaryAt = 0;
-  while (!signal.aborted) {
-    const workerId = `${dependencies.processId}:stream:${randomUUID()}`;
-    const now = new Date();
-    const lease = await dependencies.connections.acquireLease({
-      ownerId: target.ownerId,
-      connectionId: target.connectionId,
-      workerId,
-      now,
-      durationMs: 90_000
-    });
-    if (!lease) return;
-    await dependencies.connections.setStreamStatus({
-      ownerId: target.ownerId,
-      connectionId: target.connectionId,
-      workerId,
-      generation: lease.generation,
-      status: "connecting",
-      errorCode: null
-    });
-    const stream = new BmwMqttStream();
-    let renewal: ReturnType<typeof setInterval> | undefined;
-    let sessionErrorCode: string | null = null;
-    let permanentAuthenticationFailure = false;
-    let authGeneration: { stateVersion: number; tokenVersion: number } | null = null;
-    try {
-      const context = await dependencies.connections.getWorkerContext(
-        target.ownerId,
-        target.connectionId,
-        target.vehicleId
-      );
-      if (!context?.connection.encryptedStreamingUsername) return;
-      if (
-        !dependencies.ownerGateHash ||
-        !context.connection.personalOwnerHash ||
-        !sameIdentity(dependencies.ownerGateHash, context.connection.personalOwnerHash)
-      )
-        throw new Error("personal_owner_not_allowed");
-      const tokens = await freshPersonalTokens(
-        dependencies,
-        target,
-        context.connection,
-        new Date(),
-        { streamFence: { leaseOwner: workerId, leaseGeneration: lease.generation } }
-      );
-      authGeneration = {
-        stateVersion: tokens.authStateVersion,
-        tokenVersion: tokens.authTokenVersion
-      };
-      const username = decryptCredential(
-        context.connection.encryptedStreamingUsername,
-        { ownerId: target.ownerId, connectionId: target.connectionId, kind: "streaming_username" },
-        dependencies.keyring
-      );
-      let streamReady = false;
-      let startupStreamError: Error | null = null;
-      const sessionFailure = createObservedFailureSignal();
-      await stream.start({
-        username,
-        idToken: tokens.idToken,
-        vin: context.link.externalVin,
-        signal,
-        onEnvelope: async (envelope) => {
-          const receivedAt = envelope.receivedAt;
-          attempt = 0;
-          const measurements = envelope.measurements.flatMap((measurement) => {
-            const value = normalizeMeasurement(measurement, receivedAt);
-            return value ? [{ ...value }] : [];
-          });
-          const ingestion = await dependencies.telemetry.ingest({
-            ownerId: target.ownerId,
-            vehicleId: target.vehicleId,
-            connectionId: target.connectionId,
-            source: "bmw_mqtt",
-            receivedAt,
-            leaseOwner: workerId,
-            leaseGeneration: lease.generation,
-            measurements,
-            sanitizedRaw: sanitizedTelemetryEnvelope(measurements)
-          });
-          const summaryAt = Date.now();
-          if (shouldLogMqttIngestionSummary(ingestion, lastIngestionSummaryAt, summaryAt)) {
-            lastIngestionSummaryAt = summaryAt;
-            log("info", "mqtt_ingestion_summary", {
-              measurementCount: measurements.length,
-              inserted: ingestion.inserted,
-              duplicates: ingestion.duplicates,
-              conflicts: ingestion.conflicts
-            });
-          }
-        },
-        onError: (error) => {
-          if (streamReady) sessionFailure.fail(error);
-          else startupStreamError = error;
-        }
-      });
-      streamReady = true;
-      if (startupStreamError) throw startupStreamError;
-      const subscribed = await dependencies.connections.setStreamStatus({
-        ownerId: target.ownerId,
-        connectionId: target.connectionId,
-        workerId,
-        generation: lease.generation,
-        status: "subscribed",
-        errorCode: null
-      });
-      if (!subscribed) throw new Error("connection_lease_lost");
-      log("info", "mqtt_subscription_succeeded", { reconnected: hasConnected });
-      if (hasConnected) {
-        await dependencies.connections.requestReconcile(
-          target.ownerId,
-          target.connectionId,
-          target.vehicleId
-        );
-      }
-      hasConnected = true;
-      renewal = setInterval(() => {
-        void dependencies.connections
-          .renewLease({
-            ownerId: target.ownerId,
-            connectionId: target.connectionId,
-            workerId,
-            generation: lease.generation,
-            now: new Date(),
-            durationMs: 90_000
-          })
-          .then((renewed) => {
-            if (!renewed) sessionFailure.fail(new Error("connection_lease_lost"));
-          })
-          .catch(() => sessionFailure.fail(new Error("connection_lease_lost")));
-      }, 30_000);
-      const tokenRotationDelay = Math.max(
-        1_000,
-        tokens.idTokenExpiresAt.getTime() - Date.now() - 2 * 60_000
-      );
-      const aborted = abortWait(signal);
-      let tokenTimeout: ReturnType<typeof setTimeout> | undefined;
-      const tokenElapsed = new Promise<void>((resolve) => {
-        tokenTimeout = setTimeout(resolve, tokenRotationDelay);
-      });
-      try {
-        await Promise.race([sessionFailure.promise, tokenElapsed, aborted.promise]);
-        sessionFailure.throwIfFailed();
-      } finally {
-        if (tokenTimeout) clearTimeout(tokenTimeout);
-        aborted.cancel();
-      }
-    } catch (error) {
-      permanentAuthenticationFailure =
-        (error instanceof BmwProviderError &&
-          (error.code === "invalid_grant" ||
-            error.code === "unauthorized" ||
-            error.code === "forbidden")) ||
-        (error instanceof Error && isPermanentMqttAuthenticationError(error));
-      sessionErrorCode = permanentAuthenticationFailure
-        ? "authorization_failed"
-        : error instanceof BmwProviderError
-          ? error.code
-          : error instanceof Error && error.message === "connection_lease_lost"
-            ? "connection_lease_lost"
-            : "stream_error";
-      if (permanentAuthenticationFailure && authGeneration)
-        await dependencies.connections.requireReauthorization({
-          ownerId: target.ownerId,
-          connectionId: target.connectionId,
-          errorCode: "stream_authorization_failed",
-          expectedStateVersion: authGeneration.stateVersion,
-          expectedTokenVersion: authGeneration.tokenVersion,
-          streamFence: { leaseOwner: workerId, leaseGeneration: lease.generation }
-        });
-      log("error", "stream_session_failed", {
-        errorCode: sessionErrorCode
-      });
-    } finally {
-      if (renewal) clearInterval(renewal);
-      await stream.stop();
-      await dependencies.connections.setStreamStatus({
-        ownerId: target.ownerId,
-        connectionId: target.connectionId,
-        workerId,
-        generation: lease.generation,
-        status: signal.aborted ? "stopped" : "backoff",
-        errorCode: sessionErrorCode
-      });
-      await dependencies.connections.releaseLease({
-        ownerId: target.ownerId,
-        connectionId: target.connectionId,
-        workerId,
-        generation: lease.generation
-      });
-    }
-    if (signal.aborted) return;
-    if (permanentAuthenticationFailure) return;
-    const delay = nextBmwReconnectDelay(attempt++);
-    await cancellableDelay(delay, signal);
-  }
 }
 
 export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<boolean> {
@@ -792,7 +401,6 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
       run.vehicle_id
     );
     if (!context) throw new Error("worker_scope_unavailable");
-    const operationStartedAt = new Date();
     if (context.connection.providerMode === "mock") {
       const provider = new DeterministicMockBmwProvider();
       const snapshot = await provider.getSnapshot("", context.link.externalVin);
@@ -818,24 +426,28 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
       if (
         !dependencies.ownerGateHash ||
         !context.connection.personalOwnerHash ||
-        !sameIdentity(dependencies.ownerGateHash, context.connection.personalOwnerHash)
+        !constantTimeEqual(dependencies.ownerGateHash, context.connection.personalOwnerHash)
       )
         throw new Error("personal_owner_not_allowed");
-      const clientId = dependencies.environment.BMW_PERSONAL_CLIENT_ID;
-      if (!clientId) throw new Error("personal_provider_configuration_missing");
       if (!context.link.containerId) throw new Error("personal_mapping_incomplete");
-      const tokens = await freshPersonalTokens(
-        dependencies,
-        { ownerId: run.owner_id, connectionId: run.connection_id, vehicleId: run.vehicle_id },
-        context.connection,
-        operationStartedAt,
-        { syncFence: { runId: run.id, claimToken: run.claim_token } }
-      );
-      const snapshot = await personalProvider(dependencies, {
+      const target = {
         ownerId: run.owner_id,
         connectionId: run.connection_id,
         vehicleId: run.vehicle_id
-      }).getSnapshot(tokens.accessToken, context.link.externalVin, context.link.containerId);
+      };
+      const credentials = tokenDependencies(dependencies, target);
+      if (!credentials) throw new Error("personal_provider_configuration_missing");
+      const tokens = await sessionTokens(
+        credentials,
+        target,
+        { syncFence: { runId: run.id, claimToken: run.claim_token } },
+        { minimumValidityMs: 5 * 60_000 }
+      );
+      const snapshot = await personalProvider(dependencies, target).getSnapshot(
+        tokens.accessToken,
+        context.link.externalVin,
+        context.link.containerId
+      );
       const receivedAt = snapshot.receivedAt;
       const normalized = snapshot.measurements.flatMap((measurement) => {
         const value = normalizeMeasurement(measurement, receivedAt);
@@ -865,6 +477,20 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
     });
   } catch (error) {
     const errorCode = workerErrorCode(error);
+    if (error instanceof TokenRefreshDeferredError) {
+      // BMW was not asked for data, so this doesn't use up one of the sync's attempts.
+      await dependencies.connections.retrySync({
+        ownerId: run.owner_id,
+        runId: run.id,
+        connectionId: run.connection_id,
+        errorCode,
+        nextAttemptAt: error.retryAt,
+        claimToken: run.claim_token,
+        countAttempt: false
+      });
+      log("info", "sync_waits_for_token_refresh", { errorCode });
+      return true;
+    }
     const retryable =
       error instanceof BmwProviderError &&
       (error.code === "rate_limited" ||
@@ -929,7 +555,10 @@ export async function startWorker(
     processId: `worker:${process.pid}:${randomUUID()}`,
     ownerGateHash: environment.BMW_ALLOWED_OWNER_EMAIL
       ? ownerGateHash(environment.BMW_ALLOWED_OWNER_EMAIL)
-      : null
+      : null,
+    startedAt: new Date(),
+    clock: systemClock,
+    refreshPauses: new RefreshPauses()
   };
   const abort = new AbortController();
   const streamSessions = new Map<string, Promise<void>>();
@@ -983,6 +612,19 @@ export async function startWorker(
     log("info", "reminders_disabled", {
       reason: environment.MBOARD_REMINDERS === "off" ? "switched_off" : "email_not_configured"
     });
+  const dataAlarmUrl = environment.HEALTHCHECKS_DATA_URL;
+  const dataAlarm = startDataAlarm(
+    {
+      repository: new DataAlarmRepository(database.db),
+      storedCredentials: () => dependencies.connections.listStoredCredentials(),
+      keyring,
+      remindersOn: emailSettings !== null,
+      ...(dataAlarmUrl ? { ping: { url: dataAlarmUrl, send: sendHealthcheckPing } } : {}),
+      clock: systemClock,
+      log
+    },
+    abort.signal
+  );
   try {
     while (!abort.signal.aborted) {
       lastLoopAt = Date.now();
@@ -1026,7 +668,11 @@ export async function startWorker(
         for (const target of targets) {
           const key = target.connectionId;
           if (streamSessions.has(key)) continue;
-          const session = runPersonalStreamSession(dependencies, target, abort.signal)
+          const session = runPersonalStreamSession(
+            streamDependencies(dependencies, target),
+            target,
+            abort.signal
+          )
             .catch(() => {
               log("error", "stream_session_rejected", {
                 errorCode: "stream_session_rejected"
@@ -1051,13 +697,11 @@ export async function startWorker(
       })
     ]);
     if (shutdownTimer) clearTimeout(shutdownTimer);
-    await Promise.all([heartbeat, reminders]);
+    await Promise.all([heartbeat, reminders, dataAlarm]);
     await database.pool.end();
     log("info", "worker_stopped");
   }
 }
-
-export const personalWorkerCapabilities = { stream: BmwMqttStream, encryptCredential };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   void startWorker().catch((error: unknown) => {

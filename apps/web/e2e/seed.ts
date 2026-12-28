@@ -15,6 +15,8 @@ import {
 import { localCalendarDate } from "@mboard/domain";
 import { randomUUID } from "node:crypto";
 
+import { RefreshPauses } from "../../worker/src/bmw-tokens";
+import { systemClock } from "../../worker/src/clock";
 import { runWorkerOnce } from "../../worker/src/index";
 
 import { auth } from "../lib/auth";
@@ -181,7 +183,10 @@ async function seedOverviewFixtures() {
       },
       keyring: null,
       processId: "e2e-seed-mock-worker",
-      ownerGateHash: null
+      ownerGateHash: null,
+      startedAt: new Date(),
+      clock: systemClock,
+      refreshPauses: new RefreshPauses()
     };
     for (let processed = 0; processed < mockFixtures.length * 2; processed += 1)
       if (!(await runWorkerOnce(dependencies))) break;
@@ -1484,6 +1489,66 @@ async function seedReminderFixtures() {
   }
 }
 
+/**
+ * M12f (bmw-connection.spec.ts): per project one owner with three cars: one on the mock connection,
+ * whose daily BMW requests are used up, one on a personal connection that BMW refused, and one
+ * without a connection. The personal rows hold no credentials; nothing can reach BMW with them.
+ */
+async function seedBmwConnectionFixtures() {
+  const garage = new GarageRepository(database.db);
+  const connections = new BmwConnectionRepository(database.db);
+  for (const project of ["desktop", "mobile"] as const) {
+    const ownerId = await createVerifiedUser(`e2e-m12f-${project}@example.invalid`);
+    const car = await garage.create(ownerId, { ...syntheticVehicle, model: "Synthetic M12f car" });
+    const vin = "WBAE2EM2F00000001";
+    const second = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M12f second car",
+      vin
+    });
+    await garage.create(ownerId, { ...syntheticVehicle, model: "Synthetic M12f third car" });
+    const mock = await connections.createMock(ownerId, car.id);
+    if (!mock) throw new Error("Synthetic M12f mock connection could not be created.");
+    const client = await database.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('mboard.owner_id', $1, true)", [ownerId]);
+      // Also tomorrow's requests, for a run across midnight UTC.
+      await client.query(
+        `insert into bmw_rest_budgets (owner_id, connection_id, window_started_at, used)
+         select $1, $2, day, 50 from unnest($3::timestamptz[]) as day`,
+        [
+          ownerId,
+          mock.id,
+          [0, 1].map((days) => {
+            const now = new Date();
+            return new Date(
+              Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days)
+            );
+          })
+        ]
+      );
+      const refused = await client.query<{ id: string }>(
+        `insert into bmw_connections
+          (owner_id, provider_mode, status, live_enabled, last_error_code, status_changed_at)
+         values ($1, 'personal', 'reauthorization_required', false, 'refresh_outcome_uncertain', now())
+         returning id`,
+        [ownerId]
+      );
+      await client.query(
+        "insert into bmw_vehicle_links (owner_id, vehicle_id, provider_mode, connection_id, external_vin, enabled, verified_at) values ($1, $2, 'personal', $3, $4, true, now())",
+        [ownerId, second.id, refused.rows[0]?.id, vin]
+      );
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -1539,6 +1604,7 @@ async function main() {
     for (const project of ["desktop", "mobile"] as const)
       await createVerifiedUser(`e2e-m12b-nav-${project}@example.invalid`);
     await seedReminderFixtures();
+    await seedBmwConnectionFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

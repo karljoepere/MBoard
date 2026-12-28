@@ -63,6 +63,7 @@ b2_key_id=$(ask "Backblaze B2 application key ID")
 b2_key=$(ask_secret "Backblaze B2 application key")
 healthchecks_backup=$(ask_https_url "Healthchecks.io ping URL of the backup check")
 healthchecks_worker=$(ask_https_url "Healthchecks.io ping URL of the worker check")
+healthchecks_data=$(ask_https_url "Healthchecks.io ping URL of the data check (mboard-data)")
 bmw_client_id=$(ask "BMW CarData client ID (leave empty to add later)")
 bmw_streaming_username=$(ask "BMW CarData streaming username (leave empty to add later)")
 
@@ -92,6 +93,7 @@ B2_KEY_ID=$b2_key_id
 B2_APPLICATION_KEY=$b2_key
 HEALTHCHECKS_BACKUP_URL=$healthchecks_backup
 HEALTHCHECKS_WORKER_URL=$healthchecks_worker
+HEALTHCHECKS_DATA_URL=$healthchecks_data
 MBOARD_BACKUP_TIME=02:10
 
 # Personal BMW mode (ADR-026): off until the owner reconnects BMW from Settings in production.

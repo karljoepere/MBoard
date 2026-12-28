@@ -30,10 +30,12 @@ export type AdministrationHealth = {
     lastFailureAt: string | null;
     emailsSent: number | null;
   } | null;
+  /** M12f: the worker's hourly data alarm; no code means everything was fine. */
+  dataAlarm: { lastCheckedAt: string | null; failureCodes: string[] } | null;
 };
 
 async function operationsHealth(): Promise<
-  Pick<AdministrationHealth, "backup" | "worker" | "reminders">
+  Pick<AdministrationHealth, "backup" | "worker" | "reminders" | "dataAlarm">
 > {
   try {
     const status = await operationsStatusRepository.read();
@@ -54,10 +56,14 @@ async function operationsHealth(): Promise<
         lastSuccessAt: status.reminders.lastSuccessAt?.toISOString() ?? null,
         lastFailureAt: status.reminders.lastFailureAt?.toISOString() ?? null,
         emailsSent: status.reminders.emailsSent
+      },
+      dataAlarm: {
+        lastCheckedAt: status.dataAlarm.lastCheckedAt?.toISOString() ?? null,
+        failureCodes: status.dataAlarm.failureCodes
       }
     };
   } catch {
-    return { backup: null, worker: null, reminders: null };
+    return { backup: null, worker: null, reminders: null, dataAlarm: null };
   }
 }
 

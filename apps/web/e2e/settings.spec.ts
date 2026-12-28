@@ -536,7 +536,7 @@ test.describe("with an own account", () => {
       )
     ).toBeVisible();
     const main = page.getByRole("main");
-    await expect(main).toContainText("0023_m12d_reminders");
+    await expect(main).toContainText("0024_m12f_bmw_reliability");
     await expect(main).toContainText("Reachable");
     await expect(main).toContainText("Development capture");
     // M12a: the E2E run has no backup job and no worker heartbeat.
@@ -544,6 +544,8 @@ test.describe("with an own account", () => {
     await expect(page.getByTestId("health-worker")).toContainText(/Not seen yet|Running · seen/);
     // M12d: the E2E run starts no worker, so there is no reminder run (integration tests cover those).
     await expect(page.getByTestId("health-reminder-emails")).toContainText("Not run yet");
+    // M12f: the data alarm is one line of its own, also checked by the worker only.
+    await expect(page.getByTestId("health-data-alarm")).toContainText("Not checked yet");
     // Never another owner's vehicles.
     await expect(main).not.toContainText(/M2 Competition|Synthetic sold car|WBSYNTH/);
     // The run's many synthetic accounts make the full page too long for one picture.

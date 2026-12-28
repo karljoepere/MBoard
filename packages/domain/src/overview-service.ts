@@ -43,6 +43,8 @@ export type OverviewLinkRecord = {
   streamStatus: SafeBmwConnection["streamStatus"];
   /** `lease_expires_at > now()` evaluated by PostgreSQL, never by the web process clock. */
   leaseActive: boolean;
+  /** This car's own link is the one the connection's stream belongs to. */
+  streamed: boolean;
   /**
    * When new data last arrived for the vehicle in this provider mode, through the stream or a REST
    * snapshot: the newest `telemetry_latest.updated_at`, which is the receipt time of a stored
@@ -160,7 +162,7 @@ export function classifyConnectionHealth(link: OverviewLinkRecord | null): Conne
     return "action_needed";
   // The deterministic mock is snapshot-only: it never holds a stream lease, so it is never live.
   if (link.providerMode === "mock") return "connected_not_streaming";
-  return link.streamStatus === "subscribed" && link.leaseActive
+  return link.streamStatus === "subscribed" && link.leaseActive && link.streamed
     ? "live"
     : "connected_not_streaming";
 }

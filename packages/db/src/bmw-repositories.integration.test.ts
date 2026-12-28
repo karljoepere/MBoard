@@ -3,10 +3,14 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { RefreshPauses } from "../../../apps/worker/src/bmw-tokens";
+import { systemClock } from "../../../apps/worker/src/clock";
 import { runWorkerOnce } from "../../../apps/worker/src/index";
 import { parseBmwMqttEnvelope } from "../../integrations/src/bmw-mqtt";
 import { PersonalBmwCarDataProvider } from "../../integrations/src/bmw-provider";
 import { normalizeMeasurement } from "../../integrations/src/descriptor-registry";
+
+import { signIn } from "../test/bmw-sign-in";
 
 import { BmwConnectionRepository, TelemetryRepository } from "./bmw-repositories";
 import { createDatabase } from "./client";
@@ -78,6 +82,13 @@ function measurement(input: {
     reason: input.value === null ? "provider_value_unavailable" : null,
     dedupKey: input.dedupKey
   };
+}
+
+/** The measurements of a message that has some. */
+function mqttEnvelope(...input: Parameters<typeof parseBmwMqttEnvelope>) {
+  const message = parseBmwMqttEnvelope(...input);
+  if (message.kind !== "measurements") throw new Error("The synthetic message was skipped.");
+  return message.envelope;
 }
 
 async function within<T>(promise: Promise<T>, timeoutMs = 5_000): Promise<T> {
@@ -267,7 +278,9 @@ describe("BMW worker lease and telemetry ingestion", () => {
       })
     ).toBe(false);
 
-    expect(await runtimeConnections.requestSync(ownerC, personalConnectionId, vehicleC)).toBe(true);
+    expect(await runtimeConnections.requestSync(ownerC, personalConnectionId, vehicleC)).toEqual({
+      delayedUntil: null
+    });
     const restRun = await workerConnections.claimNextSync("rest-session", at(40_000));
     expect(restRun).toMatchObject({ owner_id: ownerC, connection_id: personalConnectionId });
     await expect(
@@ -712,11 +725,7 @@ describe("BMW worker lease and telemetry ingestion", () => {
           }
         })
       );
-    const mqtt = parseBmwMqttEnvelope(
-      mqttPayload(65_000),
-      vin,
-      new Date("2026-11-27T08:00:30.000Z")
-    );
+    const mqtt = mqttEnvelope(mqttPayload(65_000), vin, new Date("2026-11-27T08:00:30.000Z"));
     const mqttMeasurements = mqtt.measurements.flatMap((entry) => {
       const normalized = normalizeMeasurement(entry, mqtt.receivedAt);
       return normalized ? [normalized] : [];
@@ -734,7 +743,7 @@ describe("BMW worker lease and telemetry ingestion", () => {
       })
     ).resolves.toEqual({ inserted: 0, duplicates: 1, conflicts: 0 });
 
-    const conflicting = parseBmwMqttEnvelope(
+    const conflicting = mqttEnvelope(
       mqttPayload(65_001),
       vin,
       new Date("2026-11-27T08:00:31.000Z")
@@ -911,15 +920,12 @@ describe("BMW worker lease and telemetry ingestion", () => {
     expect(await runtimeConnections.disconnect(superseded.ownerId, superseded.connectionId)).toBe(
       true
     );
-    const replacement = await runtimeConnections.createPersonalConnection({
+    await signIn(runtimeConnections, {
       connectionId: superseded.connectionId,
       ownerId: superseded.ownerId,
       vehicleId: superseded.vehicleId,
-      encryptedClientId: "synthetic-client-envelope",
-      encryptedStreamingUsername: "synthetic-stream-envelope",
       personalOwnerHash: "reauthorization-superseded"
     });
-    expect(replacement?.stateVersion).toBeGreaterThan(superseded.connection.stateVersion);
     expect(
       await workerConnections.requireReauthorization({
         ownerId: superseded.ownerId,
@@ -935,7 +941,7 @@ describe("BMW worker lease and telemetry ingestion", () => {
     ).toBe(false);
     await expect(
       workerConnections.getPrivateConnection(superseded.ownerId, superseded.connectionId)
-    ).resolves.toMatchObject({ status: "authorization_pending", lastErrorCode: null });
+    ).resolves.toMatchObject({ status: "mapping_required", lastErrorCode: null });
   });
 
   it("serializes sync completion and reauthorization with one connection-first lock order", async () => {
@@ -1116,7 +1122,9 @@ describe("BMW worker lease and telemetry ingestion", () => {
   );
 
   it("rejects refresh persistence after its originating REST claim expires", async () => {
-    expect(await runtimeConnections.requestSync(ownerC, personalConnectionId, vehicleC)).toBe(true);
+    expect(await runtimeConnections.requestSync(ownerC, personalConnectionId, vehicleC)).toEqual({
+      delayedUntil: null
+    });
     const expired = await workerConnections.claimNextSync(
       "expired-refresh",
       new Date(Date.now() - 10 * 60_000)
@@ -1191,53 +1199,16 @@ describe("BMW worker lease and telemetry ingestion", () => {
 
   it("keeps mock history isolated when a vehicle switches to personal mode", async () => {
     const personalId = randomUUID();
-    const transitionAttemptId = randomUUID();
     await administrative.db
       .update(vehicles)
       .set({ vin: "WBAAAAAA000000003" })
       .where(eq(vehicles.id, vehicleA));
-    const pending = await runtimeConnections.createPersonalConnection({
+    const transitionAttemptId = await signIn(runtimeConnections, {
       connectionId: personalId,
       ownerId: ownerA,
       vehicleId: vehicleA,
-      encryptedClientId: "synthetic-transition-client",
-      encryptedStreamingUsername: "synthetic-transition-stream",
       personalOwnerHash: "synthetic-owner-a-gate"
     });
-    await runtimeConnections.saveAuthorizationAttempt({
-      id: transitionAttemptId,
-      ownerId: ownerA,
-      connectionId: personalId,
-      vehicleId: vehicleA,
-      encryptedDeviceCode: "synthetic-transition-device",
-      encryptedCodeVerifier: "synthetic-transition-verifier",
-      encryptedUserCode: "synthetic-transition-code",
-      verificationUri: "https://customer.bmwgroup.com/device",
-      pollIntervalSeconds: 5,
-      expiresAt: new Date(Date.now() + 20 * 60_000),
-      expectedStateVersion: pending!.stateVersion
-    });
-    const poll = await runtimeConnections.claimAuthorizationPoll(
-      ownerA,
-      transitionAttemptId,
-      new Date()
-    );
-    if (poll.kind !== "claimed") throw new Error("Transition authorization was not claimed.");
-    expect(
-      await runtimeConnections.completeAuthorization({
-        ownerId: ownerA,
-        attemptId: transitionAttemptId,
-        claimToken: poll.claimToken,
-        connectionId: personalId,
-        externalAccountHash: "synthetic-transition-account",
-        encryptedAccessToken: "synthetic-transition-access",
-        encryptedIdToken: "synthetic-transition-id",
-        encryptedRefreshToken: "synthetic-transition-refresh",
-        accessTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-        idTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-        refreshTokenExpiresAt: new Date(Date.now() + 14 * 24 * 60 * 60_000)
-      })
-    ).toBe(true);
     const linkClaim = await runtimeConnections.claimAuthorizationLink({
       ownerId: ownerA,
       attemptId: transitionAttemptId,
@@ -1365,8 +1336,7 @@ describe("BMW worker lease and telemetry ingestion", () => {
       encryptedUserCode: "synthetic-user-code-envelope",
       verificationUri: "https://customer.bmwgroup.com/device",
       pollIntervalSeconds: 5,
-      expiresAt: new Date(startedAt.getTime() + 10 * 60_000),
-      expectedStateVersion: 0
+      expiresAt: new Date(startedAt.getTime() + 10 * 60_000)
     });
     expect(saved).not.toBeNull();
     const now = new Date(startedAt.getTime() + 1_000);
@@ -1409,6 +1379,9 @@ describe("BMW worker lease and telemetry ingestion", () => {
         attemptId,
         claimToken: secondClaim.claimToken,
         connectionId: authorizationConnectionId,
+        encryptedClientId: "synthetic-client-envelope",
+        encryptedStreamingUsername: "synthetic-stream-envelope",
+        personalOwnerHash: "synthetic-owner-d-gate",
         externalAccountHash: "synthetic-account-hash",
         encryptedAccessToken: "synthetic-access-envelope",
         encryptedIdToken: "synthetic-id-envelope",
@@ -1425,49 +1398,12 @@ describe("BMW worker lease and telemetry ingestion", () => {
       encryptedCodeVerifier: null,
       encryptedUserCode: null
     });
-    const reactivated = await runtimeConnections.createPersonalConnection({
+    const finalAttemptId = await signIn(runtimeConnections, {
       connectionId: authorizationConnectionId,
       ownerId: ownerD,
       vehicleId: vehicleD,
-      encryptedClientId: "synthetic-client-envelope",
-      encryptedStreamingUsername: "synthetic-stream-envelope",
       personalOwnerHash: "synthetic-owner-d-gate"
     });
-    const finalAttemptId = randomUUID();
-    await runtimeConnections.saveAuthorizationAttempt({
-      id: finalAttemptId,
-      ownerId: ownerD,
-      connectionId: authorizationConnectionId,
-      vehicleId: vehicleD,
-      encryptedDeviceCode: "synthetic-device-envelope-2",
-      encryptedCodeVerifier: "synthetic-verifier-envelope-2",
-      encryptedUserCode: "synthetic-user-code-envelope-2",
-      verificationUri: "https://customer.bmwgroup.com/device",
-      pollIntervalSeconds: 5,
-      expiresAt: new Date(startedAt.getTime() + 20 * 60_000),
-      expectedStateVersion: reactivated!.stateVersion
-    });
-    const finalPoll = await runtimeConnections.claimAuthorizationPoll(
-      ownerD,
-      finalAttemptId,
-      new Date()
-    );
-    if (finalPoll.kind !== "claimed") throw new Error("Final synthetic poll was not claimed.");
-    expect(
-      await runtimeConnections.completeAuthorization({
-        ownerId: ownerD,
-        attemptId: finalAttemptId,
-        claimToken: finalPoll.claimToken,
-        connectionId: authorizationConnectionId,
-        externalAccountHash: "synthetic-account-hash",
-        encryptedAccessToken: "synthetic-access-envelope-2",
-        encryptedIdToken: "synthetic-id-envelope-2",
-        encryptedRefreshToken: "synthetic-refresh-envelope-2",
-        accessTokenExpiresAt: new Date(now.getTime() + 60 * 60_000),
-        idTokenExpiresAt: new Date(now.getTime() + 60 * 60_000),
-        refreshTokenExpiresAt: new Date(now.getTime() + 14 * 24 * 60 * 60_000)
-      })
-    ).toBe(true);
     const linkInput = {
       ownerId: ownerD,
       attemptId: finalAttemptId,
@@ -1518,7 +1454,6 @@ describe("BMW worker lease and telemetry ingestion", () => {
       const ownerId = randomUUID();
       const vehicleId = randomUUID();
       const connectionId = randomUUID();
-      const attemptId = randomUUID();
       const vin = `WBAAAAAA0000000${suffix}`;
       await administrative.db.insert(users).values({
         id: ownerId,
@@ -1533,44 +1468,12 @@ describe("BMW worker lease and telemetry ingestion", () => {
         model: `Synthetic Link Race ${suffix}`,
         vin
       });
-      const pending = await runtimeConnections.createPersonalConnection({
+      const attemptId = await signIn(runtimeConnections, {
         connectionId,
         ownerId,
         vehicleId,
-        encryptedClientId: `synthetic-client-${suffix}`,
-        encryptedStreamingUsername: `synthetic-stream-${suffix}`,
         personalOwnerHash: `synthetic-owner-${suffix}`
       });
-      await runtimeConnections.saveAuthorizationAttempt({
-        id: attemptId,
-        ownerId,
-        connectionId,
-        vehicleId,
-        encryptedDeviceCode: `synthetic-device-${suffix}`,
-        encryptedCodeVerifier: `synthetic-verifier-${suffix}`,
-        encryptedUserCode: `synthetic-code-${suffix}`,
-        verificationUri: "https://customer.bmwgroup.com/device",
-        pollIntervalSeconds: 5,
-        expiresAt: new Date(Date.now() + 20 * 60_000),
-        expectedStateVersion: pending!.stateVersion
-      });
-      const poll = await runtimeConnections.claimAuthorizationPoll(ownerId, attemptId, new Date());
-      if (poll.kind !== "claimed") throw new Error("Synthetic link-race poll was not claimed.");
-      expect(
-        await runtimeConnections.completeAuthorization({
-          ownerId,
-          attemptId,
-          claimToken: poll.claimToken,
-          connectionId,
-          externalAccountHash: `synthetic-link-race-account-${suffix}`,
-          encryptedAccessToken: `synthetic-access-${suffix}`,
-          encryptedIdToken: `synthetic-id-${suffix}`,
-          encryptedRefreshToken: `synthetic-refresh-${suffix}`,
-          accessTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-          idTokenExpiresAt: new Date(Date.now() + 60 * 60_000),
-          refreshTokenExpiresAt: new Date(Date.now() + 14 * 24 * 60 * 60_000)
-        })
-      ).toBe(true);
       const claim = await runtimeConnections.claimAuthorizationLink({
         ownerId,
         attemptId,
@@ -1601,17 +1504,12 @@ describe("BMW worker lease and telemetry ingestion", () => {
     ).resolves.toMatchObject({ status: "disconnected" });
 
     const superseded = await preparedLink("06");
-    const newer = await runtimeConnections.createPersonalConnection({
+    await signIn(runtimeConnections, {
       connectionId: superseded.connectionId,
       ownerId: superseded.ownerId,
       vehicleId: superseded.vehicleId,
-      encryptedClientId: "synthetic-new-client",
-      encryptedStreamingUsername: "synthetic-new-stream",
       personalOwnerHash: "synthetic-new-owner"
     });
-    expect(newer!.stateVersion).toBeGreaterThan(
-      superseded.claim.attempt.expectedConnectionStateVersion
-    );
     expect(
       await runtimeConnections.linkVerifiedVehicle({
         ownerId: superseded.ownerId,
@@ -1625,13 +1523,15 @@ describe("BMW worker lease and telemetry ingestion", () => {
     ).toBe(false);
     await expect(
       runtimeConnections.getPrivateConnection(superseded.ownerId, superseded.connectionId)
-    ).resolves.toMatchObject({ status: "authorization_pending" });
+    ).resolves.toMatchObject({ status: "mapping_required" });
   });
 
   it("processes a deterministic mock snapshot through the real worker boundary", async () => {
     const connection = await runtimeConnections.createMock(ownerB, vehicleB);
     expect(connection).not.toBeNull();
-    expect(await runtimeConnections.requestSync(ownerB, connection!.id, vehicleB)).toBe(true);
+    expect(await runtimeConnections.requestSync(ownerB, connection!.id, vehicleB)).toEqual({
+      delayedUntil: null
+    });
 
     expect(
       await runWorkerOnce({
@@ -1647,7 +1547,10 @@ describe("BMW worker lease and telemetry ingestion", () => {
         },
         keyring: null,
         processId: "worker-test",
-        ownerGateHash: null
+        ownerGateHash: null,
+        startedAt: new Date(),
+        clock: systemClock,
+        refreshPauses: new RefreshPauses()
       })
     ).toBe(true);
     const latest = await new TelemetryRepository(runtime.db).latest(ownerB, vehicleB, "mock");
@@ -1657,7 +1560,9 @@ describe("BMW worker lease and telemetry ingestion", () => {
       .select({ id: telemetrySamples.id })
       .from(telemetrySamples)
       .where(eq(telemetrySamples.ownerId, ownerB));
-    expect(await runtimeConnections.requestSync(ownerB, connection!.id, vehicleB)).toBe(true);
+    expect(await runtimeConnections.requestSync(ownerB, connection!.id, vehicleB)).toEqual({
+      delayedUntil: null
+    });
     expect(
       await runWorkerOnce({
         connections: workerConnections,
@@ -1672,7 +1577,10 @@ describe("BMW worker lease and telemetry ingestion", () => {
         },
         keyring: null,
         processId: "worker-test-dedup",
-        ownerGateHash: null
+        ownerGateHash: null,
+        startedAt: new Date(),
+        clock: systemClock,
+        refreshPauses: new RefreshPauses()
       })
     ).toBe(true);
     const repeatedSampleCount = await administrative.db
@@ -1779,9 +1687,9 @@ describe("BMW worker lease and telemetry ingestion", () => {
         status: "cancelled",
         claimToken: next.claim_token
       });
-    expect(await runtimeConnections.requestSync(crashOwner, connection!.id, crashVehicle)).toBe(
-      true
-    );
+    expect(await runtimeConnections.requestSync(crashOwner, connection!.id, crashVehicle)).toEqual({
+      delayedUntil: null
+    });
     const replacement = await workerConnections.claimNextSync(
       "replacement-worker",
       new Date(start.getTime() + 15 * 60_000 + 4)

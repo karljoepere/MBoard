@@ -22,7 +22,7 @@ export const REMINDER_TIME_ZONE = "Europe/Tallinn";
 export const REMINDER_HOUR = 8;
 /** An issue or task is announced this many days before its deadline. */
 export const DEADLINE_NOTICE_DAYS = 7;
-/** A BMW connection that still needs a new sign-in is mentioned once more after this many days. */
+/** A BMW connection that still needs its owner is mentioned once more after this many days. */
 export const BMW_FOLLOW_UP_DAYS = 3;
 /** "Send me a preview" per user and local day. */
 export const REMINDER_PREVIEWS_PER_DAY = 3;
@@ -43,7 +43,9 @@ export const REMINDER_KINDS = [
   "deadline_approaching",
   "deadline_due",
   "bmw_reauthorization",
-  "bmw_reauthorization_followup"
+  "bmw_reauthorization_followup",
+  "bmw_sign_in_unfinished",
+  "bmw_sign_in_unfinished_followup"
 ] as const;
 export type ReminderKind = (typeof REMINDER_KINDS)[number];
 
@@ -53,7 +55,9 @@ const TYPE_OF_KIND: Record<ReminderKind, ReminderType> = {
   deadline_approaching: "deadlines",
   deadline_due: "deadlines",
   bmw_reauthorization: "bmw",
-  bmw_reauthorization_followup: "bmw"
+  bmw_reauthorization_followup: "bmw",
+  bmw_sign_in_unfinished: "bmw",
+  bmw_sign_in_unfinished_followup: "bmw"
 };
 
 export function reminderType(kind: ReminderKind): ReminderType {
@@ -109,9 +113,13 @@ export type ReminderSchedule = ScheduleIntervals & {
 
 export type ReminderActionItem = { id: string; title: string; deadlineOn: string };
 
-/** Present only while the connection needs a new sign-in. */
+/**
+ * Present only while the connection needs its owner: a new sign-in, or (M12f) one that was started
+ * more than an hour ago and isn't finished.
+ */
 export type ReminderBmwConnection = {
   id: string;
+  status: "reauthorization_required" | "authorization_pending" | "mapping_required";
   stateVersion: number;
   tokenVersion: number;
   /** When the connection entered this state (its last change). */
@@ -238,6 +246,20 @@ function deadlineText(deadlineOn: string, today: string): string {
 // ---------------------------------------------------------------------------------------------
 // Which reminders are due
 
+const BMW_REMINDERS = {
+  reauthorization: {
+    first: { kind: "bmw_reauthorization", text: "BMW connection needs you to sign in again" },
+    followUp: {
+      kind: "bmw_reauthorization_followup",
+      text: "BMW connection still needs you to sign in again"
+    }
+  },
+  unfinished: {
+    first: { kind: "bmw_sign_in_unfinished", text: "BMW sign-in not finished" },
+    followUp: { kind: "bmw_sign_in_unfinished_followup", text: "BMW sign-in still not finished" }
+  }
+} as const;
+
 function candidatesFor(
   vehicle: ReminderVehicle,
   today: string,
@@ -288,23 +310,17 @@ function candidatesFor(
 
   if (vehicle.bmw) {
     const key = { subjectId: vehicle.bmw.id, cycleKey: bmwCycleKey(vehicle.bmw) };
-    const first = recorded({ kind: "bmw_reauthorization", ...key });
-    if (!first)
-      found.push({
-        ...key,
-        kind: "bmw_reauthorization",
-        vehicleId: vehicle.id,
-        text: "BMW connection needs you to sign in again",
-        path: "/settings/bmw"
-      });
-    else if (daysBetween(first.recordedOn, today) >= BMW_FOLLOW_UP_DAYS)
-      found.push({
-        ...key,
-        kind: "bmw_reauthorization_followup",
-        vehicleId: vehicle.id,
-        text: "BMW connection still needs you to sign in again",
-        path: "/settings/bmw"
-      });
+    const wording =
+      vehicle.bmw.status === "reauthorization_required"
+        ? BMW_REMINDERS.reauthorization
+        : BMW_REMINDERS.unfinished;
+    const first = recorded({ kind: wording.first.kind, ...key });
+    const line = !first
+      ? wording.first
+      : daysBetween(first.recordedOn, today) >= BMW_FOLLOW_UP_DAYS
+        ? wording.followUp
+        : null;
+    if (line) found.push({ ...key, ...line, vehicleId: vehicle.id, path: "/settings/bmw" });
   }
   return found;
 }
@@ -342,7 +358,8 @@ export function remindersToSilence(
     const found = dueReminders(current, today).map((reminder) => {
       const vehicle = facts.vehicles.find(({ id }) => id === reminder.vehicleId);
       const recordedOn =
-        reminder.kind === "bmw_reauthorization" && vehicle?.bmw
+        (reminder.kind === "bmw_reauthorization" || reminder.kind === "bmw_sign_in_unfinished") &&
+        vehicle?.bmw
           ? localCalendarDate(vehicle.bmw.since, REMINDER_TIME_ZONE)
           : today;
       return {

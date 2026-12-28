@@ -32,9 +32,9 @@ export async function POST(
       windowSeconds: 60 * 60
     });
     if (!allowed) return apiError(429, "rate_limited", "Sync requests are temporarily limited.");
-    if (!(await bmwService.requestSync(principal, id.data, vehicleId)))
-      return apiError(404, "not_found", "Connection or vehicle link not found.");
-    return privateJson({ data: { requested: true } }, { status: 202 });
+    const sync = await bmwService.requestSync(principal, id.data, vehicleId);
+    if (!sync) return apiError(404, "not_found", "Connection or vehicle link not found.");
+    return privateJson({ data: { requested: true, ...sync } }, { status: 202 });
   } catch (error) {
     return invalidRequest(error);
   }

@@ -4,7 +4,8 @@ import {
   BmwProviderError,
   DeterministicMockBmwProvider,
   PersonalBmwCarDataProvider,
-  createPkce
+  createPkce,
+  retryAfterSeconds
 } from "./bmw-provider";
 
 function json(body: unknown, status = 200, headers?: Record<string, string>): Response {
@@ -114,6 +115,76 @@ describe("BMW personal provider", () => {
         new Date("2026-11-26T10:00:00Z")
       )
     ).rejects.toMatchObject({ code });
+  });
+
+  const poll = (transport: () => Promise<Response>) =>
+    new PersonalBmwCarDataProvider("synthetic-client", transport).pollDeviceAuthorization(
+      {
+        deviceCode: "device",
+        codeVerifier: "verifier",
+        expiresAt: new Date("2026-11-26T10:10:00Z")
+      },
+      new Date("2026-11-26T10:00:00Z")
+    );
+  const refresh = (transport: () => Promise<Response>) =>
+    new PersonalBmwCarDataProvider("synthetic-client", transport).refreshTokens("synthetic");
+  const lost = async (): Promise<Response> => {
+    throw new TypeError("fetch failed");
+  };
+
+  it.each([
+    ["a 503", async () => new Response("<html>", { status: 503 })],
+    ["a 500 with an error word", async () => json({ error: "access_denied" }, 500)],
+    ["a lost connection", lost]
+  ])("keeps a device sign-in pending after %s", async (_name, transport) => {
+    await expect(poll(transport)).resolves.toEqual({
+      pending: true,
+      slowDownSeconds: 0,
+      unanswered: true
+    });
+  });
+
+  it("asks less often after a 429 while polling", async () => {
+    await expect(poll(async () => json({}, 429))).resolves.toEqual({
+      pending: true,
+      slowDownSeconds: 5,
+      unanswered: true
+    });
+  });
+
+  it.each([
+    [400, { error: "invalid_grant" }],
+    [400, "not json"],
+    [401, {}],
+    [403, { error: "invalid_grant" }]
+  ])("reads a refresh answered %i as BMW's refusal of the token", async (status, body) => {
+    await expect(refresh(async () => json(body, status))).rejects.toMatchObject({
+      code: "invalid_grant"
+    });
+  });
+
+  it.each([
+    ["DNS or connection trouble", lost, "provider_unavailable"],
+    ["a 503", async () => json({ error: "invalid_grant" }, 503), "provider_unavailable"],
+    ["a 429", async () => json({ error: "invalid_grant" }, 429), "rate_limited"],
+    ["a 403", async () => json({}, 403), "forbidden"],
+    ["an unreadable answer", async () => new Response("<html>"), "invalid_response"]
+  ])("doesn't read a refresh that met %s as a refusal", async (_name, transport, code) => {
+    await expect(refresh(transport)).rejects.toMatchObject({ code });
+  });
+
+  it("caps every Retry-After at one day", async () => {
+    const now = Date.parse("2026-11-26T10:00:00Z");
+    expect(retryAfterSeconds(null, now)).toBeUndefined();
+    expect(retryAfterSeconds("soon", now)).toBeUndefined();
+    expect(retryAfterSeconds("30", now)).toBe(30);
+    expect(retryAfterSeconds("99999999", now)).toBe(86_400);
+    expect(retryAfterSeconds("Thu, 26 Nov 2026 10:02:00 GMT", now)).toBe(120);
+    expect(retryAfterSeconds("Thu, 26 Nov 2026 09:00:00 GMT", now)).toBe(0);
+    expect(retryAfterSeconds("Sat, 26 Dec 2026 10:00:00 GMT", now)).toBe(86_400);
+    await expect(
+      refresh(async () => json({}, 503, { "retry-after": "999999" }))
+    ).rejects.toMatchObject({ code: "provider_unavailable", retryAfterSeconds: 86_400 });
   });
 
   it("preserves an existing refresh token if refresh omits a replacement", async () => {

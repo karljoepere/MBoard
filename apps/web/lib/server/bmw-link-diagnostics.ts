@@ -1,4 +1,5 @@
 import { BmwProviderError, type BmwContainerCompatibilityDiagnostics } from "@mboard/integrations";
+import { BmwConnectionInUseError } from "@mboard/domain";
 import { ZodError } from "zod";
 
 export type BmwLinkStage =
@@ -50,12 +51,23 @@ function boundedRetryAfter(value: number | undefined): number | undefined {
     : Math.max(1, Math.min(86_400, Math.ceil(value)));
 }
 
+/** "45 seconds", "20 minutes", "5 hours". */
+function waitText(seconds: number): string {
+  const [count, unit] =
+    seconds < 90
+      ? [seconds, "second"]
+      : seconds < 90 * 60
+        ? [Math.ceil(seconds / 60), "minute"]
+        : [Math.ceil(seconds / 3_600), "hour"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
 export function authorizationLinkClaimUnavailable(): BmwLinkFailure {
   return {
     status: 409,
     code: "bmw_link_claim_unavailable",
     message:
-      "This authorization link is expired, already being processed, or no longer current. Check authorization again before retrying.",
+      "This sign-in is already being used or no longer current. Reload the page, and start personal authorization again if it isn't shown anymore.",
     category: "claim_failure"
   };
 }
@@ -73,6 +85,14 @@ export function classifyBmwLinkError(
       category: "invalid_request"
     };
   }
+
+  if (error instanceof BmwConnectionInUseError)
+    return {
+      status: 409,
+      code: "bmw_connection_in_use",
+      message: error.message,
+      category: "claim_failure"
+    };
 
   if (error instanceof BmwProviderError) {
     const providerCode = error.code;
@@ -104,7 +124,7 @@ export function classifyBmwLinkError(
       return {
         status: 502,
         code: "bmw_invalid_response",
-        message: "BMW returned an unexpected response while MBoard was linking the vehicle.",
+        message: "BMW's answer couldn't be read. Your sign-in is kept; try again in a few minutes.",
         category: "provider_response",
         providerCode
       };
@@ -113,14 +133,14 @@ export function classifyBmwLinkError(
       providerCode === "unauthorized" ||
       providerCode === "forbidden" ||
       providerCode === "invalid_grant" ||
+      providerCode === "account_mismatch" ||
       providerCode === "access_denied" ||
       providerCode === "expired_token"
     ) {
       return {
         status: 409,
         code: "bmw_authorization_failed",
-        message:
-          "BMW authorization is no longer valid for this link operation. Start authorization again.",
+        message: "BMW no longer accepts this sign-in. Start personal authorization again.",
         category: "authorization_failure",
         providerCode
       };
@@ -130,8 +150,8 @@ export function classifyBmwLinkError(
         status: 429,
         code: "bmw_quota_exhausted",
         message: retryAfterSeconds
-          ? `BMW requests are temporarily limited. Retry after about ${retryAfterSeconds} seconds.`
-          : "BMW requests are temporarily limited. Retry later.",
+          ? `BMW's request limit is used up. Your sign-in is kept; try again in ${waitText(retryAfterSeconds)}.`
+          : "BMW's request limit is used up. Your sign-in is kept; try again later.",
         category: "quota_exhaustion",
         providerCode,
         ...(retryAfterSeconds ? { retryAfterSeconds } : {})
@@ -159,11 +179,19 @@ export function classifyBmwLinkError(
     return {
       status: 503,
       code: "bmw_provider_unavailable",
-      message: "BMW is temporarily unavailable. Retry the link operation later.",
+      message: "BMW didn't answer. Your sign-in is kept; try again in a few minutes.",
       category: "provider_unavailable",
       providerCode
     };
   }
+
+  if (
+    error instanceof Error &&
+    (error.message === "refresh_scope_unavailable" ||
+      error.message === "refresh_fence_lost" ||
+      error.message === "refresh_operation_busy")
+  )
+    return authorizationLinkClaimUnavailable();
 
   if (
     error instanceof Error &&
@@ -192,7 +220,7 @@ export function classifyBmwLinkError(
     return {
       status: 500,
       code: "bmw_link_configuration_failed",
-      message: "The local BMW connection configuration could not be used.",
+      message: "The server's BMW settings or encryption key couldn't be used for this connection.",
       category: "configuration_failure"
     };
   }
@@ -200,7 +228,7 @@ export function classifyBmwLinkError(
   return {
     status: 503,
     code: "bmw_provider_unavailable",
-    message: "BMW could not complete the vehicle-link operation. Retry later.",
+    message: "BMW didn't answer. Your sign-in is kept; try again in a few minutes.",
     category: "provider_unavailable"
   };
 }

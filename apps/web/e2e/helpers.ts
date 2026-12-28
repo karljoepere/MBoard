@@ -29,6 +29,7 @@ export function accountEmail(
     | "m10b"
     | "m10b-other"
     | "m12d"
+    | "m12f"
     | "m11a"
     | "m11a-admin"
     | "m11a-idle"

@@ -1,4 +1,4 @@
-# Deployment and operations runbook (Milestones 12a to 12e)
+# Deployment and operations runbook (Milestones 12a to 12f)
 
 MBoard runs for the owner on one netcup VPS with Docker Compose: Caddy (HTTPS), the web, the worker, PostgreSQL and a backup job (ADR-026). Images are built by GitHub Actions for a release tag and pulled by the server; the server never builds. Backups go encrypted (restic) to Backblaze B2; Healthchecks.io alerts when a backup or the worker stops. This page is the owner's step-by-step guide: the PC steps are for Windows PowerShell with the built-in OpenSSH client, the server steps for Ubuntu 24.04. Replace values in `<angle brackets>`.
 
@@ -130,12 +130,13 @@ The free plan allows 3,000 emails a month and 100 a day; MBoard sends verificati
 
 ## 9. Alerts: Healthchecks.io
 
-Create two checks with email notifications:
+Create three checks with email notifications:
 
 - **mboard-backup** — period 1 day, grace 2 hours. The backup pings it after each success and `/fail` after a failure.
 - **mboard-worker** — period 5 minutes, grace 5 minutes. The worker pings it every minute, only while its loop runs and the website's health check answers.
+- **mboard-data** (since `v0.17.0`) — period 1 hour, grace 2 hours. The worker checks every hour whether BMW data still arrives and whether the reminder emails go out. It pings the check when all is well and `/fail` when not ("BMW stopped sending data" below).
 
-Copy both ping URLs (`https://hc-ping.com/<uuid>`).
+Copy the ping URLs (`https://hc-ping.com/<uuid>`).
 
 ## 10. Production settings (server)
 
@@ -144,7 +145,7 @@ cd /opt/mboard
 scripts/generate-production-env.sh
 ```
 
-It asks for the domain, whether to redirect `www.<domain>` too (answer `on` only when its A record from step 6 exists), your email (the only account that may connect BMW), the Resend key, the B2 bucket, endpoint and key, the two Healthchecks URLs and, if you have them, the BMW CarData client ID and streaming username. It generates every password and secret, writes `.env.production` with mode 0600 and refuses to overwrite an existing file. **It shows the restic password once: store it in the password manager now,** then copy the whole file there too (`cat .env.production`, select, copy; close the terminal afterwards). Personal BMW stays off (`BMW_PROVIDER=mock`) until step 16. `infra/production.env.example` lists every setting with placeholders.
+It asks for the domain, whether to redirect `www.<domain>` too (answer `on` only when its A record from step 6 exists), your email (the only account that may connect BMW), the Resend key, the B2 bucket, endpoint and key, the three Healthchecks URLs (the one for data may stay empty) and, if you have them, the BMW CarData client ID and streaming username. It generates every password and secret, writes `.env.production` with mode 0600 and refuses to overwrite an existing file. **It shows the restic password once: store it in the password manager now,** then copy the whole file there too (`cat .env.production`, select, copy; close the terminal afterwards). Personal BMW stays off (`BMW_PROVIDER=mock`) until step 16. `infra/production.env.example` lists every setting with placeholders.
 
 ## 11. Release images (owner, after the merge)
 
@@ -236,6 +237,28 @@ When `https://mboard.ee` has worked for a few days (including a certificate rene
 3. On the server: `cd /opt/mboard && scripts/deploy.sh <new version>`. Read the release's notes first, also for a migration.
 4. Note the last lines: the snapshot and the rollback command. They stay in `.env.rollback` on the server too, until the next deploy.
 
+### Before deploying `v0.17.0` (once)
+
+The new `mboard-data` check has to exist first; without it the worker runs but its alarm reaches nobody.
+
+1. Healthchecks → **Add Check**: name `mboard-data`, schedule "Simple", period **1 hour**, grace **2 hours**. Under "Notification Methods" your email must be on, as for the other two.
+2. Copy its ping URL (`https://hc-ping.com/<uuid>`).
+3. On the server: `nano /opt/mboard/.env.production` and add one line (own value, no spaces, no quotes):
+
+   ```bash
+   HEALTHCHECKS_DATA_URL=https://hc-ping.com/<uuid>
+   ```
+
+4. Add the same line to the copy of the file in Bitwarden.
+5. Deploy as above. The release has a migration (`0024`), so going back means `scripts/rollback.sh` with the command the deploy prints.
+
+**After the deploy,** within about three minutes:
+
+- `mboard-data` is green in Healthchecks ("last ping" just now).
+- Settings › BMW CarData says "Connected. Live updates are on." The worker waits 65 seconds after the old connection before it opens the new one, so "starting" or "interrupted" for a minute or two is normal. You don't sign in to BMW again.
+- Settings › Administration › Health has the line "Data alarm: OK · checked …".
+- `scripts/mboard-compose.sh logs --since 10m worker` has `mqtt_subscription_succeeded` and `data_alarm_ok`.
+
 ## Roll back
 
 - **No migration since the previous version** (the release's notes say so): `scripts/deploy.sh <previous version>`. Nothing is lost.
@@ -258,6 +281,7 @@ scripts/mboard-compose.sh logs --tail 200 web        # also worker, caddy, postg
 scripts/mboard-compose.sh run --rm tools snapshots
 scripts/mboard-compose.sh run --rm tools counts
 scripts/mboard-compose.sh run --rm tools storage-verify
+scripts/mboard-compose.sh run --rm tools telemetry-report   # BMW values stored per day (30 days), table size; reads only
 df -h /; docker system df
 ```
 
@@ -293,7 +317,47 @@ Logs rotate at 10 MB × 3 per service. Caddy writes no access log (it would reco
 
   Deploys remove old MBoard images themselves. The alarm ends with the next good backup.
 - **mboard-worker down:** `scripts/mboard-compose.sh ps` and `logs --tail 100 worker web`. The worker pings only while the website is healthy too, so this alert also covers the site being down. `scripts/mboard-compose.sh up -d --wait` restarts anything stopped. If the worker keeps restarting, its last log line has `worker_fatal` with a code: `worker_configuration_invalid` names the wrong settings of `.env.production` (never their values), `database_unreachable` means PostgreSQL.
+- **mboard-data down or failed:** "BMW stopped sending data" below. *Failed* means that a check found a problem; *down* without a failure means that the worker didn't check at all, so look at `mboard-worker` first.
 - **The server is unreachable:** netcup Server Control Panel → restart, the console or the rescue system. If the disk or server is lost: "New server from a backup".
+
+## BMW stopped sending data (`mboard-data`)
+
+Settings › Administration › Health, "Data alarm", says what is wrong in words. The log has the code:
+
+```bash
+scripts/mboard-compose.sh logs --since 2h worker | grep data_alarm
+```
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `bmw_no_data` | The connection says it works, but for 24 hours no value arrived and no sync succeeded | Settings › BMW CarData → **Sync now**, then look at the card's text and `logs --since 1h worker`. If BMW answers and stays silent, check in your BMW account that CarData is still active for the car |
+| `bmw_sign_in_needed` | BMW has refused the saved sign-in for more than 24 hours | Settings › BMW CarData → **Start personal authorization** |
+| `bmw_sign_in_unfinished` | A sign-in was started more than 24 hours ago and not finished | Finish it there (**Load vehicles from BMW**, then confirm the car), start it again, or disconnect |
+| `bmw_token_refresh_failing` | BMW hasn't renewed the sign-in for 24 hours | Usually an outage at BMW or of the server's network: `curl -sI https://github.com` on the server shows whether it reaches the internet. MBoard tries every 15 minutes. Don't disconnect |
+| `bmw_credentials_unreadable` | The saved sign-in can't be decrypted with the keys in `.env.production` | Put the old key back ("Change the BMW encryption key" below), or sign in to BMW again |
+| `reminders_failed` | The last reminder run failed for good | "Email reminders" below; `logs --since 24h worker \| grep -i remind` |
+
+The other log lines: `data_alarm_check_failed` (the check itself didn't work, usually the database; tried again after 5 minutes) and `data_alarm_ping_failed` (Healthchecks didn't answer; the same).
+
+The alarm ends with the next hourly check after the cause is gone. `scripts/mboard-compose.sh restart worker` checks at once, but also interrupts the live updates for a minute. A connection you disconnected on purpose never alarms. To turn the alarm off, pause the check in Healthchecks.
+
+## Change the BMW encryption key
+
+`BMW_ENCRYPTION_KEYS` encrypts the BMW sign-in in the database. Changing it is only needed when `.env.production` may have been seen by somebody else. **Never replace the old key directly:** the saved sign-in would be unreadable at once (`bmw_credentials_unreadable`).
+
+1. Make a new key: `openssl rand -base64 32`.
+2. In `.env.production`, add it as version 2 behind the old one, and make it the active one:
+
+   ```bash
+   BMW_ENCRYPTION_ACTIVE_VERSION=2
+   BMW_ENCRYPTION_KEYS=1:<old key>,2:<new key>
+   ```
+
+3. `scripts/mboard-compose.sh up -d --wait`, then copy the file to Bitwarden.
+4. Settings › BMW CarData → **Start personal authorization** and finish it. This stores everything with the new key; an automatic renewal covers only the tokens.
+5. Remove `1:<old key>,` and run step 3 again. Health's "Data alarm" must stay "OK".
+
+Keep the old key in Bitwarden for three months: a backup from before the change needs it. Without it, a restored connection only needs a new BMW sign-in; no history is lost.
 
 ## Email reminders (M12d)
 
@@ -451,7 +515,7 @@ The manifest and icons are served publicly. Browsers offer installation only ove
 
 ## Production stack smoke test
 
-`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation), and since M12e the container limits, the real backup scheduler, the refusals and the sign-out of the disaster restore and the off-server copy, and since M12b a two-factor sign-in through Caddy (setup, code step, no secret in a log), a restore drill while an account has two-factor on, and `reset-two-factor` (success, a second run and an unknown address). Two more scripts run in the same CI job: `infra/smoke/ops-tests.sh` (the operations script's own rules) and `infra/smoke/rollback-smoke.sh` (a deploy from the previous release and the way back); see `docs/TESTING.md`. Run them locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
+`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation), since M12f the data alarm without and with its Healthchecks address (a stand-in inside the stack receives the pings) and its failure for a connection without data, since M12e the container limits, the real backup scheduler, the refusals and the sign-out of the disaster restore and the off-server copy, and since M12b a two-factor sign-in through Caddy (setup, code step, no secret in a log), a restore drill while an account has two-factor on, and `reset-two-factor` (success, a second run and an unknown address). Two more scripts run in the same CI job: `infra/smoke/ops-tests.sh` (the operations script's own rules) and `infra/smoke/rollback-smoke.sh` (a deploy from the previous release and the way back); see `docs/TESTING.md`. Run them locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
 
 ## Budget (checked 12–21 Dec 2026)
 
@@ -471,7 +535,7 @@ About €10.60 a month (the server including VAT, the domain without). The plann
 - [ ] SSH key-only, root login off, ufw (22, 80, 443), unattended upgrades
 - [ ] DNS A record (no AAAA); Resend domain verified, tracking off
 - [ ] B2 bucket private (EU), key limited to it, lifecycle "keep only the last version"
-- [ ] Healthchecks: backup (daily, 2 h grace) and worker (5 min)
+- [ ] Healthchecks: backup (daily, 2 h grace), worker (5 min) and data (1 h, 2 h grace; M12f)
 - [ ] `.env.production` generated; restic password and the file in the password manager
 - [ ] GHCR packages public; `scripts/deploy.sh <tag>` green; `/api/health` ok over HTTPS
 - [ ] restic repository initialised; initial transfer done; counts match

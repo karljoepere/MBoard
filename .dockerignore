@@ -17,4 +17,7 @@
 **/*.tsbuildinfo
 **/*.log
 apps/web/e2e
+packages/db/test
+packages/integrations/test
+apps/worker/test
 apps/web/next-env.d.ts

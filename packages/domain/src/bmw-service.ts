@@ -22,7 +22,24 @@ export type SafeBmwConnection = {
   lastSuccessfulSyncAt: Date | null;
   lastMeasurementAt: Date | null;
   lastErrorCode: string | null;
+  /** The connection's car; `linked: false` once it was disconnected or the link ended. */
+  vehicle: { id: string; model: string; linked: boolean } | null;
+  /** Signed in at BMW, but no car chosen yet: the vehicle list can be loaded again (M12f). */
+  openSignIn: { attemptId: string; vehicleId: string } | null;
 };
+
+/** An accepted "Sync now"; `delayedUntil` when BMW's daily request limit is used up. */
+export type BmwSyncRequest = { delayedUntil: Date | null };
+
+/** One BMW connection works with one car (ADR-030): another car holds it. */
+export class BmwConnectionInUseError extends Error {
+  constructor(readonly vehicleModel: string) {
+    super(
+      `This BMW connection is already used by ${vehicleModel}. One BMW connection works with one car: disconnect it first to use it for another car.`
+    );
+    this.name = "BmwConnectionInUseError";
+  }
+}
 
 export type SafeAuthorizationAttempt = {
   id: string;
@@ -65,7 +82,11 @@ export interface BmwConnectionRepositoryPort {
   listSafe(ownerId: string): Promise<SafeBmwConnection[]>;
   createMock(ownerId: string, vehicleId: string): Promise<SafeBmwConnection | null>;
   disconnect(ownerId: string, connectionId: string): Promise<boolean>;
-  requestSync(ownerId: string, connectionId: string, vehicleId: string): Promise<boolean>;
+  requestSync(
+    ownerId: string,
+    connectionId: string,
+    vehicleId: string
+  ): Promise<BmwSyncRequest | null>;
 }
 
 export class BmwService {
