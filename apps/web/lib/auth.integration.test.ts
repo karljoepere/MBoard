@@ -11,6 +11,7 @@ import {
 
 import { POST as registerInvitation } from "@/app/api/v1/auth/register/route";
 import { auth } from "@/lib/auth";
+import { backgroundTasksSettled } from "@/lib/server/background-tasks";
 import { database } from "@/lib/server/database";
 import { getServerEnvironment } from "@/lib/server/env";
 
@@ -221,6 +222,7 @@ describe("invite-only Better Auth flow", () => {
       })
     );
     expect(resetRequest.status).toBe(200);
+    await backgroundTasksSettled();
     const resetMessages = await emails.list(invitation.email);
     const reset = resetMessages.find((message) => message.purpose === "password-reset");
     expect(reset).toBeDefined();

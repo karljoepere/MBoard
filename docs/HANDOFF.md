@@ -37,7 +37,8 @@ The approved MVP covers the eleven routes and milestone sequence in `docs/PROJEC
 | M12c — Polish, help and performance | Merged through [PR #23](https://github.com/karljoepere/MBoard/pull/23) (feature `17a28c6`, follow-up `4716d66`), tagged `v0.14.0` and live; no migration | `main` `be661c5` |
 | M12d — Email reminders | Merged through [PR #24](https://github.com/karljoepere/MBoard/pull/24) (feature `c5e7021`), tagged `v0.15.0` and live | `main` `d19fe3b` |
 | M12e — Backups, restore and deploy fixes | Merged through [PR #25](https://github.com/karljoepere/MBoard/pull/25) (feature `1ae8586`, follow-up `0e672cb`), tagged `v0.16.0` and live; no migration | `main` `58d9bb9` |
-| M12f — BMW reliability and alarms | Implemented on `feat/m12f-bmw-reliability` from `58d9bb9`; migration `0024` awaits review and isn't applied to `mboard_dev`; nothing deployed or tagged | Branch `feat/m12f-bmw-reliability` |
+| M12f — BMW reliability and alarms | Merged through [PR #26](https://github.com/karljoepere/MBoard/pull/26) (feature `c28c921`, follow-up `8691b35`), tagged `v0.17.0` and live; applying `0024` to `mboard_dev` is the owner's step (not verified by the agent) | `main` `8801f3a` |
+| M12g — Sign-in and web security | Implemented on `feat/m12g-auth-security` from `8801f3a`; migration `0025` awaits review and isn't applied to `mboard_dev`; nothing deployed or tagged | Branch `feat/m12g-auth-security` |
 
 M1 provides the shell, navigation, responsive design foundation, fictional bootstrap provider, and tooling. M2 provides invite-only identity, admission, sessions, local email capture, owner-scoped vehicles/manual odometer, RLS, database roles, and guarded tests. M3 provides deterministic BMW mock mode, the disabled-by-default owner-only personal adapter, encrypted credentials, REST/MQTT ingestion, coordination, canonical BMW odometer history, and minimal Settings/Overview integration.
 
@@ -51,7 +52,7 @@ At transition, the owner reported the personal BMW connection disconnected, the 
 
 MBoard is a modular monolith with one web process, one long-lived worker, PostgreSQL, and shared TypeScript packages:
 
-- `apps/web`: Next.js 16.4.6 App Router UI, Better Auth 1.7.27, server services, authenticated pages, `/api/auth`, and versioned `/api/v1` routes. UI components are in `apps/web/components`; server boundaries are under `apps/web/lib/server`; Playwright tests are in `apps/web/e2e`.
+- `apps/web`: Next.js 16.4.6 App Router UI, Better Auth 1.7.32, server services, authenticated pages, `/api/auth`, and versioned `/api/v1` routes. UI components are in `apps/web/components`; server boundaries are under `apps/web/lib/server`; Playwright tests are in `apps/web/e2e`.
 - `apps/worker`: sync claiming, retention, token refresh coordination, REST snapshots, MQTT sessions/reconnect, ingestion, and sanitized lifecycle logging. Provider I/O is not worker-only: device authorization start, token polling, PRIMARY mapping and container inspection/creation run server-side in owner-scoped web routes. The browser never calls BMW or opens provider sessions.
 - `packages/domain`: Zod-backed contracts and server-only vehicle/BMW use cases independent of Next.js.
 - `packages/db`: Drizzle ORM 0.45.4 schema, migrations, scoped repositories, RLS context, claims/leases/fencing, CLI commands, and real-PostgreSQL integration tests.
@@ -293,13 +294,23 @@ Unverified: real Backblaze B2 and its read-only key, the real server, a disk tha
 
 ## J19. Milestone 12f — BMW reliability and alarms
 
-M12f is implemented on `feat/m12f-bmw-reliability` (from `58d9bb9`) with the additive migration `0024_m12f_bmw_reliability`. ADR-030 has the decisions; `docs/BMW_INTEGRATION.md`, "Failure handling", the rules; `docs/DEPLOYMENT.md` the owner's steps (the `mboard-data` check **before** `v0.17.0`, "BMW stopped sending data", the encryption key); `docs/TESTING.md`, "Milestone 12f", the tests. `docs/PROGRESS.md` has the current verification state.
+M12f is merged (PR #26, `8801f3a`, `v0.17.0`), with the additive migration `0024_m12f_bmw_reliability`. ADR-030 has the decisions; `docs/BMW_INTEGRATION.md`, "Failure handling", the rules; `docs/DEPLOYMENT.md` the owner's steps (the `mboard-data` check **before** `v0.17.0`, "BMW stopped sending data", the encryption key); `docs/TESTING.md`, "Milestone 12f", the tests. `docs/PROGRESS.md` has the current verification state.
 
 Map: `apps/worker/src/bmw-tokens.ts` (refresh, pauses), `bmw-stream.ts` (one connection's stream session), `data-alarm.ts`, `clock.ts` and `log.ts`; `packages/integrations/src/bmw-mqtt.ts` (client, message parsing, refusals) and `bmw-credentials.ts`; `packages/db/src/bmw-repositories.ts` (lease with the 65 seconds, snapshots after an interruption, sign-in, one car per connection); `apps/web/lib/server/bmw-mapping.ts` and the routes under `apps/web/app/api/v1/bmw`; `apps/web/lib/bmw-presentation.ts` and `data-alarm-presentation.ts` (every sentence).
 
 Three things to keep in mind: **no test or script may contact BMW**, and the guard in `packages/integrations/test` must stay in both Vitest configurations; the pause after failed refreshes is in the worker's memory only; and a new error code of the worker needs a sentence in `bmw-presentation.ts`, otherwise the page shows the general one.
 
 Unverified: BMW's real behaviour in every failure case, Healthchecks with the new check, production.
+
+## J20. Milestone 12g — Sign-in and web security
+
+M12g is implemented on `feat/m12g-auth-security` (from `8801f3a`) with the additive migration `0025_m12g_auth_security`. ADR-031 has the decisions; `docs/SECURITY.md` and `docs/API.md`, "Milestone 12g", the rules; `docs/DEPLOYMENT.md` "Withdraw a person's access", "Every month: updates" and the steps for `v0.18.0`; `docs/TESTING.md`, "Milestone 12g", the tests. `docs/PROGRESS.md` has the current verification state.
+
+Map: `apps/web/lib/auth.ts` with `lib/server/sign-in-limits.ts`, `account-email.ts`, `background-tasks.ts`, `session-lifetime.ts`, `log.ts`, `text-validation.ts`, `upload-slots.ts` and `user-access.ts`; `packages/db/src/rate-limiter.ts`, `access-repository.ts` and `query-errors.ts`; `apps/web/lib/auth-form-presentation.ts` (every sentence of the forms); `apps/worker/src/ops/cli.ts` (the two commands); `.github/dependabot.yml`.
+
+Four things to keep in mind: a log line never contains an error's message, only `errorCode()`; a new route that catches errors ends with `invalidRequest`, which answers `400` only for wrong input; a new free-text field uses `text-validation.ts`; and a base image is written out in its `FROM` or `image:` line, otherwise Dependabot doesn't see it.
+
+Unverified: Resend with the new emails, Dependabot's first pull requests, production.
 
 ## K. Remaining roadmap
 
@@ -322,8 +333,9 @@ Unverified: BMW's real behaviour in every failure case, Healthchecks with the ne
 - M12c: polish from the owner's iPhone sweep, Settings › Help and a performance baseline (merged through PR #23, tagged `v0.14.0`, live).
 - M12d: email reminders from the worker, one a day at 08:00 (merged through PR #24, tagged `v0.15.0`, live; ADR-028).
 - M12e: backups, restore and deploy fixes (merged through PR #25, tagged `v0.16.0`, live; ADR-029).
-- M12f: BMW reliability and alarms (implemented, pending review; ADR-030, migration `0024`).
-- M12g and M12h: two further fix rounds, each with its own prompt.
+- M12f: BMW reliability and alarms (merged through PR #26, tagged `v0.17.0`, live; ADR-030, migration `0024`).
+- M12g: sign-in and web security (implemented, pending review; ADR-031, migration `0025`).
+- M12h: one further fix round with its own prompt.
 - Track Days: its own milestone after M12h (route hidden and 404 since M12c).
 - M13: invite-only manual friends beta; connected friends require a separate BMW/provider/legal/privacy gate.
 

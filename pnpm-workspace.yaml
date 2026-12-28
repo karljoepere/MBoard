@@ -5,3 +5,8 @@ packages:
 allowBuilds:
   esbuild: true
   sharp: true
+
+# drizzle-kit still loads its config through @esbuild-kit, whose pinned esbuild 0.18 has a known
+# advisory (development only). The replacement is the version drizzle-kit itself uses.
+overrides:
+  "@esbuild-kit/core-utils>esbuild": "^0.25.4"

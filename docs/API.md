@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 12a
+# Internal HTTP API — through Milestone 12g
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -8,7 +8,7 @@ Authentication is the Better Auth HttpOnly session cookie. Vehicle ownership is 
 
 ### `POST /api/v1/auth/register`
 
-Body: `{ email, name, password, token }`. Registers the exact intended invitation recipient. Password length is 12–128 characters. The opaque invitation token is hashed before lookup and never stored raw. Returns `201` with `{ email, verificationRequired: true }`.
+Body: `{ email, name, password, token }`. Registers the exact intended invitation recipient. Password length is 12–128 characters. The opaque invitation token is hashed before lookup and never stored raw. Returns `201` with `{ email, verificationRequired: true, verificationEmailSent }`; `false` means that the account exists but its email could not be sent (M12g). `409 account_exists` for a person who already has an account, also one whose access was withdrawn; the invitation stays unused.
 
 The route applies a database-backed email-keyed rate limit, atomically reserves an unexpired/unrevoked/unused invitation, removes only a prior unadmitted registration for the same email, and invokes Better Auth's supported email signup. New users default to `application_access_enabled=false`. Final consumption locks the invitation row, rechecks reservation/expiry/revocation/email, and atomically marks the invitation consumed and enables application access. A crash or failed/revoked/expired consumption can leave a Better Auth row and captured verification message, but that row cannot sign in or resolve a private application principal; a later valid reservation can safely retry. Direct `POST /api/auth/sign-up/email` calls without the server-only internal credential receive `403`.
 
@@ -17,7 +17,7 @@ Better Auth endpoints under `/api/auth/*` provide login/logout, session listing/
 ## Invitations (administrator only)
 
 - `GET /api/v1/invitations` — safe metadata only; never returns a stored token.
-- `POST /api/v1/invitations` — body `{ email, expiresInHours }`; returns the raw invitation URL once.
+- `POST /api/v1/invitations` — body `{ email, expiresInHours }`; returns the raw invitation URL once. `409 account_exists` or `409 access_withdrawn` when the address already has an account (M12g).
 - `POST /api/v1/invitations/{invitationId}/revoke` — revokes an active unused invitation.
 
 Administrator permission is checked against the current database role. Administrator status does not affect garage authorization.
@@ -75,14 +75,15 @@ All responses are private/no-store. Personal endpoints fail with `403 personal_b
 
 ## Status behavior
 
-- `400` invalid input/invitation
+- `400` invalid input/invitation: wrong fields (`issues`) or malformed JSON
 - `401` missing or invalid authenticated session
 - `403` missing administrator permission, invalid mutation Origin, blocked public signup, or disabled personal BMW gate
 - `404` resource unavailable within the current tenant (does not disclose cross-tenant existence)
 - `409` invitation registration finalization conflict, duplicate active schedule, idempotency-key conflict, linked-expense deletion confirmation, VIN locked or VIN correction confirmation required, attachment quota exceeded, file deletion confirmation required, costs on previous-owner work (`previous_owner_costs`), and the M6 tire conflicts (`stale_tire_state`, `chronology_review_required`, `period_overlap`, `km_chronology`, `wheels_in_use`, `wheels_on_car`, `tire_set_in_use`, `tire_set_on_car`, `wheel_set_in_use`, …)
 - `413` upload larger than 20 MB or an image above the pixel limit
 - `415` unsupported or invalid file type (including HEIC)
-- `429` rate limited
+- `429` rate limited, or `too_many_uploads` (M12g)
+- `500` `internal_error`, "Something went wrong. Try again.": any other error; the log has its code (M12g)
 
 No endpoint accepts `ownerId`, application role, or vehicle membership from a client. Client-supplied `x-real-ip` is ignored. Forwarded IP interpretation is disabled unless an explicitly reviewed proxy CIDR configuration is enabled and the origin is network-restricted to that proxy.
 
@@ -265,3 +266,18 @@ Signed-in and admitted users only, own settings only; `Cache-Control: private, n
 
 - `GET /api/v1/bmw/connections`: each connection also has `vehicle` (`{ id, model, linked }` or `null`; after a disconnect the last car with `linked: false`) and `openSignIn` (`{ attemptId, vehicleId }` while a car is still to be chosen, else `null`).
 - `GET /api/v1/admin/overview`: `health.dataAlarm` has the time of the last check and the codes of what is failing (ADR-030); empty when all is well.
+
+## Sign-in and access (Milestone 12g)
+
+ADR-031.
+
+- `POST /api/auth/sign-in/email` — `401 INVALID_EMAIL_OR_PASSWORD` for a wrong password, an unknown address and an account without access alike; `403 EMAIL_NOT_VERIFIED` only after the right password; `429` above 5 a minute or 20 in 15 minutes per email and client address, or 50 in 15 minutes per email.
+- `POST /api/auth/send-verification-email` — `{ email, callbackURL }`; always the same `200`. Sends to an admitted, unverified account, 3 an hour per recipient and 30 a day in total. The link works for 24 hours.
+- `POST /api/auth/request-password-reset` — `{ email, redirectTo }`; always the same `200`, with the same limits. The link works for one hour.
+- Both email routes also answer `429` above 3 requests a minute per client address. `403 INVALID_ORIGIN`, `INVALID_CALLBACK_URL` or `INVALID_REDIRECT_URL` for another site.
+- `POST /api/auth/update-user` — `404`; not used.
+- `POST /api/v1/admin/users/{userId}/withdraw-access` (administrators only, no body) → `{ data: { sessions, guestLinks, bmwSignIns, bmwConnections } }`, the numbers of what was ended. `409 own_access`, `last_administrator`, `already_withdrawn` or `never_admitted`; `404` for an unknown user and, as for an unknown route, for a member.
+- `POST /api/v1/admin/users/{userId}/restore-access` (administrators only, no body) → `{ data: { restored: true } }`. `409 already_admitted` or `never_admitted`.
+- `GET /api/v1/admin/overview`: a user's `status` is `Admitted`, `Access withdrawn` or `Pending` (a registration that was never finished).
+- `POST` and `PATCH` of a vehicle: `409 duplicate_vin` when the owner already has a vehicle with this VIN.
+- Attachment and gallery uploads: `429 too_many_uploads` above 2 at a time per owner or 4 in total.

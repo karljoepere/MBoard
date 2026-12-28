@@ -10,6 +10,8 @@ import {
 } from "@mboard/domain";
 import { z } from "zod";
 
+import { requiredText } from "./text-validation";
+
 /*
  * Request bodies of the Milestone 10a factory specification routes. Bodies are strict (unknown
  * fields are refused); the domain service and the database CHECKs enforce the rules again.
@@ -58,7 +60,7 @@ export const factEditsSchema = z
 
 export const optionCreateSchema = z
   .object({
-    code: z.string().trim().min(1).max(8),
+    code: requiredText(8),
     name: optionalText(OPTION_NAME_MAX_LENGTH),
     source: z.enum(MANUAL_FACTORY_SOURCES).default("owner")
   })

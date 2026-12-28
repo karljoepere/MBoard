@@ -133,6 +133,7 @@ try {
   await verifyMilestone12bUpgrade();
   await verifyMilestone12dUpgrade();
   await verifyMilestone12fUpgrade();
+  await verifyMilestone12gUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -2324,7 +2325,8 @@ async function verifyMilestone12fUpgrade(): Promise<void> {
          (select string_agg(concat_ws(':', tablename, policyname, qual, with_check), ',' order by tablename, policyname)
             from pg_policies where schemaname = 'public'),
          (select string_agg(concat_ws(':', p.proname, p.prosecdef, p.proacl::text), ',' order by p.proname)
-            from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname not like '%data_alarm%')
+            from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname not like '%data_alarm%'
+              and p.proname <> 'delete_expired_rate_limits')
        ) as snapshot`;
     // Every owner's rows: this connection belongs to a superuser of the throwaway test database.
     const snapshot = async (query: string) => {
@@ -2380,6 +2382,140 @@ async function verifyMilestone12fUpgrade(): Promise<void> {
         throw new Error(`Unexpected data-alarm grant for ${role}.`);
     process.stdout.write(
       "Verified guarded 0023 to 0024 upgrade: a live BMW connection unchanged; rows, grants and policies preserved.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 12g upgrade (0024 → current): only two functions change. Every row, table, policy and
+ * grant stays; a guest link of an admitted owner resolves as before and one of a withdrawn or
+ * unverified owner no longer does; the clean-up of rate-limit rows belongs to the worker alone.
+ */
+async function verifyMilestone12gUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0024-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 24);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const owners = [
+      { name: "admitted", access: true, verified: true, hash: "a".repeat(64) },
+      { name: "withdrawn", access: false, verified: true, hash: "b".repeat(64) },
+      { name: "unverified", access: true, verified: false, hash: "c".repeat(64) }
+    ];
+    for (const { name, access, verified, hash } of owners) {
+      const ownerId = randomUUID();
+      const vehicleId = randomUUID();
+      await pool.query(
+        "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0024 User', $2, $3, $4)",
+        [ownerId, `upgrade-0024-${name}@example.invalid`, verified, access]
+      );
+      await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+      await pool.query(
+        "insert into vehicles (id, owner_id, model) values ($1, $2, 'Synthetic 0024 Model')",
+        [vehicleId, ownerId]
+      );
+      await pool.query(
+        `insert into guest_links (owner_id, vehicle_id, name, token_hash, include_vin, include_factory,
+           include_history, include_maintenance, include_modifications, include_wheels_tires,
+           include_costs, include_documents, include_photo_places, expires_at, created_by_user_id)
+         values ($1, $2, 'Synthetic link', $3, false, true, true, true, true, true, false, false, false,
+           now() + interval '7 days', $1)`,
+        [ownerId, vehicleId, hash]
+      );
+    }
+    await pool.query(
+      `insert into endpoint_rate_limits (key_hash, bucket, window_started_at, expires_at)
+       values ('synthetic-old', 'synthetic', now() - interval '3 days', now() - interval '2 days'),
+              ('synthetic-new', 'synthetic', now(), now() + interval '1 day')`
+    );
+
+    const changed = "('resolve_guest_link', 'delete_expired_rate_limits')";
+    const rowsQuery = `select concat_ws('|',
+         (select string_agg(row(u.*)::text, ',' order by u.id) from users u),
+         (select string_agg(row(v.*)::text, ',' order by v.id) from vehicles v),
+         (select string_agg(row(l.*)::text, ',' order by l.id) from guest_links l),
+         (select string_agg(row(r.*)::text, ',' order by r.key_hash) from endpoint_rate_limits r),
+         (select string_agg(row(o.*)::text, ',' order by o.component) from operations_status o)
+       ) as snapshot`;
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public'),
+         (select string_agg(concat_ws(':', tablename, policyname, qual, with_check), ',' order by tablename, policyname)
+            from pg_policies where schemaname = 'public'),
+         (select string_agg(concat_ws(':', p.proname, p.prosecdef, p.proconfig::text, p.proacl::text, md5(p.prosrc)), ',' order by p.proname)
+            from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname not in ${changed}),
+         (select concat_ws(':', p.prosecdef, p.proconfig::text, p.proacl::text)
+            from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'resolve_guest_link')
+       ) as snapshot`;
+    // Every owner's rows: this connection belongs to a superuser of the throwaway test database.
+    const snapshot = async (query: string) => {
+      const result = await pool.query<{ snapshot: string }>(query);
+      if (!result.rows[0]?.snapshot) throw new Error("The upgrade check read nothing.");
+      return result.rows[0].snapshot;
+    };
+    const resolves = async (hash: string) =>
+      (await pool.query("select 1 from resolve_guest_link($1)", [hash])).rowCount === 1;
+    const rowsBefore = await snapshot(rowsQuery);
+    const structureBefore = await snapshot(structureQuery);
+    for (const { name, hash } of owners)
+      if (!(await resolves(hash)))
+        throw new Error(`Before the upgrade, the ${name} owner's link must resolve.`);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    if ((await snapshot(rowsQuery)) !== rowsBefore)
+      throw new Error("The sign-in security upgrade did not preserve the existing rows.");
+    if ((await snapshot(structureQuery)) !== structureBefore)
+      throw new Error("The sign-in security upgrade must change nothing but its two functions.");
+    for (const { name, hash } of owners)
+      if ((await resolves(hash)) !== (name === "admitted"))
+        throw new Error(`After the upgrade, the ${name} owner's link answers wrongly.`);
+
+    const cleaned = await pool.query<{ deleted: number; left: string }>(
+      `select delete_expired_rate_limits(100) as deleted,
+              (select string_agg(key_hash, ',') from endpoint_rate_limits where expires_at > now()) as left`
+    );
+    if (cleaned.rows[0]?.deleted !== 1 || cleaned.rows[0].left !== "synthetic-new")
+      throw new Error("The clean-up must delete the expired rate-limit row and no other.");
+
+    const grants = await pool.query<{ role: string; allowed: boolean }>(
+      `select r.rolname as role,
+              has_function_privilege(r.rolname, 'public.delete_expired_rate_limits(integer)', 'EXECUTE') as allowed
+         from pg_roles r
+        where r.rolname in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker')`
+    );
+    if (!grants.rows.some(({ role }) => role.endsWith("_worker")))
+      throw new Error("The worker role is missing in the test database.");
+    for (const { role, allowed } of grants.rows)
+      if (allowed !== role.endsWith("_worker"))
+        throw new Error(`Unexpected clean-up grant for ${role}.`);
+    process.stdout.write(
+      "Verified guarded 0024 to 0025 upgrade: two functions changed; rows, tables, grants and policies preserved.\n"
     );
   } finally {
     await pool.end();

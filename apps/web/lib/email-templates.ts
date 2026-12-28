@@ -10,8 +10,11 @@ export type ActionEmailPurpose = "email-verification" | "password-reset";
 
 export type ActionEmail = EmailContent;
 
-/** Both links last one hour (Better Auth's verification `expiresIn` and its reset default). */
-export const ACTION_LINK_LIFETIME_TEXT = "1 hour";
+/** How long each link works, as `lib/auth.ts` configures it. */
+export const ACTION_LINK_LIFETIME_TEXT: Record<ActionEmailPurpose, string> = {
+  "email-verification": "24 hours",
+  "password-reset": "1 hour"
+};
 
 const COPY: Record<ActionEmailPurpose, { subject: string; lead: string; button: string }> = {
   "email-verification": {
@@ -36,7 +39,7 @@ export function buildActionEmail(purpose: ActionEmailPurpose, actionUrl: string)
   const copy = COPY[purpose];
   const ignore =
     "If you didn't ask for this, ignore this email. Nothing changes until the link is used.";
-  const expiry = `The link works for ${ACTION_LINK_LIFETIME_TEXT}.`;
+  const expiry = `The link works for ${ACTION_LINK_LIFETIME_TEXT[purpose]}.`;
   const text = [copy.lead, "", url.href, "", expiry, ignore, "", "MBoard"].join("\n");
   const href = escapeHtml(url.href);
   const html = emailPage(copy.subject, [

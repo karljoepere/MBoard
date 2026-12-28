@@ -18,16 +18,9 @@ import {
 } from "@mboard/domain";
 import { z } from "zod";
 
-const calendarDate = z.iso.date().refine(isCalendarDate, "Invalid calendar date.");
+import { optionalNotes, optionalText, requiredText } from "./text-validation";
 
-/** Optional text: trimmed, bounded, and an empty string is stored as unknown (`null`). */
-const optionalText = (maximum: number) =>
-  z
-    .string()
-    .trim()
-    .max(maximum)
-    .nullable()
-    .transform((value) => (value === null || value === "" ? null : value));
+const calendarDate = z.iso.date().refine(isCalendarDate, "Invalid calendar date.");
 
 const kilometres = z.number().int().min(0).max(9_999_999);
 const cents = z.number().int().min(0).max(1_000_000_000);
@@ -36,7 +29,7 @@ const idempotencyKey = z.uuid();
 const scheduleFields = {
   intervalKm: z.number().int().min(1).max(1_000_000).nullable(),
   intervalMonths: z.number().int().min(1).max(600).nullable(),
-  notes: optionalText(2000),
+  notes: optionalNotes(2000),
   baselineOn: calendarDate.nullable(),
   baselineKm: kilometres.nullable()
 };
@@ -53,7 +46,7 @@ export const scheduleCreateSchema = z
     type: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("catalogue"), key: z.enum(MAINTENANCE_CATALOGUE_KEYS) }).strict(),
       z.object({ kind: z.literal("custom"), customTypeId: z.uuid() }).strict(),
-      z.object({ kind: z.literal("new_custom"), name: z.string().trim().min(1).max(80) }).strict()
+      z.object({ kind: z.literal("new_custom"), name: requiredText(80) }).strict()
     ]),
     ...scheduleFields
   })
@@ -81,7 +74,7 @@ const dateRangeMessage = {
 
 const workItemSchema = z
   .object({
-    description: z.string().trim().min(1).max(300),
+    description: requiredText(300),
     scheduleId: z.uuid().nullable(),
     performed: z.boolean()
   })
@@ -91,7 +84,7 @@ const eventFields = {
   occurredOn: calendarDate,
   odometerKm: kilometres.nullable(),
   performer: optionalText(120),
-  notes: optionalText(2000),
+  notes: optionalNotes(2000),
   workItems: z.array(workItemSchema).min(1).max(50)
 };
 
@@ -234,12 +227,12 @@ export const expenseCreateSchema = z
 
 const actionItemFields = {
   kind: z.enum(ACTION_ITEM_KINDS),
-  title: z.string().trim().min(1).max(160),
+  title: requiredText(160),
   status: z.enum(ACTION_ITEM_STATUSES),
   priority: z.enum(ACTION_ITEM_PRIORITIES),
   deadlineOn: calendarDate.nullable(),
   estimatedCostCents: cents.nullable(),
-  notes: optionalText(2000),
+  notes: optionalNotes(2000),
   resolvedByEventId: z.uuid().nullable()
 };
 

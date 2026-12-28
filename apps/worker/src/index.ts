@@ -8,7 +8,8 @@ import {
   OperationsStatusRepository,
   ReminderRunRepository,
   TelemetryRepository,
-  createDatabase
+  createDatabase,
+  deleteExpiredRateLimits
 } from "@mboard/db";
 import {
   BMW_PERSONAL_POLICY,
@@ -522,6 +523,9 @@ export async function runWorkerOnce(dependencies: WorkerDependencies): Promise<b
   return true;
 }
 
+/** Expired rate-limit rows (M12g) are deleted at the start and then once a day. */
+const RATE_LIMIT_CLEANUP_EVERY_MS = 24 * 60 * 60_000;
+
 export async function startWorker(
   source: Record<string, string | undefined> = process.env,
   options: { signal?: AbortSignal; idlePollMs?: number; now?: () => Date } = {}
@@ -563,6 +567,7 @@ export async function startWorker(
   const abort = new AbortController();
   const streamSessions = new Map<string, Promise<void>>();
   let nextCleanupAt = 0;
+  let nextRateLimitCleanupAt = 0;
   let nextPeriodicReconcileAt = 0;
   const stop = () => abort.abort();
   const stopFromExternalSignal = () => abort.abort();
@@ -638,6 +643,16 @@ export async function startWorker(
           });
         }
         nextCleanupAt = Date.now() + 60 * 60_000;
+      }
+      if (Date.now() >= nextRateLimitCleanupAt) {
+        try {
+          const deleted = await deleteExpiredRateLimits(database.db, { signal: abort.signal });
+          log("info", "rate_limit_cleanup_completed", { deleted });
+          nextRateLimitCleanupAt = Date.now() + RATE_LIMIT_CLEANUP_EVERY_MS;
+        } catch {
+          log("error", "rate_limit_cleanup_failed", { errorCode: "rate_limit_cleanup_failed" });
+          nextRateLimitCleanupAt = Date.now() + 60 * 60_000;
+        }
       }
       const handled = await runWorkerOnce(dependencies);
       if (environment.BMW_PERSONAL_ENABLED) {

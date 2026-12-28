@@ -9,6 +9,7 @@ import {
 } from "@/lib/server/gallery-http";
 import { guardRoute, privateJson } from "@/lib/server/maintenance-routes";
 import { galleryService } from "@/lib/server/services";
+import { withUploadSlot } from "@/lib/server/upload-slots";
 
 type Context = { params: Promise<{ vehicleId: string }> };
 
@@ -41,16 +42,18 @@ export async function GET(request: Request, context: Context): Promise<Response>
 export async function POST(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const upload = await parseGalleryUpload(request);
-  if (!upload.ok) return upload.response;
-  const result = await galleryService.upload(guard.principal, guard.ids.vehicleId, {
-    bytes: upload.bytes,
-    albumId: upload.albumId
+  return withUploadSlot(guard.principal.userId, request, async () => {
+    const upload = await parseGalleryUpload(request);
+    if (!upload.ok) return upload.response;
+    const result = await galleryService.upload(guard.principal, guard.ids.vehicleId, {
+      bytes: upload.bytes,
+      albumId: upload.albumId
+    });
+    if (!result.ok) return galleryErrorResponse(result.error);
+    const usage = await galleryService.usage(guard.principal);
+    return privateJson(
+      { data: galleryPhotoView(result.value), meta: galleryUsageView(usage) },
+      { status: 201 }
+    );
   });
-  if (!result.ok) return galleryErrorResponse(result.error);
-  const usage = await galleryService.usage(guard.principal);
-  return privateJson(
-    { data: galleryPhotoView(result.value), meta: galleryUsageView(usage) },
-    { status: 201 }
-  );
 }

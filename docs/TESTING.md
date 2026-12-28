@@ -428,3 +428,15 @@ Gallery thumbnails, full photos and attachments are served by `GET …/content` 
 - **E2E:** `bmw-connection.spec.ts` (named cars, sentences instead of codes, "Sync now" with the limit used up, the refused second car) and the "Data alarm" row in `settings.spec.ts`. Review screenshots `m12f-*`.
 - **Smoke test:** the worker without and with `HEALTHCHECKS_DATA_URL`, an HTTPS stand-in that receives the pings, `/fail` and the stored code for a connection without data, a log without identifiers, the telemetry report.
 - **Not covered automatically:** BMW's real behaviour in any of these cases, Healthchecks itself, the production server.
+
+## Milestone 12g sign-in and web security tests
+
+Better Auth skips its origin and redirect checks under `NODE_ENV=test`. MBoard turns them on explicitly, so the integration tests run the same checks as production. The two longer sign-in limits can be raised for the browser tests only (`limits.test.ts` proves that production ignores the setting); five a minute can't.
+
+- **Unit:** what is left of a database error (`packages/db/src/query-errors.test.ts`); log lines, Better Auth's messages as codes and `onRequestError` (`apps/web/lib/server/log.test.ts`); limits, the 90 days and control characters (`limits.test.ts`); every sentence of the forms (`auth-form-presentation.test.ts`); CSV cells with leading spaces (`packages/domain/src/data-export.test.ts`).
+- **Integration — sign-in** (`apps/web/lib/auth-security.integration.test.ts`, through the real handler): the limits per client and per address, reset and verification emails per recipient and in total, the same answer in about the same time for a wrong password, an unknown and a withdrawn address, the answer before the email, links of 24 hours and one hour, open reset links after a new password, the longest session, origin and redirect checks, and no token in the log after a forced database error. The time comparison takes medians and a wide tolerance; it notices a missing password hash, not a millisecond.
+- **Integration — access** (`user-access.integration.test.ts`, `packages/db/src/access-and-limits.integration.test.ts`): withdrawing and giving back through the routes and the repository, the last administrator, two administrators at the same moment, the invitation answers, `0025` with its rights, rolling windows, the worker's clean-up.
+- **Integration — routes** (`route-hardening.integration.test.ts`): every route that uses `invalidRequest` answers `400` for a wrong request and `500` for a fault; uploads at the same time; control characters. `test-upgrade-migration.ts` checks 0024 → 0025.
+- **E2E:** `auth-security.spec.ts` (registration, the verification email again, withdrawn access and back; the texts of a reset, also for `429` and without a network; every form without JavaScript).
+- **Smoke test:** the limits through Caddy with two client addresses, a forced database error without a token in any log, a withdrawn person's guest link, the two commands with their exit codes.
+- **Not covered automatically:** Resend itself, Dependabot's pull requests, the production server.

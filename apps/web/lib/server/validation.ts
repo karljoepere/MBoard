@@ -1,8 +1,10 @@
+import { MAX_MANUAL_ODOMETER_FUTURE_SKEW_MS } from "@mboard/db";
 import { z } from "zod";
 
 import { INVITATION_HOURS } from "../invitation-rules";
+import { requiredText } from "./text-validation";
 
-const nullableShortText = (maximum: number) => z.string().trim().min(1).max(maximum).nullable();
+const nullableShortText = (maximum: number) => requiredText(maximum).nullable();
 
 export const vehicleWriteSchema = z
   .object({
@@ -13,7 +15,7 @@ export const vehicleWriteSchema = z
       .toUpperCase()
       .regex(/^[A-HJ-NPR-Z0-9]{17}$/)
       .nullable(),
-    model: z.string().trim().min(1).max(120),
+    model: requiredText(120),
     chassis: nullableShortText(40),
     modelYear: z.number().int().min(1886).max(2200).nullable(),
     engine: nullableShortText(80),
@@ -33,7 +35,13 @@ export const vehicleWriteSchema = z
 export const odometerWriteSchema = z
   .object({
     km: z.number().int().nonnegative().max(9_999_999),
-    measuredAt: z.iso.datetime({ offset: true }).transform((value) => new Date(value))
+    measuredAt: z.iso
+      .datetime({ offset: true })
+      .transform((value) => new Date(value))
+      // The repository applies the same rule and would answer a server error.
+      .refine((value) => value.getTime() <= Date.now() + MAX_MANUAL_ODOMETER_FUTURE_SKEW_MS, {
+        message: "The time cannot be in the future."
+      })
   })
   .strict();
 
@@ -52,7 +60,7 @@ export const invitationIssueSchema = z
 export const invitationRegistrationSchema = z
   .object({
     email: z.email().transform((value) => value.trim().toLowerCase()),
-    name: z.string().trim().min(1).max(100),
+    name: requiredText(100),
     password: z.string().min(12).max(128),
     token: z
       .string()

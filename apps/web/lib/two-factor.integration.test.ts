@@ -26,6 +26,7 @@ if (!workerUrl || new URL(workerUrl).username !== "mboard_test_worker")
   throw new Error("Two-factor integration requires the dedicated test worker role.");
 
 const { auth, DISABLED_AUTH_PATHS } = await import("@/lib/auth");
+const { backgroundTasksSettled } = await import("@/lib/server/background-tasks");
 const { database } = await import("@/lib/server/database");
 const { getServerEnvironment } = await import("@/lib/server/env");
 const { dataExportService } = await import("@/lib/server/services");
@@ -295,6 +296,7 @@ describe("turning two-factor sign-in on (M12b)", () => {
     const owner = await signedIn(email);
     await turnOn(owner);
     expect(DISABLED_AUTH_PATHS).toEqual([
+      "/update-user",
       "/two-factor/get-totp-uri",
       "/two-factor/send-otp",
       "/two-factor/verify-otp"
@@ -582,6 +584,7 @@ describe("remembered devices (M12b)", () => {
         })
       ).status
     ).toBe(200);
+    await backgroundTasksSettled();
     const message = (await emails.list(email)).find(({ purpose }) => purpose === "password-reset");
     const link = await auth.handler(new Request(message!.actionUrl, { redirect: "manual" }));
     const token = new URL(link.headers.get("location")!, environment.APP_BASE_URL).searchParams.get(

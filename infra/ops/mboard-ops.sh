@@ -28,6 +28,9 @@
 #                                          goes on although the current database can't be dumped
 #   mboard-ops reset-two-factor <email>    lost phone and backup codes: turn the account's
 #                                          two-factor sign-in off and sign it out everywhere
+#   mboard-ops withdraw-access <email>     the person may no longer sign in: signed out everywhere,
+#                                          guest links revoked, BMW signed out; their data stays
+#   mboard-ops restore-access <email>      the person can sign in again
 #
 # Output never contains secrets or owner content: counts, checksums, migration tags, snapshot IDs
 # and random storage keys only. Passwords reach PostgreSQL and restic through the environment.
@@ -461,6 +464,18 @@ cmd_reset_two_factor() {
   (($# == 1)) || fail "Usage: mboard-ops reset-two-factor <email>"
   ops_on "$DB_NAME" reset-two-factor "$1"
 }
+
+# Withdrawing a person's access and giving it back (M12g, ADR-031): what Administration does, for
+# when nobody can sign in there. Works while the web and the worker run; prints counts only. Exit
+# codes: 0 done, 3 unknown address, 4 nothing to change, 5 the last administrator.
+cmd_withdraw_access() {
+  (($# == 1)) || fail "Usage: mboard-ops withdraw-access <email>"
+  ops_on "$DB_NAME" withdraw-access "$1"
+}
+cmd_restore_access() {
+  (($# == 1)) || fail "Usage: mboard-ops restore-access <email>"
+  ops_on "$DB_NAME" restore-access "$1"
+}
 cmd_counts() { pg_env; ops_on "$DB_NAME" counts; }
 
 cmd_telemetry_report() { pg_env; ops_on "$DB_NAME" telemetry-report; }
@@ -680,6 +695,8 @@ main() {
     initial-transfer) cmd_initial_transfer "$@" ;;
     disaster-restore) cmd_disaster_restore "$@" ;;
     reset-two-factor) cmd_reset_two_factor "$@" ;;
+    withdraw-access) cmd_withdraw_access "$@" ;;
+    restore-access) cmd_restore_access "$@" ;;
     help | --help | -h) sed -n '2,/^set -/p' "$OPS_DIR/mboard-ops.sh" | sed '$d; s/^# \{0,1\}//' ;;
     *) fail "Unknown command $command. Run: mboard-ops help" ;;
   esac

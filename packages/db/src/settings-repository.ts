@@ -7,6 +7,7 @@ import type {
 } from "@mboard/domain";
 
 import migrationJournal from "../migrations/meta/_journal.json";
+import { accessStatus, everAdmitted, type AccessStatus } from "./access-repository";
 import { lockOwnerAttachments } from "./attachment-repository";
 import type { MBoardDatabase } from "./client";
 import { lockFactory } from "./factory-repository";
@@ -232,7 +233,7 @@ export type AdministrationUser = {
   id: string;
   email: string;
   role: "member" | "administrator";
-  admitted: boolean;
+  access: AccessStatus;
   joinedAt: Date;
   /** The newest session that has not expired; `null` when there is none. */
   lastSignInAt: Date | null;
@@ -270,6 +271,7 @@ export class AdministrationRepository {
           email: users.email,
           role: users.role,
           admitted: users.applicationAccessEnabled,
+          everAdmitted,
           joinedAt: users.createdAt,
           lastSignInAt: sql<string | null>`max(${sessions.createdAt})`
         })
@@ -285,8 +287,9 @@ export class AdministrationRepository {
         sql`select owner_id, document_bytes::text, gallery_bytes::text from public.storage_usage_by_owner()`
       );
       const byOwner = new Map(usage.rows.map((row) => [row.owner_id, row]));
-      return accounts.map((account) => ({
+      return accounts.map(({ admitted, everAdmitted: known, ...account }) => ({
         ...account,
+        access: accessStatus({ admitted, everAdmitted: known }),
         lastSignInAt: account.lastSignInAt === null ? null : new Date(account.lastSignInAt),
         documentBytes: Number(byOwner.get(account.id)?.document_bytes ?? 0),
         galleryBytes: Number(byOwner.get(account.id)?.gallery_bytes ?? 0)

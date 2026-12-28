@@ -2,9 +2,10 @@ import "server-only";
 
 import { statfs } from "node:fs/promises";
 
+import type { AccessStatus } from "@mboard/db";
 import type { ApplicationPrincipal } from "@mboard/domain";
 
-import { getServerEnvironment } from "./env";
+import { emailIsCaptured, getServerEnvironment } from "./env";
 import { administrationRepository, operationsStatusRepository } from "./services";
 
 export type AdministrationHealth = {
@@ -89,6 +90,12 @@ async function databaseHealth(): Promise<AdministrationHealth["database"]> {
   }
 }
 
+const ACCESS_STATUS = {
+  admitted: "Admitted",
+  withdrawn: "Access withdrawn",
+  pending: "Pending"
+} as const satisfies Record<AccessStatus, string>;
+
 /**
  * Accounts, storage sums and real health values for an administrator, or `null` for everyone
  * else (the caller answers "not found"). Operational metadata only: no vehicle, record or file.
@@ -106,7 +113,7 @@ export async function administrationOverview(principal: ApplicationPrincipal) {
     id: account.id,
     email: account.email,
     role: account.role,
-    status: account.admitted ? ("Admitted" as const) : ("Pending" as const),
+    status: ACCESS_STATUS[account.access],
     joinedAt: account.joinedAt.toISOString(),
     lastSignInAt: account.lastSignInAt?.toISOString() ?? null,
     storedBytes: account.documentBytes + account.galleryBytes
@@ -115,12 +122,11 @@ export async function administrationOverview(principal: ApplicationPrincipal) {
     database,
     ...disk,
     storedBytes: users.reduce((sum, { storedBytes }) => sum + storedBytes, 0),
-    email:
-      environment.EMAIL_DELIVERY_MODE === "capture" && environment.APP_ENV !== "production"
-        ? "Development capture"
-        : environment.EMAIL_DELIVERY_MODE === "external" && environment.EMAIL_PROVIDER_API_KEY
-          ? "Resend"
-          : "Not configured",
+    email: emailIsCaptured(environment)
+      ? "Development capture"
+      : environment.EMAIL_DELIVERY_MODE === "external" && environment.EMAIL_PROVIDER_API_KEY
+        ? "Resend"
+        : "Not configured",
     ...operations
   };
   return { users, health };

@@ -7,11 +7,14 @@ export {
   type MBoardTransaction
 } from "./client";
 export { readDatabaseEnvironment, type DatabaseEnvironment } from "./config";
+export { DatabaseQueryError } from "./query-errors";
+export * from "./rate-limiter";
 export * from "./repositories";
 export * from "./bmw-repositories";
 export * from "./overview-repository";
 export * from "./schema";
 export * from "./maintenance-repository";
+export * from "./access-repository";
 export * from "./attachment-repository";
 export * from "./tire-repository";
 export * from "./fuel-repository";

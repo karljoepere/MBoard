@@ -1,6 +1,6 @@
 # Development progress
 
-Last status update: 2026-12-27. M0–M12d are merged (M12d through PR #24, `d19fe3b`, tagged `v0.15.0` and live); MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5. M12e — Backups, restore and deploy fixes is merged (PR #25, `58d9bb9`), tagged `v0.16.0` and live. M12f — BMW reliability and alarms is in progress on `feat/m12f-bmw-reliability` (migration `0024`). M12g, M12h, Track Days and M13 follow.
+Last status update: 2026-12-28. M0–M12d are merged (M12d through PR #24, `d19fe3b`, tagged `v0.15.0` and live); MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5. M12e — Backups, restore and deploy fixes is merged (PR #25, `58d9bb9`), tagged `v0.16.0` and live. M12f — BMW reliability and alarms is merged (PR #26, `8801f3a`), tagged `v0.17.0` and live. M12g — Sign-in and web security is in progress on `feat/m12g-auth-security` (migration `0025`). M12h, Track Days and M13 follow.
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -28,9 +28,19 @@ Last status update: 2026-12-27. M0–M12d are merged (M12d through PR #24, `d19f
 - [x] 12c Polish, help and performance (the owner's iPhone sweep) — merged through PR #23 (`be661c5`), tagged `v0.14.0`, live.
 - [x] 12d Email reminders (ADR-028) — merged through PR #24 (`d19fe3b`), tagged `v0.15.0` and live.
 - [x] 12e Backups, restore and deploy fixes (ADR-029) — merged through PR #25 (`58d9bb9`), tagged `v0.16.0` and live.
-- [ ] 12f BMW reliability and alarms (ADR-030, migration `0024`) — in progress on `feat/m12f-bmw-reliability`.
+- [x] 12f BMW reliability and alarms (ADR-030, migration `0024`) — merged through PR #26 (`8801f3a`), tagged `v0.17.0` and live.
+- [ ] 12g Sign-in and web security (ADR-031, migration `0025`) — in progress on `feat/m12g-auth-security`.
 - [ ] Track Days (separate milestone, after 12h).
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-28 / Milestone 12g — Sign-in and web security (branch `feat/m12g-auth-security`)
+
+- Baseline checkpoint: `main` at `8801f3a` (merge of PR #26, M12f, tag `v0.17.0`, live) with a clean tree; created `feat/m12g-auth-security`. Scope: the owner's M12g prompt (decisions of 27–28 Dec 2026). No code, test or script contacts BMW, production, Backblaze, Healthchecks or Resend.
+- Application checkpoint: rolling sign-in limits, limited account emails, equal answers, verification again, withdrawn access, database errors without values, `400` against `500`, control characters, upload slots, the 90-day session, dependency updates, Dependabot, migration `0025` (**not applied to `mboard_dev`**; the owner applies it after the review), ADR-031, runbook, help and reference docs.
+- Decisions made on the way, all in ADR-031: a third limit (20 in 15 minutes per email and client), so one client can't use up the limit per address; an account that was ever admitted is never replaced by a new registration; a password change starts the 90 days again because it asks for the password; base images are written out in the Dockerfile, because Dependabot doesn't follow build arguments.
+- Verification checkpoint (2026-12-28, no dev server): `pnpm lint` (zero warnings), `pnpm typecheck`, `pnpm build`, `pnpm format:check` for every file of the repository, `git diff --check` and ShellCheck (without SC2016) clean; `pnpm audit` reports no known vulnerabilities; `pnpm test:unit` 103 files / 1,064 tests on Windows and the same in a Linux container without a network; `pnpm test:integration` 27 files / 382 tests with every upgrade check, now also 0024 → 0025; `pnpm test:e2e` against the production build with the installed Chrome: 246 passed, 13 skipped by project or opt-in, 4.7 min; on locally built images `production-smoke.sh` 119 checks, `ops-tests.sh` 41, `rollback-smoke.sh` 15 (from the published `v0.17.0` images to this tree and back).
+- Corrected on the way: mistakes in the test data of new tests (column names); the first browser run used a browser that isn't installed here and was repeated with `PLAYWRIGHT_CHANNEL=chrome`.
+- Data and migration impact: none on `mboard_dev`. Not verified: Resend with the new emails, Dependabot's pull requests, production.
 
 ## Session log — 2026-12-27 / Milestone 12f — BMW reliability and alarms (branch `feat/m12f-bmw-reliability`)
 

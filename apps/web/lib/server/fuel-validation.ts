@@ -13,19 +13,14 @@ import {
 } from "@mboard/domain";
 import { z } from "zod";
 
+import { requiredText } from "./text-validation";
+
 /*
  * Request bodies and queries of the Milestone 7 fuel routes. Bodies are strict (unknown fields are
  * rejected); the domain service and the database CHECKs enforce the same rules again.
  */
 
-const NO_CONTROL = /^[^\p{Cc}]*$/u;
-
-const location = z
-  .string()
-  .trim()
-  .min(1)
-  .max(FUEL_STATION_LOCATION_MAX)
-  .regex(NO_CONTROL, "Control characters are not allowed.");
+const location = requiredText(FUEL_STATION_LOCATION_MAX);
 
 const chain = z.enum(FUEL_CHAIN_KEYS);
 

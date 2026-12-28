@@ -1,8 +1,10 @@
 import "server-only";
 
+import { DatabaseQueryError } from "@mboard/db";
 import { ZodError } from "zod";
 
 import { getServerEnvironment } from "./env";
+import { logEvent } from "./log";
 
 export function apiError(status: number, code: string, message: string): Response {
   return Response.json(
@@ -17,6 +19,18 @@ export function privateJson(data: unknown, init: ResponseInit = {}): Response {
   return Response.json(data, { ...init, headers });
 }
 
+/** The one mistake in a vehicle's fields that only the database can see. */
+export function duplicateVin(error: unknown): Response | null {
+  return error instanceof DatabaseQueryError && error.constraint === "vehicles_owner_vin_unique"
+    ? apiError(409, "duplicate_vin", "You already have a vehicle with this VIN.")
+    : null;
+}
+
+/**
+ * The answer to an error of a mutation route: 400 only when the request itself is wrong, that is
+ * its fields or its JSON. Anything else is the server's fault (M12g): it is logged as a code, and
+ * the browser learns only that it can try again.
+ */
 export function invalidRequest(error: unknown): Response {
   if (error instanceof ZodError) {
     return Response.json(
@@ -30,7 +44,10 @@ export function invalidRequest(error: unknown): Response {
       { status: 400 }
     );
   }
-  return apiError(400, "invalid_request", "The request could not be processed.");
+  if (error instanceof SyntaxError)
+    return apiError(400, "invalid_request", "The request could not be processed.");
+  logEvent("error", "request.failed", error);
+  return apiError(500, "internal_error", "Something went wrong. Try again.");
 }
 
 export function rejectUntrustedMutationOrigin(request: Request): Response | null {

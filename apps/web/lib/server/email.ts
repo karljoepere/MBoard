@@ -10,14 +10,14 @@ import {
 
 import { buildActionEmail, type ActionEmailPurpose } from "../email-templates";
 import { database } from "./database";
-import { getServerEnvironment } from "./env";
+import { emailIsCaptured, getServerEnvironment } from "./env";
 
 const repository = new DevelopmentEmailRepository(database.db);
 
 /**
  * Development and tests capture the message locally; external mode (always in production) sends
  * it through Resend (M12a) with the adapter the worker also uses (M12d). A failed delivery
- * throws, so the request fails closed.
+ * throws; what the person sees then depends on the caller (`account-email.ts`).
  */
 function deliver(message: OutgoingEmail): Promise<void> {
   return createEmailDelivery({
@@ -55,9 +55,7 @@ export async function deliverReminderPreview(
 }
 
 export async function listCapturedEmails(recipient?: string) {
-  const environment = getServerEnvironment();
-  if (environment.APP_ENV === "production" || environment.EMAIL_DELIVERY_MODE !== "capture") {
+  if (!emailIsCaptured(getServerEnvironment()))
     throw new Error("Local email capture is unavailable.");
-  }
   return repository.list(recipient);
 }

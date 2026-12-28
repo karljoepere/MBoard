@@ -147,6 +147,12 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       ),
       p(
         "Lost your phone: sign in with a backup code, then turn two-factor off and on again with the new phone. Without a backup code, the administrator can reset two-factor."
+      ),
+      p(
+        "No verification email after signing up: sign in with your password and choose Send the verification email again."
+      ),
+      p(
+        "Administrators: Settings › Administration › Users withdraws a person's access and gives it back. Their records stay."
       )
     ]
   },

@@ -3,11 +3,10 @@
 # Caddy's internal CA, and no external request (Resend and every BMW host resolve to nowhere; a
 # local restic repository; the only Healthchecks URL is a stub inside the stack, whose certificate
 # is on the smoke_ping volume). Used only by the scripts in infra/smoke; never on the server.
-# MBOARD_SMOKE_HUB=mirror.gcr.io pulls the same pinned digests through a Docker
-# Hub mirror when Docker Hub rate-limits anonymous pulls; CI leaves it unset.
+# The images are the ones pinned in compose.production.yaml; MBOARD_SMOKE_HUB=mirror.gcr.io pulls
+# the same digests through a mirror when Docker Hub rate-limits anonymous pulls (hub-images.sh).
 services:
   caddy:
-    image: ${MBOARD_SMOKE_HUB:-docker.io}/library/caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
     ports: !override
       - "127.0.0.1:8443:8443"
   web:
@@ -26,8 +25,6 @@ services:
       NODE_EXTRA_CA_CERTS: /smoke-ping/cert.pem
     volumes:
       - smoke_ping:/smoke-ping:ro
-  postgres:
-    image: ${MBOARD_SMOKE_HUB:-docker.io}/library/postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
   # The disk of the test machine is not under test here (infra/smoke/ops-tests.sh covers disk_low).
   backup:
     environment:

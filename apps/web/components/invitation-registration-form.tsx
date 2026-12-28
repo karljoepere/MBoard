@@ -4,32 +4,55 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
-import { Button } from "@/components/ui/button";
+import { CredentialSubmit } from "@/components/credential-submit";
+import { LocalEmailLink } from "@/components/password-reset-forms";
+import {
+  REGISTERED,
+  REGISTERED_WITHOUT_EMAIL,
+  registrationFailure,
+  VERIFICATION_SENT
+} from "@/lib/auth-form-presentation";
+import { useHydrated } from "@/lib/client/use-hydrated";
 
-export function InvitationRegistrationForm({ email, token }: { email: string; token: string }) {
+type Answer = {
+  data?: { verificationEmailSent?: boolean };
+  error?: { code?: string; message?: string };
+} | null;
+
+export function InvitationRegistrationForm({
+  email,
+  token,
+  emailCapture
+}: {
+  email: string;
+  token: string;
+  emailCapture: boolean;
+}) {
+  const hydrated = useHydrated();
   const [error, setError] = useState<string>();
-  const [complete, setComplete] = useState(false);
+  const [complete, setComplete] = useState<"email-sent" | "email-failed">();
   const [pending, setPending] = useState(false);
   if (complete) {
     return (
       <div role="status" className="space-y-4 text-sm leading-6">
-        <p>Account created. Open the verification email before signing in.</p>
-        <Link
-          className="font-semibold text-accent underline"
-          href={`/dev/mailbox?recipient=${encodeURIComponent(email)}`}
-        >
-          Open local email capture
-        </Link>
-        <span className="mx-2 text-muted">or</span>
+        <p>{complete === "email-sent" ? REGISTERED : REGISTERED_WITHOUT_EMAIL}</p>
+        {complete === "email-sent" ? <p className="text-muted">{VERIFICATION_SENT}</p> : null}
+        {emailCapture ? (
+          <p>
+            <LocalEmailLink recipient={email} />
+          </p>
+        ) : null}
         <Link className="font-semibold text-accent underline" href="/login">
-          return to sign in
+          Go to sign in
         </Link>
       </div>
     );
   }
   return (
     <form
+      method="post"
       className="space-y-4"
+      data-ready={hydrated ? "true" : "false"}
       onSubmit={async (event) => {
         event.preventDefault();
         setPending(true);
@@ -44,15 +67,19 @@ export function InvitationRegistrationForm({ email, token }: { email: string; to
             name: String(form.get("name") ?? ""),
             password: String(form.get("password") ?? "")
           })
-        });
+        }).catch(() => null);
+        const answer = (await response?.json().catch(() => null)) as Answer;
         setPending(false);
-        if (!response.ok) {
+        if (!response?.ok) {
           setError(
-            "Registration failed. The invitation may be invalid or the submitted details need attention."
+            registrationFailure(
+              response ? { status: response.status, code: answer?.error?.code } : null,
+              answer?.error?.message
+            )
           );
           return;
         }
-        setComplete(true);
+        setComplete(answer?.data?.verificationEmailSent === false ? "email-failed" : "email-sent");
       }}
     >
       <label className="block text-sm font-medium">
@@ -87,9 +114,12 @@ export function InvitationRegistrationForm({ email, token }: { email: string; to
           {error}
         </p>
       ) : null}
-      <Button className="w-full" type="submit" disabled={pending}>
-        {pending ? "Creating account…" : "Create invited account"}
-      </Button>
+      <CredentialSubmit
+        hydrated={hydrated}
+        pending={pending}
+        label="Create invited account"
+        pendingLabel="Creating account…"
+      />
     </form>
   );
 }

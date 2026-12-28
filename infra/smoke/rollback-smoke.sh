@@ -21,7 +21,7 @@ export MSYS_NO_PATHCONV=1
 
 cd "$(dirname "$0")/../.."
 readonly VERSION=${MBOARD_SMOKE_VERSION:-local-smoke}
-readonly PREVIOUS=${MBOARD_SMOKE_PREVIOUS:-v0.16.0}
+readonly PREVIOUS=${MBOARD_SMOKE_PREVIOUS:-v0.17.0}
 readonly NEXT=v99.0.0 OLD=v0.0.1
 readonly REGISTRY=ghcr.io/karljoepere/mboard
 failures=0
@@ -107,23 +107,28 @@ RESTIC_REPOSITORY=/var/lib/mboard/work/restic-smoke
 RESTIC_PASSWORD=$(rand)
 B2_KEY_ID=unused
 B2_APPLICATION_KEY=unused
-MBOARD_SMOKE_HUB=${MBOARD_SMOKE_HUB:-docker.io}
 ENVIRONMENT
 echo "MBOARD_VERSION=$PREVIOUS" >"$WORK/server/.env.version"
 
 {
-  printf '#!/usr/bin/env bash\nreal=%q\noverride=%q\nremovable=%q\n' \
-    "$(command -v docker)" "$SOURCE/infra/smoke/compose.smoke.yaml" "$REGISTRY-web:$OLD"
+  printf '#!/usr/bin/env bash\nreal=%q\noverride=%q\nremovable=%q\nhub=%q\nimages=%q\nhub_override=%q\n' \
+    "$(command -v docker)" "$SOURCE/infra/smoke/compose.smoke.yaml" "$REGISTRY-web:$OLD" \
+    "${MBOARD_SMOKE_HUB:-}" "$SOURCE/infra/smoke/hub-images.sh" "$WORK/hub.yaml"
   cat <<'SHIM'
 if [[ $1 == image && $2 == rm && $3 != "$removable" ]]; then exit 0; fi
 [[ $1 == compose ]] || exec "$real" "$@"
 args=()
+# Each release pins its own images, so the mirror override follows the checked-out compose file.
+if [[ -n $hub ]]; then "$images" compose.production.yaml "$hub" >"$hub_override"; fi
 for argument in "$@"; do
   # The images are here already; nothing was published as the next version.
   [[ $argument != pull ]] || exit 0
   args+=("$argument")
   if [[ $argument == compose ]]; then args+=(-p mboard-smoke); fi
-  if [[ $argument == compose.production.yaml ]]; then args+=(-f "$override"); fi
+  if [[ $argument == compose.production.yaml ]]; then
+    args+=(-f "$override")
+    if [[ -n $hub ]]; then args+=(-f "$hub_override"); fi
+  fi
 done
 exec "$real" "${args[@]}"
 SHIM

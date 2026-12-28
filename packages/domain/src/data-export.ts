@@ -191,10 +191,13 @@ function attachmentBaseName(attachment: ExportAttachment): [string, string] {
 // ---------------------------------------------------------------------------------------------
 // CSV
 
-/** A text cell that a spreadsheet would run as a formula is prefixed with an apostrophe. */
+/**
+ * A text cell that a spreadsheet would run as a formula is prefixed with an apostrophe, also when
+ * spaces come first, which some spreadsheets ignore (M12g).
+ */
 export function csvText(value: string | null): string {
   if (value === null) return "";
-  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /^(?:[\t\r]|\s*[=+\-@])/.test(value) ? `'${value}` : value;
 }
 
 /** Whole cents as "1234.50" (two decimals, dot); unknown stays empty. */

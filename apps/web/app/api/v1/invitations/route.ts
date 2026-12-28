@@ -4,6 +4,7 @@ import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/s
 import { database } from "@/lib/server/database";
 import { getServerEnvironment } from "@/lib/server/env";
 import { requireAdministrator } from "@/lib/server/session";
+import { ACCOUNT_EXISTS, accessRepository } from "@/lib/server/user-access";
 import { invitationIssueSchema } from "@/lib/server/validation";
 
 const invitations = new InvitationRepository(database.db);
@@ -29,6 +30,11 @@ export async function POST(request: Request): Promise<Response> {
     });
     if (!allowed) return apiError(429, "rate_limited", "Too many invitations. Try again later.");
     const body = invitationIssueSchema.parse(await request.json());
+    const access = await accessRepository.status({ email: body.email });
+    if (access === "admitted" || access === "withdrawn") {
+      const { code, message } = ACCOUNT_EXISTS[access];
+      return apiError(409, code, message);
+    }
     const invitation = await invitations.issue({
       email: body.email,
       expiresAt: new Date(Date.now() + body.expiresInHours * 60 * 60 * 1000),

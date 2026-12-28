@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { InvitationManager } from "@/components/invitation-manager";
 import { SettingsSectionPage } from "@/components/settings/settings-shell";
+import { UserAccessButton } from "@/components/settings/user-access";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { administrationOverview } from "@/lib/server/administration";
 import { database } from "@/lib/server/database";
@@ -122,6 +123,17 @@ export default async function AdministrationPage() {
                       <dd>{roundedMegabytes(user.storedBytes)}</dd>
                     </div>
                   </dl>
+                  {user.id !== principal.userId && user.status !== "Pending" ? (
+                    <div className="pt-2">
+                      <UserAccessButton
+                        // A new button after the change, so the other dialog starts closed.
+                        key={user.status}
+                        userId={user.id}
+                        email={user.email}
+                        change={user.status === "Admitted" ? "withdraw" : "restore"}
+                      />
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ul>
