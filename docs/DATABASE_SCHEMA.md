@@ -272,3 +272,14 @@ Additive; changes no existing row, policy or grant. Reviewed on the pushed SHA b
 - **`operations_status`** accepts the component `data_alarm`, with one row added. Its `failure_code` may hold up to six codes separated by commas.
 - **`data_alarm_facts(timestamptz)`** and **`record_data_alarm(timestamptz, text)`** — `SECURITY DEFINER`, hardened as in `0019`; EXECUTE for the worker roles only. The first returns states and times without an ID, owner, VIN or token.
 - No new table, so `delete_archived_vehicle` and the export stay as they are.
+
+## Milestone 12g functions (migration `0025_m12g_auth_security`)
+
+Additive: no table, row, policy or existing grant changes. Reviewed on the pushed SHA before the owner applies it to `mboard_dev` (production gets it from `scripts/deploy.sh`, after the deploy's backup). Design: ADR-031.
+
+- **`delete_expired_rate_limits(p_limit integer) RETURNS integer`** — new. Deletes at most `p_limit` (never more than 5,000) rows of `endpoint_rate_limits` whose `expires_at` has passed, skips rows that are locked, and returns their number. EXECUTE for the worker roles only. The web roles still have no DELETE on the table.
+- **`resolve_guest_link(text)`** — replaced by the whole `0020` body with one more condition: the owner has `application_access_enabled` and a verified address. Rights and grants are unchanged.
+
+Both have the `0019` hardening: `SECURITY DEFINER`, owned by the migration owner, a fixed `search_path`, qualified names, nothing for PUBLIC. The guarded upgrade check applies `0000`–`0024`, seeds an owner with a guest link and rate-limit rows, applies `0025` and verifies both functions, their rights and that nothing else changed.
+
+`endpoint_rate_limits` keeps its columns. Since M12g a window is stored as up to thirteen rows of one twelfth each (`window_started_at`), and a request counts the rows of the last window.

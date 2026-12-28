@@ -1,4 +1,4 @@
-# Deployment and operations runbook (Milestones 12a to 12f)
+# Deployment and operations runbook (Milestones 12a to 12g)
 
 MBoard runs for the owner on one netcup VPS with Docker Compose: Caddy (HTTPS), the web, the worker, PostgreSQL and a backup job (ADR-026). Images are built by GitHub Actions for a release tag and pulled by the server; the server never builds. Backups go encrypted (restic) to Backblaze B2; Healthchecks.io alerts when a backup or the worker stops. This page is the owner's step-by-step guide: the PC steps are for Windows PowerShell with the built-in OpenSSH client, the server steps for Ubuntu 24.04. Replace values in `<angle brackets>`.
 
@@ -119,7 +119,17 @@ Don't add an AAAA (IPv6) record: the stack's network is IPv4-only, so IPv6 visit
 2. In the domain's settings, turn **open tracking and click tracking off**. MBoard's emails contain one link and no images; tracking would rewrite the link.
 3. API Keys → Create, permission **Sending access**, domain `mboard.ee`. Copy the key for step 10.
 
-The free plan allows 3,000 emails a month and 100 a day; MBoard sends verification and password-reset emails and at most one reminder email a day per user.
+The free plan allows 3,000 emails a month and 100 a day; MBoard limits its own emails so that they fit into 100 a day (ADR-031):
+
+| Email | Limit |
+| --- | --- |
+| Password reset | 3 an hour per person, 30 a day in total |
+| Verification email, sent again | 3 an hour per person, 30 a day in total |
+| Reminders | 1 a day per person |
+| Reminder preview | 3 a day per person |
+| First verification email | one per registration, which needs an invitation |
+
+Resets and repeated verifications use at most 60, so at least 40 are left for the rest.
 
 ## 8. Backups: Backblaze B2
 
@@ -236,6 +246,18 @@ When `https://mboard.ee` has worked for a few days (including a certificate rene
 2. On your PC, tag the merged commit with the next version: `git switch main; git pull; git tag <new version>; git push origin <new version>`. Wait for "Images".
 3. On the server: `cd /opt/mboard && scripts/deploy.sh <new version>`. Read the release's notes first, also for a migration.
 4. Note the last lines: the snapshot and the rollback command. They stay in `.env.rollback` on the server too, until the next deploy.
+
+### Before deploying `v0.18.0` (once)
+
+Nothing to add to `.env.production`, Healthchecks or Resend. Deploy as above. The release has a migration (`0025`), so going back means `scripts/rollback.sh` with the command the deploy prints. Sessions stay; only one that began more than 90 days ago has to sign in again.
+
+**After the deploy:**
+
+- Sign out and in again with two-factor.
+- On the sign-in page, "Forgot password?" with your own address says "Check your inbox. The link works for one hour.", and the email arrives. You don't have to use the link.
+- Settings › Administration › Users shows you as "Admitted", without a button to withdraw your own access.
+- An open guest link still opens in a private window.
+- `scripts/mboard-compose.sh logs --since 10m web worker` has no `error` line.
 
 ### Before deploying `v0.17.0` (once)
 
@@ -397,6 +419,39 @@ At sign-in, after the password, enter the 6-digit code. "Remember this device fo
 
 The same command is the way back after a changed `BETTER_AUTH_SECRET` (for each account that used two-factor) and in the rare case where turning on stopped half-way (app codes refused although the setup was confirmed; ADR-027).
 
+## Withdraw a person's access
+
+For a lost or misused account, or when somebody should no longer use MBoard. Nothing of theirs is deleted.
+
+**In MBoard:** Settings › Administration › Users → **Withdraw access**, and confirm.
+
+**On the server,** when you can't sign in yourself:
+
+```bash
+cd /opt/mboard
+scripts/mboard-compose.sh run --rm tools withdraw-access <their email>
+```
+
+Both do the same, in one step:
+
+- The person is signed out everywhere and can't sign in.
+- Their guest links are revoked for good.
+- Their BMW connection is signed out. The live connection ends within about 30 seconds.
+- Vehicles, records and files stay. An audit entry is written.
+
+**Give access back** with the button of that name or `scripts/mboard-compose.sh run --rm tools restore-access <their email>`. The person signs in with the same password. They make new guest links themselves, and BMW needs a new sign-in. A new invitation doesn't work for somebody who already has an account; MBoard says so when you try.
+
+The commands print only counts:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 3 | No account with this address |
+| 4 | Nothing to change: already withdrawn, already admitted, or the registration was never finished |
+| 5 | This is the last administrator; nothing was changed |
+
+After a restore from a backup, access is as it was at the time of the backup ("After a restore" below).
+
 ## Disaster restore
 
 Replaces the database and the files with a backup. Everything entered since then is lost.
@@ -467,6 +522,29 @@ Until the restore the new database is empty; its nightly backup is refused (`emp
 - **Reports:** Administration › Health and Healthchecks. Health turns red when the last good backup is older than 26 hours, and when less than 15 % of the disk is free.
 - **Targets:** RPO 24 hours; RTO about an hour on a prepared server.
 
+## Every month: updates
+
+**Once, on GitHub:** repository → Settings → Advanced Security → turn on **Dependabot alerts** and **Dependabot security updates**. The monthly pull requests need no setting; `.github/dependabot.yml` asks for them.
+
+**MBoard (PC and GitHub), about once a month:**
+
+1. Dependabot opens up to three pull requests: npm packages, container images (Node, PostgreSQL, restic, Caddy) and GitHub Actions. Merge each one when its CI is green. If CI is red, leave it open and have it looked at.
+2. When the Node image changed, `node-version` in `.github/workflows/ci.yml` should name the same version. Dependabot doesn't change that line.
+3. When CI is green on `main`, tag the next patch version and deploy it ("Deploy the next version"). One release for all of them is enough.
+
+A **security update** comes as its own pull request at any time. Merge, release and deploy it in the same way, without waiting for the month's end. New major versions are not proposed (except as security updates); they are a task of their own.
+
+**The server:** Ubuntu's own **security** updates install themselves, and the server restarts at 04:30 when one needs it (section 3). Not covered: Ubuntu's other updates, and **Docker**, which comes from Docker's own package source. So once a month, during the day:
+
+```bash
+sudo apt update && apt list --upgradable
+sudo apt upgrade                      # a Docker update stops MBoard for about a minute
+cat /var/run/reboot-required 2>/dev/null   # if it prints something: sudo reboot
+cd /opt/mboard && scripts/mboard-compose.sh ps   # everything running and healthy again
+```
+
+The images MBoard runs (Caddy, PostgreSQL and its own) are not updated by `apt`. They change only with a deploy.
+
 ## Every 3 months: restore drill, then off-server copy
 
 A second copy on your PC survives the loss of the server, of its Backblaze key and of Backblaze itself: the server can't reach it. Both steps use only the **read-only** B2 key. Do them during the day, not around 02:10 (the backup may be removing old data then). The interval is your choice; at most three months keeps one backup for every month.
@@ -515,7 +593,7 @@ The manifest and icons are served publicly. Browsers offer installation only ove
 
 ## Production stack smoke test
 
-`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation), since M12f the data alarm without and with its Healthchecks address (a stand-in inside the stack receives the pings) and its failure for a connection without data, since M12e the container limits, the real backup scheduler, the refusals and the sign-out of the disaster restore and the off-server copy, and since M12b a two-factor sign-in through Caddy (setup, code step, no secret in a log), a restore drill while an account has two-factor on, and `reset-two-factor` (success, a second run and an unknown address). Two more scripts run in the same CI job: `infra/smoke/ops-tests.sh` (the operations script's own rules) and `infra/smoke/rollback-smoke.sh` (a deploy from the previous release and the way back); see `docs/TESTING.md`. Run them locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
+`infra/smoke/production-smoke.sh` (CI job "Production stack" on every pull request and `main`) builds nothing itself: CI builds the three images, then the script starts `compose.production.yaml` with a throwaway environment, Caddy on `https://localhost:8443` with its internal CA and only `mboard_smoke_*` volumes, and checks health, headers and CSP, static files, that only Caddy publishes a port, that a spoofed `X-Forwarded-For` doesn't escape the rate limit while two clients get separate buckets, the 25 MB body limit, a 54 MB export streamed at a throttled rate, that no log holds a guest-link secret or the session cookie (also during a 502), the worker heartbeat, the operations tooling (backup → restore drill, a wrong password and a missing snapshot, the initial transfer's refusal and success with the cleanup, the disaster restore's confirmation), since M12f the data alarm without and with its Healthchecks address (a stand-in inside the stack receives the pings) and its failure for a connection without data, since M12e the container limits, the real backup scheduler, the refusals and the sign-out of the disaster restore and the off-server copy, since M12g the sign-in limits through Caddy with two client addresses, a database error that leaves no token in a log, and `withdraw-access` and `restore-access` with a guest link that closes, and since M12b a two-factor sign-in through Caddy (setup, code step, no secret in a log), a restore drill while an account has two-factor on, and `reset-two-factor` (success, a second run and an unknown address). Two more scripts run in the same CI job: `infra/smoke/ops-tests.sh` (the operations script's own rules) and `infra/smoke/rollback-smoke.sh` (a deploy from the previous release and the way back); see `docs/TESTING.md`. Run them locally after building the images with tag `local-smoke` (`docker build --target web -t ghcr.io/karljoepere/mboard-web:local-smoke .`, likewise `worker` and `tools`); `MBOARD_SMOKE_HUB=mirror.gcr.io` pulls Caddy and PostgreSQL, in the versions of `compose.production.yaml`, through Google's Docker Hub mirror when Docker Hub rate-limits. Never run it on the production server.
 
 ## Budget (checked 12–21 Dec 2026)
 
@@ -545,3 +623,4 @@ About €10.60 a month (the server including VAT, the domain without). The plann
 - [ ] HSTS on after HTTPS proved stable
 - [ ] App installed on iPhone and Android
 - [ ] Two-factor sign-in on (M12b); backup codes in the password manager; `reset-two-factor` known
+- [ ] Dependabot alerts and security updates on; the monthly updates in your calendar (M12g)

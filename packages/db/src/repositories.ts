@@ -9,12 +9,12 @@ import {
   type VehicleWrite
 } from "@mboard/domain";
 
+import { everAdmitted } from "./access-repository";
 import type { MBoardDatabase } from "./client";
 import {
   auditRecords,
   bmwVehicleLinks,
   developmentEmails,
-  endpointRateLimits,
   invitations,
   odometerReadings,
   selectedVehiclePreferences,
@@ -78,14 +78,15 @@ export class IdentityRepository {
       .where(and(eq(users.id, userId), eq(users.applicationAccessEnabled, false)));
   }
 
+  /**
+   * Clears a registration that was never finished. An account whose access was withdrawn is not one
+   * of those: it and its data stay (M12g).
+   */
   async deleteUnadmittedRegistrationByEmail(email: string): Promise<void> {
     await this.db
       .delete(users)
       .where(
-        and(
-          sql`lower(${users.email}) = ${email.trim().toLowerCase()}`,
-          eq(users.applicationAccessEnabled, false)
-        )
+        and(sql`lower(${users.email}) = ${email.trim().toLowerCase()}`, sql`not ${everAdmitted}`)
       );
   }
 
@@ -733,35 +734,5 @@ export class DevelopmentEmailRepository {
       .from(developmentEmails)
       .where(recipient ? eq(developmentEmails.recipient, recipient) : undefined)
       .orderBy(desc(developmentEmails.createdAt));
-  }
-}
-
-export class DatabaseRateLimiter {
-  constructor(private readonly db: MBoardDatabase) {}
-
-  async take(input: {
-    key: string;
-    bucket: string;
-    max: number;
-    windowSeconds: number;
-    now?: Date;
-  }) {
-    const now = input.now ?? new Date();
-    const windowMs = input.windowSeconds * 1000;
-    const windowStartedAt = new Date(Math.floor(now.getTime() / windowMs) * windowMs);
-    const expiresAt = new Date(windowStartedAt.getTime() + windowMs * 2);
-    const [row] = await this.db
-      .insert(endpointRateLimits)
-      .values({ keyHash: hash(input.key), bucket: input.bucket, windowStartedAt, expiresAt })
-      .onConflictDoUpdate({
-        target: [
-          endpointRateLimits.keyHash,
-          endpointRateLimits.bucket,
-          endpointRateLimits.windowStartedAt
-        ],
-        set: { attempts: sql`${endpointRateLimits.attempts} + 1` }
-      })
-      .returning({ attempts: endpointRateLimits.attempts });
-    return (row?.attempts ?? input.max + 1) <= input.max;
   }
 }

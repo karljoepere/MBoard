@@ -8,6 +8,7 @@ import {
 } from "@/lib/server/attachment-http";
 import { guardRoute, privateJson } from "@/lib/server/maintenance-routes";
 import { attachmentService } from "@/lib/server/services";
+import { withUploadSlot } from "@/lib/server/upload-slots";
 
 type Context = { params: Promise<{ vehicleId: string }> };
 
@@ -46,17 +47,19 @@ export async function GET(request: Request, context: Context): Promise<Response>
 export async function POST(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const upload = await parseUpload(request);
-  if (!upload.ok) return upload.response;
-  const result = await attachmentService.upload(guard.principal, guard.ids.vehicleId, {
-    target: upload.target,
-    originalName: upload.originalName,
-    bytes: upload.bytes
+  return withUploadSlot(guard.principal.userId, request, async () => {
+    const upload = await parseUpload(request);
+    if (!upload.ok) return upload.response;
+    const result = await attachmentService.upload(guard.principal, guard.ids.vehicleId, {
+      target: upload.target,
+      originalName: upload.originalName,
+      bytes: upload.bytes
+    });
+    if (!result.ok) return attachmentErrorResponse(result.error);
+    const usage = await attachmentService.usage(guard.principal);
+    return privateJson(
+      { data: attachmentView(result.value), meta: usageView(usage) },
+      { status: 201 }
+    );
   });
-  if (!result.ok) return attachmentErrorResponse(result.error);
-  const usage = await attachmentService.usage(guard.principal);
-  return privateJson(
-    { data: attachmentView(result.value), meta: usageView(usage) },
-    { status: 201 }
-  );
 }

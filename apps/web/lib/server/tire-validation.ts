@@ -9,6 +9,8 @@ import {
 } from "@mboard/domain";
 import { z } from "zod";
 
+import { optionalNotes, optionalText, requiredText } from "./text-validation";
+
 /*
  * Request bodies of the Milestone 6 wheels and tires routes. Bodies are strict (unknown fields are
  * rejected); the domain service and the database CHECKs enforce the same rules again.
@@ -18,31 +20,9 @@ const calendarDate = z.iso.date().refine(isCalendarDate, "Invalid calendar date.
 const idempotencyKey = z.uuid();
 const kilometres = z.number().int().min(0).max(TIRE_KM_MAX);
 const precision = z.enum(RECORD_PRECISIONS);
-const NO_CONTROL = /^[^\p{Cc}]*$/u;
 
-/** Optional text: trimmed, bounded, and an empty string is stored as unknown (`null`). */
-const optionalText = (maximum: number) =>
-  z
-    .string()
-    .trim()
-    .max(maximum)
-    .regex(NO_CONTROL, "Control characters are not allowed.")
-    .nullable()
-    .transform((value) => (value === null || value === "" ? null : value));
-
-/** Notes keep their line breaks; only other control characters are refused. */
-const notes = z
-  .string()
-  .max(2000)
-  .nullable()
-  .transform((value) => (value === null || value.trim() === "" ? null : value.trim()));
-
-const requiredName = z
-  .string()
-  .trim()
-  .min(1)
-  .max(60)
-  .regex(NO_CONTROL, "Control characters are not allowed.");
+const notes = optionalNotes(2000);
+const requiredName = requiredText(60);
 
 const wheelAxle = z
   .object({

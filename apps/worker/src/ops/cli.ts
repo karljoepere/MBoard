@@ -24,12 +24,18 @@
  *   reset-two-factor <email>      lost phone and backup codes (M12b): turns one account's
  *                                 two-factor sign-in off and signs it out (one transaction);
  *                                 exit 3 for an unknown address, 4 without two-factor
+ *   withdraw-access <email>       a person may no longer sign in (M12g): signed out everywhere, guest
+ *                                 links revoked, BMW signed out; their data stays (one transaction);
+ *                                 exit 3 for an unknown address, 4 when nothing was to change,
+ *                                 5 for the last administrator
+ *   restore-access <email>        gives that access back; exit 3 and 4 as above
  *   record-backup <ok|failed> <bytes|code>   the backup row of Administration → Health
  */
 import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 
 import {
+  AccessRepository,
   databaseReport,
   formatStorageVerification,
   OPERATIONS_LOCK_TIMEOUT_MS,
@@ -39,6 +45,7 @@ import {
   transferTargetUserCount,
   verifyStorage,
   createOperationsDatabase,
+  type AccessRefusal,
   type DatabaseReport
 } from "@mboard/db";
 import { LocalFileStorage, resolveStorageDirectory } from "@mboard/integrations";
@@ -78,6 +85,39 @@ async function withClient<T>(work: (client: Client) => Promise<T>): Promise<T> {
     client.release();
     await database.pool.end();
   }
+}
+
+/** Withdrawing and restoring access: the same transaction as Administration, without an actor. */
+async function withAccess<T>(work: (access: AccessRepository) => Promise<T>): Promise<T> {
+  const database = createOperationsDatabase(databaseUrl());
+  try {
+    return await work(new AccessRepository(database.db));
+  } finally {
+    await database.pool.end();
+  }
+}
+
+const ACCESS_REFUSALS: Record<AccessRefusal, { text: string; exitCode: number }> = {
+  not_found: { text: "No account has that email address.", exitCode: 3 },
+  already_withdrawn: { text: "That account's access is already withdrawn.", exitCode: 4 },
+  already_admitted: { text: "That account already has access.", exitCode: 4 },
+  never_admitted: {
+    text: "That registration was never finished, so it has no access. Send a new invitation.",
+    exitCode: 4
+  },
+  last_administrator: {
+    text: "That is the last administrator, whose access can't be withdrawn.",
+    exitCode: 5
+  },
+  // Only with an acting administrator, which a command doesn't have.
+  own_access: { text: "Access can't be changed.", exitCode: 2 },
+  forbidden: { text: "Access can't be changed.", exitCode: 2 }
+};
+
+function accessRefused(refusal: AccessRefusal): number {
+  const { text, exitCode } = ACCESS_REFUSALS[refusal];
+  process.stdout.write(`${text} Nothing was changed.\n`);
+  return exitCode;
 }
 
 async function readReport(path: string): Promise<DatabaseReport> {
@@ -281,6 +321,30 @@ async function main(argv: string[]): Promise<number> {
         `Two-factor sign-in is off for the account. Removed ${result.secrets} secret(s), ` +
           `signed out ${result.sessions} session(s), forgot ${result.rememberedDevices} remembered device(s) ` +
           `and ${result.pendingCodeSteps} pending code step(s). The password and the data are unchanged.\n`
+      );
+      return 0;
+    }
+    case "withdraw-access":
+    case "restore-access": {
+      const [email, extra] = rest;
+      // The address is only matched, never printed: the output holds counts only.
+      if (!email || extra !== undefined || !EMAIL.test(email))
+        throw new OpsError(`${command} needs exactly one email address.`);
+      if (command === "restore-access") {
+        const restored = await withAccess((access) => access.restore({ email }, null));
+        if (!restored.ok) return accessRefused(restored.error);
+        process.stdout.write(
+          "The person can sign in again. Their guest links stay revoked, and BMW needs a new sign-in.\n"
+        );
+        return 0;
+      }
+      const withdrawn = await withAccess((access) => access.withdraw({ email }, null));
+      if (!withdrawn.ok) return accessRefused(withdrawn.error);
+      const { sessions, guestLinks, bmwSignIns, bmwConnections } = withdrawn.value;
+      process.stdout.write(
+        `Access is withdrawn. Signed out ${sessions} session(s), revoked ${guestLinks} guest link(s), ` +
+          `cancelled ${bmwSignIns} open BMW sign-in(s) and signed out ${bmwConnections} BMW connection(s). ` +
+          "The person's data is unchanged.\n"
       );
       return 0;
     }

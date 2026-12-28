@@ -1,6 +1,11 @@
 import { VinPolicyError, type VehicleDeletionErrorCode } from "@mboard/domain";
 import { z } from "zod";
-import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
+import {
+  apiError,
+  duplicateVin,
+  invalidRequest,
+  rejectUntrustedMutationOrigin
+} from "@/lib/server/api";
 import { parseBody, privateJson } from "@/lib/server/maintenance-routes";
 import { currentPrincipal } from "@/lib/server/session";
 import { vehicleDeletionService, vehicleService } from "@/lib/server/services";
@@ -34,7 +39,7 @@ export async function PATCH(
       return error.decision === "locked"
         ? apiError(409, "vin_locked", error.message)
         : apiError(409, "vin_correction_confirmation_required", error.message);
-    return invalidRequest(error);
+    return duplicateVin(error) ?? invalidRequest(error);
   }
 }
 

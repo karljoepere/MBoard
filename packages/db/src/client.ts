@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool, type PoolConfig } from "pg";
 
+import { installDatabaseQueryErrors } from "./query-errors";
 import * as schema from "./schema";
 
 /** The web's and the worker's limit for one statement. */
@@ -27,6 +28,7 @@ export function observeConnectionErrors(
 }
 
 function openDatabase(connectionString: string, limits: PoolConfig) {
+  installDatabaseQueryErrors();
   const pool = new Pool({
     connectionString,
     max: process.env.APP_ENV === "test" ? 4 : 10,

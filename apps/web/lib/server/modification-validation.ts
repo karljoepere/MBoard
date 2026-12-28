@@ -18,30 +18,16 @@ import {
 } from "@mboard/domain";
 import { z } from "zod";
 
+import { optionalNotes, optionalText, requiredText } from "./text-validation";
+
 /*
  * Request bodies of the Milestone 9 modification routes. Bodies are strict (unknown fields are
  * rejected); the domain service and the database CHECKs enforce the same rules again.
  */
 
-const NO_CONTROL = /^[^\p{Cc}]*$/u;
 const calendarDate = z.iso.date().refine(isCalendarDate, "Invalid calendar date.");
 
-/** Optional text: trimmed, bounded, and an empty string is stored as unknown (`null`). */
-const optionalText = (maximum: number) =>
-  z
-    .string()
-    .trim()
-    .max(maximum)
-    .regex(NO_CONTROL, "Control characters are not allowed.")
-    .nullable()
-    .transform((value) => (value === null || value === "" ? null : value));
-
-/** Notes keep their line breaks. */
-const notes = z
-  .string()
-  .max(MODIFICATION_NOTES_MAX_LENGTH)
-  .nullable()
-  .transform((value) => (value === null || value.trim() === "" ? null : value.trim()));
+const notes = optionalNotes(MODIFICATION_NOTES_MAX_LENGTH);
 
 /** An http(s) link only (javascript:, data:, mailto: and other schemes are refused). */
 const url = z
@@ -53,15 +39,12 @@ const url = z
     message: "Enter a link that starts with http:// or https://."
   });
 
-const singleLine = (maximum: number) =>
-  z.string().trim().min(1).max(maximum).regex(NO_CONTROL, "Control characters are not allowed.");
-
 const customFields = z
   .array(
     z
       .object({
-        label: singleLine(CUSTOM_FIELD_LABEL_MAX_LENGTH),
-        value: singleLine(CUSTOM_FIELD_VALUE_MAX_LENGTH)
+        label: requiredText(CUSTOM_FIELD_LABEL_MAX_LENGTH),
+        value: requiredText(CUSTOM_FIELD_VALUE_MAX_LENGTH)
       })
       .strict()
   )
@@ -95,7 +78,7 @@ const point = z
   }));
 
 const fields = {
-  name: singleLine(MODIFICATION_NAME_MAX_LENGTH),
+  name: requiredText(MODIFICATION_NAME_MAX_LENGTH),
   category: z.enum(MODIFICATION_CATEGORY_KEYS),
   brand: optionalText(MODIFICATION_BRAND_MAX_LENGTH),
   partNumber: optionalText(MODIFICATION_PART_NUMBER_MAX_LENGTH),

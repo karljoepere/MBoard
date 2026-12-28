@@ -15,6 +15,8 @@
 #   the disaster restore's summary, its refusals (failed safety dump, empty or newer snapshot) and
 #   its sign-out, and the off-server copy. M12f: the data alarm without and with its Healthchecks
 #   URL (a stub inside the stack), and its failure for a connection that receives nothing.
+#   M12g: sign-in limits for two client addresses, a database error that leaves no token in a log,
+#   and withdraw-access / restore-access with the person's session and guest link.
 #   Deploy and rollback: rollback-smoke.sh; the ops script's own rules: ops-tests.sh.
 #
 #   infra/smoke/production-smoke.sh            # uses images tagged local-smoke
@@ -40,9 +42,16 @@ if command -v cygpath >/dev/null; then ENV_FILE=$(cygpath -m "$ENV_FILE"); fi
 started=$(date +%s)
 failures=0
 
+files=(-f compose.production.yaml -f infra/smoke/compose.smoke.yaml)
+if [[ -n ${MBOARD_SMOKE_HUB:-} ]]; then
+  infra/smoke/hub-images.sh compose.production.yaml "$MBOARD_SMOKE_HUB" >"$WORK/hub.yaml"
+  hub=$WORK/hub.yaml
+  if command -v cygpath >/dev/null; then hub=$(cygpath -m "$hub"); fi
+  files+=(-f "$hub")
+fi
+
 compose() {
-  docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f compose.production.yaml \
-    -f infra/smoke/compose.smoke.yaml "$@"
+  docker compose -p "$PROJECT" --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 pass() { printf '  ok    %s\n' "$*"; }
 problem() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
@@ -82,7 +91,6 @@ RESTIC_REPOSITORY=/var/lib/mboard/work/restic-smoke
 RESTIC_PASSWORD=$(rand)
 B2_KEY_ID=unused
 B2_APPLICATION_KEY=unused
-MBOARD_SMOKE_HUB=${MBOARD_SMOKE_HUB:-docker.io}
 EOF
 
 # Guard: every volume of this project must be a smoke volume.
@@ -251,6 +259,61 @@ check "the code step reaches no API (401), the code signs in (200), then the API
 check "two_factors holds the member's encrypted secret, not the setup key" \
   test "$(sql "select count(*) from two_factors t join users u on u.id = t.user_id where u.email = 'smoke-2fa@example.invalid' and u.two_factor_enabled and t.verified and strpos(t.secret, '$two_factor_key') = 0")" = 1
 
+section "Sign-in limits and withdrawn access"
+person=$(sql "insert into users (name, email, email_verified, role, application_access_enabled) values ('Smoke person', 'smoke-access@example.invalid', true, 'member', true) returning id")
+sql "insert into accounts (account_id, provider_id, user_id, password) values ('$person', 'credential', '$person', '$hash')" >/dev/null
+sql "insert into invitations (email, token_hash, invited_by_user_id, expires_at, consumed_at, consumed_by_user_id) values ('smoke-access@example.invalid', '$(rand 32)', '$owner', now() + interval '1 day', now(), '$person')" >/dev/null
+# Signs in from the given address; prints the status and leaves the cookies in /tmp/jar.
+person_sign_in() {
+  printf '%s' "\$CURL -c /tmp/jar -o /dev/null -w '%{http_code} ' -H 'content-type: application/json' -H 'origin: $ORIGIN' --data '{\"email\":\"smoke-access@example.invalid\",\"password\":\"$1\"}' $ORIGIN/api/auth/sign-in/email"
+}
+guessed=$(client 10.240.12.106 "for i in 1 2 3 4 5; do $(person_sign_in wrong-password-0); done; $(person_sign_in "$password")")
+check "five wrong passwords from one address, then even the right one waits (got: $guessed)" \
+  test "$guessed" = "401 401 401 401 401 429 "
+person_session=$(client 10.240.12.107 "$(person_sign_in "$password"); echo; sed -n 's/.*\t\(__Secure-better-auth.session_token\)\t\(.*\)$/\1=\2/p' /tmp/jar")
+check "the same person signs in from another address meanwhile" test "$(head -n1 <<<"$person_session")" = "200 "
+person_cookie=$(tail -n1 <<<"$person_session")
+person_auth="-H 'cookie: $person_cookie' -H 'origin: $ORIGIN'"
+person_api="\$CURL -o /dev/null -w '%{http_code}' $person_auth $ORIGIN/api/v1/vehicles"
+check "and reaches the API (200)" test "$(client 10.240.12.107 "$person_api")" = 200
+
+# A database error while the session token and a reset token are statement parameters.
+reset_token=$(rand 16)
+sql "alter table sessions rename to sessions_away; alter table verifications rename to verifications_away" >/dev/null
+broken=$(client 10.240.12.107 "$person_api; echo; \$CURL -w ' %{http_code}' -H 'content-type: application/json' -H 'origin: $ORIGIN' --data '{\"newPassword\":\"$password\",\"token\":\"$reset_token\"}' $ORIGIN/api/auth/reset-password")
+sql "alter table sessions_away rename to sessions; alter table verifications_away rename to verifications" >/dev/null
+check "a database error answers 500 without details" \
+  bash -c '[[ $0 == 500*500 ]] && ! grep -qi -e select -e "$1" -e relation <<<"$0"' "$broken" "$reset_token"
+check "the session works again afterwards" test "$(client 10.240.12.107 "$person_api")" = 200
+compose logs --no-color web >"$WORK/broken.log" 2>&1
+check "the web logs the error as a code (42P01)" grep -q 'code=database:42P01' "$WORK/broken.log"
+person_token=${person_cookie#*=}
+check "without the session token, the reset token, the address or the statement" \
+  bash -c '! grep -qi -e "${1%%.*}" -e "$2" -e smoke-access -e "failed query" -e "params:" "$0"' "$WORK/broken.log" "$person_token" "$reset_token"
+
+person_vehicle=$(sql "insert into vehicles (owner_id, model) values ('$person', 'Smoke second car') returning id")
+person_link=$(client 10.240.12.107 "\$CURL -f $person_auth -H 'content-type: application/json' --data '{\"name\":\"Smoke\",\"vehicleId\":\"$person_vehicle\",\"expiresInDays\":1,\"include\":{\"vin\":false,\"history\":true,\"maintenance\":false,\"modifications\":false,\"wheelsTires\":false,\"factory\":false,\"costs\":false,\"documents\":false,\"photoPlaces\":false},\"albumIds\":[]}' $ORIGIN/api/v1/guest-links" |
+  sed -n 's|.*/share/\([A-Za-z0-9_-]\{20,\}\)".*|\1|p')
+open_person_link="\$CURL -w ' %{http_code}' $ORIGIN/share/$person_link"
+check "the person's guest link opens (303)" bash -c '[[ $0 == *" 303" ]]' "$(client 10.240.12.108 "$open_person_link")"
+withdrawn=$(compose run --rm tools withdraw-access smoke-access@example.invalid 2>&1) && access_status=0 || access_status=$?
+check "withdraw-access succeeds and prints counts only (exit $access_status)" \
+  bash -c '[[ $0 == 0 ]] && grep -q "Signed out 1 session(s), revoked 1 guest link(s)" <<<"$1" && ! grep -q smoke-access <<<"$1"' "$access_status" "$withdrawn"
+check "the person's session no longer works (401)" test "$(client 10.240.12.107 "$person_api")" = 401
+check "nor does the right password (401)" test "$(client 10.240.12.109 "$(person_sign_in "$password")")" = "401 "
+closed=$(client 10.240.12.108 "$open_person_link")
+check "the guest link answers the neutral page (404)" \
+  bash -c '[[ $0 == *" 404" ]] && grep -q "This link has expired" <<<"$0" && ! grep -q "Smoke second car" <<<"$0"' "$closed"
+access_exit() { compose run --rm tools "$@" >/dev/null 2>&1 && echo 0 || echo $?; }
+check "a second run changes nothing (exit 4), nor does an unknown address (exit 3)" \
+  test "$(access_exit withdraw-access smoke-access@example.invalid) $(access_exit withdraw-access nobody@example.invalid)" = "4 3"
+check "the last administrator keeps access (exit 5)" test "$(access_exit withdraw-access smoke-owner@example.invalid)" = 5
+check "restore-access gives it back (exit 0)" test "$(access_exit restore-access smoke-access@example.invalid)" = 0
+check "the same password signs in again, and the guest link stays closed" \
+  bash -c '[[ $0 == "200 "*" 404" ]]' "$(client 10.240.12.110 "$(person_sign_in "$password"); $open_person_link")"
+# The later sections count the users, vehicles and sessions of the first two people.
+sql "delete from sessions where user_id = '$person'; delete from guest_links where owner_id = '$person'; delete from audit_records where owner_id = '$person'; delete from invitations where consumed_by_user_id = '$person'; delete from vehicles where owner_id = '$person'; delete from users where id = '$person'" >/dev/null
+
 section "No access log and no secret in any log"
 compose stop web >/dev/null
 while_down=$(client 10.240.12.104 "\$CURL -o /dev/null -w '%{http_code}' $ORIGIN/share/${wrong}down")
@@ -265,7 +328,7 @@ check "Caddy's error log has the 502, without its URI" \
   bash -c "grep 'http.log.error' \"\$0\" | grep -q '\"status\":502' && ! grep 'http.log.error' \"\$0\" | grep -q '\"uri\"'" "$WORK/all.log"
 check "no log line contains the two-factor setup key or a backup code" \
   bash -c "! grep -q -e \"\$1\" -e \"\$2\" \"\$0\"" "$WORK/all.log" "$two_factor_key" "$two_factor_backup"
-check "no log line contains the session cookie" bash -c "! grep -qF \"\$1\" \"\$0\"" "$WORK/all.log" "${cookie#*=}"
+check "no log line contains the session cookie" bash -c "! grep -qF -e \"\$1\" -e \"\$2\" \"\$0\"" "$WORK/all.log" "${cookie#*=}" "$person_token"
 
 section "Container limits"
 for service in caddy web worker postgres backup; do

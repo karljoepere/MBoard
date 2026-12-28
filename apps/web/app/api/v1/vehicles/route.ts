@@ -1,4 +1,9 @@
-import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
+import {
+  apiError,
+  duplicateVin,
+  invalidRequest,
+  rejectUntrustedMutationOrigin
+} from "@/lib/server/api";
 import { currentPrincipal } from "@/lib/server/session";
 import { vehicleService } from "@/lib/server/services";
 import { vehicleWriteSchema } from "@/lib/server/validation";
@@ -19,6 +24,6 @@ export async function POST(request: Request): Promise<Response> {
     const input = vehicleWriteSchema.parse(await request.json());
     return Response.json({ data: await vehicleService.create(principal, input) }, { status: 201 });
   } catch (error) {
-    return invalidRequest(error);
+    return duplicateVin(error) ?? invalidRequest(error);
   }
 }

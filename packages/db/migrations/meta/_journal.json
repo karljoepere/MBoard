@@ -176,6 +176,13 @@
       "when": 1798398353540,
       "tag": "0024_m12f_bmw_reliability",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798469711770,
+      "tag": "0025_m12g_auth_security",
+      "breakpoints": true
     }
   ]
 }

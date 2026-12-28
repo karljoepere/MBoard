@@ -1,6 +1,6 @@
 import { betterAuth, getCurrentAdapter } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getIP, isAPIError } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import {
   AccountAuditRepository,
@@ -11,10 +11,11 @@ import {
   TwoFactorRepository
 } from "@mboard/db";
 import * as databaseSchema from "@mboard/db";
+import { constantTimeEqual } from "@mboard/integrations";
 
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-rules";
+import { sendPasswordResetEmail, sendVerificationEmail } from "./server/account-email";
 import { database } from "./server/database";
-import { deliverActionEmail } from "./server/email";
 import {
   clientIpOptions,
   getServerEnvironment,
@@ -23,6 +24,9 @@ import {
   twoFactorRateLimits,
   verifyEmailRateLimitMax
 } from "./server/env";
+import { logAuthMessage, logEvent } from "./server/log";
+import { cappedSessionEnd, SESSION_IDLE_DAYS } from "./server/session-lifetime";
+import { signInRules } from "./server/sign-in-limits";
 
 const environment = getServerEnvironment();
 const identities = new IdentityRepository(database.db);
@@ -35,11 +39,23 @@ export const REMEMBERED_DEVICE_DAYS = 30;
 /** How long a sign-in may wait at the code step (Better Auth's default, stated here). */
 export const CODE_STEP_MINUTES = 10;
 
+/** How long the links in the two account emails work. */
+const VERIFICATION_LINK_HOURS = 24;
+const PASSWORD_RESET_LINK_HOURS = 1;
+
+/** The identifier of an open password-reset token in `verifications` (Better Auth's own). */
+const PASSWORD_RESET_PREFIX = "reset-password:";
+
+/** An address nobody can have (RFC 2606), for a sign-in that must find no account. */
+const NO_ACCOUNT_EMAIL = "no-account@mboard.invalid";
+
 /**
- * Two-factor paths MBoard does not use (ADR-027): reading the secret again after setup (gap 3) and
- * the email/SMS code endpoints. Better Auth answers them with 404.
+ * Paths MBoard does not use; Better Auth answers them with 404. Two-factor (ADR-027): reading the
+ * secret again after setup (gap 3) and the email/SMS code endpoints. Since M12g also changing the
+ * name or picture, which no screen offers.
  */
 export const DISABLED_AUTH_PATHS = [
+  "/update-user",
   "/two-factor/get-totp-uri",
   "/two-factor/send-otp",
   "/two-factor/verify-otp"
@@ -67,13 +83,15 @@ async function recordAudit(userId: string, action: string, summary: string): Pro
     await accountAudit.record(userId, action, summary);
   } catch {
     // The change itself has happened; a missing audit row must not report a failure.
-    console.warn(`[mboard] audit.${action}_failed`);
+    logEvent("warn", `audit.${action}_failed`);
   }
 }
 
 export const auth = betterAuth({
   advanced: {
     database: { generateId: "uuid" },
+    // Stated, because Better Auth skips its origin and redirect checks in tests unless it is.
+    disableOriginCheck: false,
     ipAddress: clientIpOptions(environment),
     useSecureCookies: environment.APP_ENV === "production"
   },
@@ -85,6 +103,41 @@ export const auth = betterAuth({
     usePlural: true
   }),
   databaseHooks: {
+    session: {
+      create: {
+        /**
+         * Access may have been withdrawn between the password check and this moment (M12g). A new
+         * session that takes over an earlier one's start time also keeps its last possible end.
+         */
+        before: async (session) => {
+          if (!(await identities.getPrincipal(session.userId)))
+            throw new APIError("UNAUTHORIZED", {
+              code: "SIGN_IN_NOT_ALLOWED",
+              message: "This sign-in can't be completed."
+            });
+          const startedAt = session.createdAt ? new Date(session.createdAt) : new Date();
+          return {
+            data: {
+              ...session,
+              expiresAt: cappedSessionEnd(new Date(session.expiresAt), startedAt)
+            }
+          };
+        }
+      },
+      update: {
+        /** Using a session moves its end, but never past its longest lifetime (M12g). */
+        before: async (data, endpoint) => {
+          const startedAt = endpoint?.context.session?.session.createdAt;
+          if (!data.expiresAt || !startedAt) return;
+          return {
+            data: {
+              ...data,
+              expiresAt: cappedSessionEnd(new Date(data.expiresAt), new Date(startedAt))
+            }
+          };
+        }
+      }
+    },
     user: {
       update: {
         /**
@@ -113,7 +166,7 @@ export const auth = betterAuth({
               await twoFactorRecords.forgetRememberedDevices(session.user.id);
             }
           } catch {
-            console.warn("[mboard] two_factor.cleanup_failed");
+            logEvent("warn", "two_factor.cleanup_failed");
             throw new APIError("INTERNAL_SERVER_ERROR", {
               code: "TWO_FACTOR_CHANGE_FAILED",
               message: "Two-factor sign-in could not be changed."
@@ -125,9 +178,10 @@ export const auth = betterAuth({
     account: {
       update: {
         /**
-         * A changed or reset password forgets every remembered device (ADR-027 gap 2). This runs
-         * inside Better Auth's own transaction for the password write, on its connection: if the
-         * devices cannot be forgotten, the password is not changed either.
+         * A changed or reset password forgets every remembered device (ADR-027 gap 2) and every
+         * reset link that is still open (M12g). This runs inside Better Auth's own transaction for
+         * the password write, on its connection: if they cannot be deleted, the password is not
+         * changed either. The link that is being used is already gone at this point.
          */
         before: async (data, endpoint) => {
           if (typeof (data as { password?: unknown }).password !== "string") return;
@@ -141,13 +195,14 @@ export const auth = betterAuth({
             });
           }
           const adapter = await getCurrentAdapter(endpoint.context.adapter);
-          await adapter.deleteMany({
-            model: "verification",
-            where: [
-              { field: "value", value: userId },
-              { field: "identifier", operator: "starts_with", value: REMEMBERED_DEVICE_PREFIX }
-            ]
-          });
+          for (const prefix of [REMEMBERED_DEVICE_PREFIX, PASSWORD_RESET_PREFIX])
+            await adapter.deleteMany({
+              model: "verification",
+              where: [
+                { field: "value", value: userId },
+                { field: "identifier", operator: "starts_with", value: prefix }
+              ]
+            });
         }
       }
     }
@@ -158,52 +213,47 @@ export const auth = betterAuth({
     maxPasswordLength: PASSWORD_MAX_LENGTH,
     minPasswordLength: PASSWORD_MIN_LENGTH,
     requireEmailVerification: true,
+    resetPasswordTokenExpiresIn: PASSWORD_RESET_LINK_HOURS * 60 * 60,
     revokeSessionsOnPasswordReset: true,
-    sendResetPassword: async ({ user, url }) => {
-      await deliverActionEmail({
-        recipient: user.email,
-        purpose: "password-reset",
-        actionUrl: url
-      });
-    }
+    sendResetPassword: ({ user, url }) => sendPasswordResetEmail({ email: user.email, url })
   },
   emailVerification: {
     autoSignInAfterVerification: false,
-    expiresIn: 60 * 60,
+    expiresIn: VERIFICATION_LINK_HOURS * 60 * 60,
     sendOnSignUp: true,
-    sendVerificationEmail: async ({ user, url }) => {
-      await deliverActionEmail({
-        recipient: user.email,
-        purpose: "email-verification",
-        actionUrl: url
-      });
-    }
+    sendVerificationEmail: ({ user, url }, request) =>
+      sendVerificationEmail({ email: user.email, url }, request)
   },
   hooks: {
     before: createAuthMiddleware(async (context) => {
       if (
         context.path === "/sign-up/email" &&
-        context.headers?.get("x-mboard-internal-auth") !== environment.MBOARD_INTERNAL_AUTH_SECRET
+        !constantTimeEqual(
+          context.headers?.get("x-mboard-internal-auth") ?? "",
+          environment.MBOARD_INTERNAL_AUTH_SECRET
+        )
       ) {
         throw new APIError("FORBIDDEN", { message: "Public registration is disabled." });
       }
       if (context.path === "/sign-in/email") {
         const email =
           typeof context.body?.email === "string" ? context.body.email.trim().toLowerCase() : "";
-        const allowed = email
-          ? await loginLimiter.take({
-              key: email,
-              bucket: "email-password-login",
-              max: 5,
-              windowSeconds: 60
-            })
-          : false;
+        const clientIp = context.headers
+          ? getIP(context.headers, context.context.options)
+          : undefined;
+        const allowed =
+          email !== "" &&
+          (await loginLimiter.takeAll(
+            signInRules(email, clientIp ?? "no-trusted-ip", environment)
+          ));
         if (!allowed) {
           throw new APIError("TOO_MANY_REQUESTS", { message: "Too many sign-in attempts." });
         }
-        if (!(await identities.isEmailAdmitted(email))) {
-          throw new APIError("UNAUTHORIZED", { message: "Invalid email or password." });
-        }
+        // An account without access is treated as no account: Better Auth then hashes the password
+        // and answers as for an unknown address, in the same words and about the same time (M12g).
+        if (!(await identities.isEmailAdmitted(email)))
+          return { context: { body: { email: NO_ACCOUNT_EMAIL } } };
+        return;
       }
       // Changing the password always signs every other session out, whatever the caller asked.
       if (context.path === "/change-password")
@@ -219,7 +269,7 @@ export const auth = betterAuth({
               : "";
         if (token) {
           const reset = await context.context.internalAdapter.findVerificationValue(
-            `reset-password:${token}`
+            `${PASSWORD_RESET_PREFIX}${token}`
           );
           if (reset) notesFor(context.context).passwordUserId = reset.value;
         }
@@ -315,6 +365,14 @@ export const auth = betterAuth({
       }
     })
   },
+  // Better Auth's messages and errors can hold what somebody typed: only codes are logged (M12g).
+  logger: { log: logAuthMessage },
+  onAPIError: {
+    onError: (error) => {
+      if (!isAPIError(error) || error.statusCode >= 500)
+        logEvent("error", "auth.request_failed", error);
+    }
+  },
   plugins: [
     twoFactor({
       accountLockout: { enabled: true, maxFailedAttempts: 10, durationSeconds: 15 * 60 },
@@ -341,7 +399,7 @@ export const auth = betterAuth({
   },
   secret: environment.BETTER_AUTH_SECRET,
   session: {
-    expiresIn: 60 * 60 * 24 * 30,
+    expiresIn: 60 * 60 * 24 * SESSION_IDLE_DAYS,
     freshAge: 60 * 60 * 24,
     updateAge: 60 * 60 * 24
   },

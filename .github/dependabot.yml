@@ -1,0 +1,56 @@
+# Monthly updates in three grouped pull requests: npm packages, container images and GitHub
+# Actions (Milestone 12g; the owner's routine is in docs/DEPLOYMENT.md, "Every month: updates").
+# Security updates are not grouped or scheduled: each comes as its own pull request as soon as
+# there is a fix. They are switched on in the repository's settings (Code security).
+#
+# New major versions are left out here, because they need a decision and often a change in MBoard:
+# another Node or PostgreSQL major version, for example, is a task of its own. Security updates
+# ignore this rule.
+version: 2
+
+multi-ecosystem-groups:
+  container-images:
+    schedule:
+      interval: monthly
+      timezone: Europe/Tallinn
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Europe/Tallinn
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The images MBoard is built on (Dockerfile) and the ones it runs beside (the compose files)
+  # share one pull request, so PostgreSQL's server and its client tools stay the same version.
+  - package-ecosystem: docker
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: container-images
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
+    directories: ["/", "/infra/drill"]
+    patterns: ["*"]
+    multi-ecosystem-group: container-images
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Europe/Tallinn
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns: ["*"]

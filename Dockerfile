@@ -9,15 +9,17 @@
 # No secret is needed or accepted at build time. `next build` evaluates route modules, so the web
 # build gets placeholder values that all contain "build-sentinel"; the build fails if that marker
 # appears anywhere in the output, which proves no build-time value was baked into the image.
-# Base images are pinned by version and digest; bump both together.
+# Base images are pinned by version and digest; bump both together. Each one is a plain FROM line,
+# not a build argument, because that is the form Dependabot updates (.github/dependabot.yml).
 
-ARG NODE_IMAGE=node:24.13.0-bookworm-slim@sha256:4660b1ca8b28d6d1906fd644abe34b2ed81d15434d26d845ef0aced307cf4b6f
-ARG POSTGRES_IMAGE=postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
-ARG RESTIC_IMAGE=restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
 ARG PNPM_VERSION=12.23.0
 
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node
+FROM postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0 AS postgres
+FROM restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a AS restic
+
 # ---------------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS pnpm
+FROM node AS pnpm
 ARG PNPM_VERSION
 ENV PNPM_HOME=/pnpm CI=true NEXT_TELEMETRY_DISABLED=1
 ENV PATH=/pnpm:$PATH
@@ -71,7 +73,7 @@ RUN find apps packages -name "*.test.ts" -delete \
   && rm -rf packages/integrations/icons packages/db/src/cli/seed.ts
 
 # ---------------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS web
+FROM node AS web
 ARG MBOARD_VERSION=dev
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 NEXT_TELEMETRY_DISABLED=1 \
     MBOARD_VERSION=${MBOARD_VERSION}
@@ -92,7 +94,7 @@ LABEL org.opencontainers.image.source="https://github.com/karljoepere/MBoard" \
       org.opencontainers.image.version="${MBOARD_VERSION}"
 
 # ---------------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS worker
+FROM node AS worker
 ARG MBOARD_VERSION=dev
 ENV NODE_ENV=production MBOARD_VERSION=${MBOARD_VERSION}
 WORKDIR /app
@@ -107,9 +109,7 @@ LABEL org.opencontainers.image.source="https://github.com/karljoepere/MBoard" \
       org.opencontainers.image.version="${MBOARD_VERSION}"
 
 # ---------------------------------------------------------------------------------------------
-FROM ${RESTIC_IMAGE} AS restic
-
-FROM ${POSTGRES_IMAGE} AS tools
+FROM postgres AS tools
 ARG MBOARD_VERSION=dev
 ENV NODE_ENV=production MBOARD_VERSION=${MBOARD_VERSION} TZ=Europe/Tallinn \
     MBOARD_STORAGE_DIR=/var/lib/mboard/storage

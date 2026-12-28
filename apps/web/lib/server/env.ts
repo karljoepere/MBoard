@@ -342,6 +342,13 @@ export function twoFactorIssuer(environment: Pick<ServerEnvironment, "APP_ENV">)
   return environment.APP_ENV === "production" ? "MBoard" : "MBoard (local)";
 }
 
+/** Emails stay in the local mailbox (`/dev/mailbox`) instead of being sent; never in production. */
+export function emailIsCaptured(
+  environment: Pick<ServerEnvironment, "APP_ENV" | "EMAIL_DELIVERY_MODE">
+): boolean {
+  return environment.EMAIL_DELIVERY_MODE === "capture" && environment.APP_ENV !== "production";
+}
+
 export function getServerEnvironment(): ServerEnvironment {
   cached ??= readServerEnvironment();
   return cached;

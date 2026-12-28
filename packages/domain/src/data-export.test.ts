@@ -97,6 +97,9 @@ describe("CSV", () => {
   it("makes formula text inert", () => {
     for (const start of ["=", "+", "-", "@", "\t", "\r"])
       expect(csvText(`${start}1+1`)).toBe(`'${start}1+1`);
+    for (const start of ["  =", " +", "\u00a0-", "\n@"])
+      expect(csvText(`${start}1+1`)).toBe(`'${start}1+1`);
+    expect(csvText("  a=1")).toBe("  a=1");
     expect(csvText("a=1")).toBe("a=1");
     expect(csvText("")).toBe("");
     expect(csvText(null)).toBe("");

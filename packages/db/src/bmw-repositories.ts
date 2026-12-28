@@ -77,6 +77,95 @@ const CLEARED_ATTEMPT = {
 /** `container_creation_uncertain` protects against a second container, so it outlives a sign-in. */
 const keepContainerMarker = sql`case when ${bmwConnections.lastErrorCode} = 'container_creation_uncertain' then ${bmwConnections.lastErrorCode} end`;
 
+/** Serialises everything that changes which BMW account an owner has connected. */
+export async function lockBmwConnections(tx: MBoardTransaction, ownerId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}, 17))`);
+}
+
+/**
+ * Signs one connection out: links off, open sign-ins and syncs cancelled, tokens and lease gone,
+ * which ends its live stream at the worker's next lease renewal. The connection's row and all its
+ * data stay. Inside the caller's transaction, with the owner context set and the lock above held.
+ */
+export async function disconnectBmwConnection(
+  tx: MBoardTransaction,
+  ownerId: string,
+  connectionId: string
+): Promise<boolean> {
+  const [connection] = await tx
+    .select({ id: bmwConnections.id })
+    .from(bmwConnections)
+    .where(and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.id, connectionId)))
+    .limit(1)
+    .for("update");
+  if (!connection) return false;
+  await tx
+    .update(bmwVehicleLinks)
+    .set({ enabled: false, updatedAt: new Date() })
+    .where(
+      and(eq(bmwVehicleLinks.ownerId, ownerId), eq(bmwVehicleLinks.connectionId, connectionId))
+    );
+  await tx
+    .update(bmwAuthorizationAttempts)
+    .set({
+      status: "cancelled",
+      ...CLEARED_ATTEMPT,
+      updatedAt: new Date()
+    })
+    .where(
+      and(
+        eq(bmwAuthorizationAttempts.ownerId, ownerId),
+        eq(bmwAuthorizationAttempts.connectionId, connectionId),
+        or(
+          eq(bmwAuthorizationAttempts.status, "pending"),
+          eq(bmwAuthorizationAttempts.status, "authorized"),
+          eq(bmwAuthorizationAttempts.status, "linking")
+        )
+      )
+    );
+  await tx
+    .update(syncRuns)
+    .set({
+      status: "cancelled",
+      completedAt: new Date(),
+      claimOwner: null,
+      claimToken: null,
+      claimExpiresAt: null,
+      errorCode: "connection_disconnected"
+    })
+    .where(
+      and(
+        eq(syncRuns.ownerId, ownerId),
+        eq(syncRuns.connectionId, connectionId),
+        or(eq(syncRuns.status, "requested"), eq(syncRuns.status, "running"))
+      )
+    );
+  const [row] = await tx
+    .update(bmwConnections)
+    .set({
+      status: "disconnected",
+      liveEnabled: false,
+      streamStatus: "stopped",
+      encryptedAccessToken: null,
+      encryptedIdToken: null,
+      encryptedRefreshToken: null,
+      accessTokenExpiresAt: null,
+      idTokenExpiresAt: null,
+      refreshTokenExpiresAt: null,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      stateVersion: sql`${bmwConnections.stateVersion} + 1`,
+      lastErrorCode: keepContainerMarker,
+      tokenRefreshFailingSince: null,
+      disconnectedAt: new Date(),
+      statusChangedAt: new Date(),
+      updatedAt: new Date()
+    })
+    .where(and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.id, connectionId)))
+    .returning({ id: bmwConnections.id });
+  return Boolean(row);
+}
+
 /** One linked car per BMW connection (ADR-030): throws when another active car holds the link. */
 async function refuseSecondVehicle(
   tx: MBoardTransaction,
@@ -269,82 +358,11 @@ export class BmwConnectionRepository implements BmwConnectionRepositoryPort {
   }
 
   async disconnect(ownerId: string, connectionId: string): Promise<boolean> {
-    const [row] = await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}, 17))`);
-      const [connection] = await tx
-        .select({ id: bmwConnections.id })
-        .from(bmwConnections)
-        .where(and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.id, connectionId)))
-        .limit(1)
-        .for("update");
-      if (!connection) return [];
-      await tx
-        .update(bmwVehicleLinks)
-        .set({ enabled: false, updatedAt: new Date() })
-        .where(
-          and(eq(bmwVehicleLinks.ownerId, ownerId), eq(bmwVehicleLinks.connectionId, connectionId))
-        );
-      await tx
-        .update(bmwAuthorizationAttempts)
-        .set({
-          status: "cancelled",
-          ...CLEARED_ATTEMPT,
-          updatedAt: new Date()
-        })
-        .where(
-          and(
-            eq(bmwAuthorizationAttempts.ownerId, ownerId),
-            eq(bmwAuthorizationAttempts.connectionId, connectionId),
-            or(
-              eq(bmwAuthorizationAttempts.status, "pending"),
-              eq(bmwAuthorizationAttempts.status, "authorized"),
-              eq(bmwAuthorizationAttempts.status, "linking")
-            )
-          )
-        );
-      await tx
-        .update(syncRuns)
-        .set({
-          status: "cancelled",
-          completedAt: new Date(),
-          claimOwner: null,
-          claimToken: null,
-          claimExpiresAt: null,
-          errorCode: "connection_disconnected"
-        })
-        .where(
-          and(
-            eq(syncRuns.ownerId, ownerId),
-            eq(syncRuns.connectionId, connectionId),
-            or(eq(syncRuns.status, "requested"), eq(syncRuns.status, "running"))
-          )
-        );
-      return tx
-        .update(bmwConnections)
-        .set({
-          status: "disconnected",
-          liveEnabled: false,
-          streamStatus: "stopped",
-          encryptedAccessToken: null,
-          encryptedIdToken: null,
-          encryptedRefreshToken: null,
-          accessTokenExpiresAt: null,
-          idTokenExpiresAt: null,
-          refreshTokenExpiresAt: null,
-          leaseOwner: null,
-          leaseExpiresAt: null,
-          stateVersion: sql`${bmwConnections.stateVersion} + 1`,
-          lastErrorCode: keepContainerMarker,
-          tokenRefreshFailingSince: null,
-          disconnectedAt: new Date(),
-          statusChangedAt: new Date(),
-          updatedAt: new Date()
-        })
-        .where(and(eq(bmwConnections.ownerId, ownerId), eq(bmwConnections.id, connectionId)))
-        .returning({ id: bmwConnections.id });
+      await lockBmwConnections(tx, ownerId);
+      return disconnectBmwConnection(tx, ownerId, connectionId);
     });
-    return Boolean(row);
   }
 
   /**

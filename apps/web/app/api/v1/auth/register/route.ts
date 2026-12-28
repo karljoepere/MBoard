@@ -1,9 +1,12 @@
 import { DatabaseRateLimiter, IdentityRepository, InvitationRepository } from "@mboard/db";
+import { isAPIError } from "better-auth/api";
 
 import { auth } from "@/lib/auth";
+import { withRegistrationEmail } from "@/lib/server/account-email";
 import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
 import { database } from "@/lib/server/database";
 import { getServerEnvironment } from "@/lib/server/env";
+import { accessRepository } from "@/lib/server/user-access";
 import { invitationRegistrationSchema } from "@/lib/server/validation";
 
 const invitations = new InvitationRepository(database.db);
@@ -40,16 +43,33 @@ export async function POST(request: Request): Promise<Response> {
 
     let userId: string | undefined;
     try {
+      // Somebody with an account keeps it, with everything in it, also after their access was
+      // withdrawn. Only the holder of a valid invitation for this address gets this far.
+      const access = await accessRepository.status({ email: body.email });
+      if (access === "admitted" || access === "withdrawn") {
+        await invitations.release(reservation.redemptionId);
+        return apiError(
+          409,
+          "account_exists",
+          access === "admitted"
+            ? "You already have an account. Sign in instead."
+            : "You already have an account, but its access was withdrawn. Ask the administrator to give it back."
+        );
+      }
       await identities.deleteUnadmittedRegistrationByEmail(body.email);
-      const result = await auth.api.signUpEmail({
-        body: {
-          callbackURL: `${environment.APP_BASE_URL}/login?verified=1`,
-          email: body.email,
-          name: body.name,
-          password: body.password
-        },
-        headers: new Headers({ "x-mboard-internal-auth": environment.MBOARD_INTERNAL_AUTH_SECRET })
-      });
+      const { result, emailSent } = await withRegistrationEmail(() =>
+        auth.api.signUpEmail({
+          body: {
+            callbackURL: `${environment.APP_BASE_URL}/login?verified=1`,
+            email: body.email,
+            name: body.name,
+            password: body.password
+          },
+          headers: new Headers({
+            "x-mboard-internal-auth": environment.MBOARD_INTERNAL_AUTH_SECRET
+          })
+        })
+      );
       userId = result.user.id;
       const consumed = await invitations.consume({
         invitationId: reservation.invitationId,
@@ -66,12 +86,21 @@ export async function POST(request: Request): Promise<Response> {
         );
       }
       return Response.json(
-        { data: { email: body.email, verificationRequired: true } },
+        {
+          data: {
+            email: body.email,
+            verificationRequired: true,
+            // `false`: the account exists, but its email could not be sent (M12g).
+            verificationEmailSent: emailSent
+          }
+        },
         { status: 201 }
       );
-    } catch {
+    } catch (error) {
       if (userId) await identities.deleteUnadmittedRegistration(userId);
       await invitations.release(reservation.redemptionId);
+      // Only what Better Auth refuses is about the details; anything else is the server's fault.
+      if (!isAPIError(error) || error.statusCode >= 500) return invalidRequest(error);
       return apiError(
         400,
         "registration_failed",

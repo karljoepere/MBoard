@@ -1494,6 +1494,14 @@ async function seedReminderFixtures() {
  * whose daily BMW requests are used up, one on a personal connection that BMW refused, and one
  * without a connection. The personal rows hold no credentials; nothing can reach BMW with them.
  */
+/** M12g (auth-security.spec.ts): per project one administrator; the spec registers the member. */
+async function seedAccessFixtures() {
+  for (const project of ["desktop", "mobile"] as const) {
+    const userId = await createVerifiedUser(`e2e-m12g-admin-${project}@example.invalid`);
+    await database.pool.query("update users set role = 'administrator' where id = $1", [userId]);
+  }
+}
+
 async function seedBmwConnectionFixtures() {
   const garage = new GarageRepository(database.db);
   const connections = new BmwConnectionRepository(database.db);
@@ -1605,6 +1613,7 @@ async function main() {
       await createVerifiedUser(`e2e-m12b-nav-${project}@example.invalid`);
     await seedReminderFixtures();
     await seedBmwConnectionFixtures();
+    await seedAccessFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

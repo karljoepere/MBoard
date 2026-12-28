@@ -45,13 +45,13 @@ export function InvitationManager({ invitations }: { invitations: Invitation[] }
             setError(undefined);
             setUrl(undefined);
             const form = new FormData(formElement);
-            const invitationUrl = await issueInvitation(String(form.get("email") ?? ""));
+            const invitation = await issueInvitation(String(form.get("email") ?? ""));
             setPending(false);
-            if (!invitationUrl) {
-              setError("Invitation could not be issued.");
+            if (!invitation.ok) {
+              setError(invitation.message);
               return;
             }
-            setUrl(invitationUrl);
+            setUrl(invitation.url);
             formElement.reset();
             router.refresh();
           }}

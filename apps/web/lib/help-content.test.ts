@@ -41,6 +41,9 @@ describe("Settings › Help guides (M12c)", () => {
     expect(text("bmw-connection")).toMatch(/Last data received/);
     expect(text("bmw-connection")).toMatch(/Last full sync/);
     expect(text("sign-in-and-two-factor")).toMatch(/the administrator can reset two-factor\."/);
+    // M12g: the two things a person can't find out from the pages themselves.
+    expect(text("sign-in-and-two-factor")).toMatch(/Send the verification email again/);
+    expect(text("sign-in-and-two-factor")).toMatch(/withdraws a person's access and gives it back/);
     expect(text("logging-a-service")).toMatch(/Resolved by service event/);
     // M12d: the reminder rules, as the domain constants define them.
     expect(text("email-reminders")).toMatch(/within 1,000 km or 30 days/);
