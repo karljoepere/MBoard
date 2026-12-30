@@ -5,7 +5,11 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
-import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
+import {
+  MutationStatus,
+  failedState,
+  type MutationState
+} from "@/components/maintenance/form-dialog";
 import {
   ChronologyReview,
   OdometerField,
@@ -13,19 +17,17 @@ import {
 } from "@/components/tires/odometer-field";
 import { defaultOdometer } from "@/components/tires/switch-forms";
 import { Button } from "@/components/ui/button";
-import { newIdempotencyKey } from "@/lib/client/maintenance-forms";
+import { newIdempotencyKey, sendJson, type ErrorDetailJson } from "@/lib/client/maintenance-forms";
 import {
   boundaryBody,
   boundaryLookupDate,
   emptyTireSetDraft,
   emptyWheelSetDraft,
-  sendTireRequest,
   swapPointBody,
   tireApiPath,
   tireSetBody,
   wheelSetBody,
   type BoundaryDraft,
-  type TireErrorDetailJson,
   type TireSetDraft,
   type TireSizeDraft,
   type WheelAxleDraft,
@@ -34,10 +36,10 @@ import {
 import { formatCalendarDate, formatKmWithPrecision } from "@/lib/maintenance-presentation";
 import type { TireContext, WheelChoice } from "@/lib/tire-context";
 
-type Failure = { message: string; code: string; detail: TireErrorDetailJson };
+type Failure = { message: string; code: string; detail: ErrorDetailJson };
 
 const errorState = (failure: Failure | null, state: MutationState): MutationState =>
-  failure ? { kind: "error", message: failure.message } : state;
+  failure ? failedState(failure) : state;
 
 // ---------------------------------------------------------------------------------------------
 // Wheels
@@ -119,17 +121,16 @@ export function WheelSetForm({
     }
     setState({ kind: "pending" });
     const result = initial
-      ? await sendTireRequest<{ id: string }>(
-          tireApiPath(vehicleId, "wheel-sets", initial.id),
-          "PATCH",
-          body.value
-        )
-      : await sendTireRequest<{ id: string }>(tireApiPath(vehicleId, "wheel-sets"), "POST", {
+      ? await sendJson<{ id: string }>(tireApiPath(vehicleId, "wheel-sets", initial.id), "PATCH", {
+          ...body.value,
+          updatedAt: draft.updatedAt
+        })
+      : await sendJson<{ id: string }>(tireApiPath(vehicleId, "wheel-sets"), "POST", {
           ...body.value,
           idempotencyKey
         });
     if (!result.ok) {
-      setState({ kind: "error", message: result.message });
+      setState(failedState(result));
       return;
     }
     setState({ kind: "idle" });
@@ -419,11 +420,12 @@ export function TireSetForm({
     setState({ kind: "pending" });
     setFailure(null);
     const result = initial
-      ? await sendTireRequest(tireApiPath(context.vehicleId, "tire-sets", initial.id), "PATCH", {
+      ? await sendJson(tireApiPath(context.vehicleId, "tire-sets", initial.id), "PATCH", {
           ...parsed.fields,
-          detachWheelsFromOtherSet: moveConfirmed
+          detachWheelsFromOtherSet: moveConfirmed,
+          updatedAt: draft.updatedAt
         })
-      : await sendTireRequest(tireApiPath(context.vehicleId, "tire-sets"), "POST", {
+      : await sendJson(tireApiPath(context.vehicleId, "tire-sets"), "POST", {
           ...parsed.fields,
           detachWheelsFromOtherSet: moveConfirmed,
           idempotencyKey,
@@ -878,6 +880,15 @@ const emptyBoundary = (): BoundaryDraft => ({
   kmPrecision: "exact"
 });
 
+/** A stored usage period as the form edits it, with its version (M12h). */
+export type PeriodDraft = {
+  id: string;
+  wheelSetId: string;
+  start: BoundaryDraft;
+  end: BoundaryDraft | null;
+  updatedAt: string;
+};
+
 /**
  * Add or correct a usage period: start and end (exact day or month; km optional, About/Exactly)
  * and the wheels the tires were on. The current period keeps its open end; a switch ends it.
@@ -892,7 +903,7 @@ export function PeriodForm({
   context: TireContext;
   tireSetId: string;
   defaultWheelSetId: string | null;
-  initial?: { id: string; wheelSetId: string; start: BoundaryDraft; end: BoundaryDraft | null };
+  initial?: PeriodDraft;
   onSaved: (message: string) => void;
 }) {
   const [start, setStart] = useState<BoundaryDraft>(initial?.start ?? emptyBoundary());
@@ -903,6 +914,7 @@ export function PeriodForm({
   const [state, setState] = useState<MutationState>({ kind: "idle" });
   const [idempotencyKey] = useState(newIdempotencyKey);
   const pending = state.kind === "pending";
+  const [updatedAt] = useState(initial?.updatedAt);
   const open = initial !== undefined && initial.end === null;
 
   async function save() {
@@ -930,21 +942,16 @@ export function PeriodForm({
       end: endBody && endBody.ok ? endBody.value : null
     };
     const result = initial
-      ? await sendTireRequest(
-          tireApiPath(context.vehicleId, "tire-periods", initial.id),
-          "PATCH",
-          payload
-        )
-      : await sendTireRequest(
-          tireApiPath(context.vehicleId, "tire-sets", tireSetId, "periods"),
-          "POST",
-          {
-            ...payload,
-            idempotencyKey
-          }
-        );
+      ? await sendJson(tireApiPath(context.vehicleId, "tire-periods", initial.id), "PATCH", {
+          ...payload,
+          updatedAt
+        })
+      : await sendJson(tireApiPath(context.vehicleId, "tire-sets", tireSetId, "periods"), "POST", {
+          ...payload,
+          idempotencyKey
+        });
     if (!result.ok) {
-      setState({ kind: "error", message: result.message });
+      setState(failedState(result));
       return;
     }
     setState({ kind: "idle" });

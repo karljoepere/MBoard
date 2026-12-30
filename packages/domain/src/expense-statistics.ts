@@ -171,12 +171,15 @@ export type YearToDateComparison = {
   /** The last day of last year's range ("by 5 Dec 2025"). */
   previousEnd: string;
   approximate: boolean;
+  /** Unknown amounts of both ranges; they are in neither sum (M12h). */
+  unknownCount: number;
 };
 
 /**
  * This year so far against the same range last year. Only for the current year, and only when the
  * car was owned for the whole of last year's range (acquired on or before 1 January last year);
- * an unknown acquisition date cannot show that, so the comparison is hidden.
+ * an unknown acquisition date cannot show that, so the comparison is hidden. It is hidden too when
+ * either range has no known amount (M12h): nothing recorded, or only unknown amounts, is not €0.
  */
 export function yearToDateComparison(input: {
   rows: readonly StatisticsExpense[];
@@ -192,12 +195,14 @@ export function yearToDateComparison(input: {
   const previousRange = { start: previousStart, end: sameDayLastYear(today) };
   const current = summarizeAmounts(filterByPeriod(input.rows, currentRange), currentRange);
   const previous = summarizeAmounts(filterByPeriod(input.rows, previousRange), previousRange);
+  if (previous.knownCount === 0 || current.knownCount === 0) return null;
   return {
     currentCents: current.cents,
     previousCents: previous.cents,
     differenceCents: current.cents - previous.cents,
     previousEnd: previousRange.end,
-    approximate: current.approximate || previous.approximate
+    approximate: current.approximate || previous.approximate,
+    unknownCount: current.unknownCount + previous.unknownCount
   };
 }
 
@@ -303,6 +308,8 @@ export type CostOfOwnership = {
   expensesSharePercent: number | null;
   /** Expenses whose (known) amount is in `expensesCents`. */
   expenseCount: number;
+  /** Expenses without a known amount; they are not in the total (M12h). */
+  unknownCount: number;
 };
 
 /** Purchase price + recorded expenses; `null` without a purchase price. */
@@ -322,7 +329,8 @@ export function costOfOwnership(
     approximate: expenses.approximate,
     purchaseSharePercent,
     expensesSharePercent,
-    expenseCount: expenses.knownCount
+    expenseCount: expenses.knownCount,
+    unknownCount: expenses.unknownCount
   };
 }
 
@@ -350,6 +358,8 @@ export type CostPerKm =
       approximate: boolean;
       /** The purchase date the distance counts from, when recorded. */
       sinceOn: string | null;
+      /** Expenses without a known amount; they are not in the cost (M12h). */
+      unknownCount: number;
     }
   | {
       kind: "unknown";
@@ -377,7 +387,8 @@ export function costPerKm(input: {
     distanceKm,
     distanceApproximate,
     approximate: distanceApproximate || input.total.approximate,
-    sinceOn: input.acquiredOn
+    sinceOn: input.acquiredOn,
+    unknownCount: input.total.unknownCount
   };
 }
 

@@ -17,7 +17,9 @@ function ScheduleLine({ view, emphasis }: { view: ScheduleStatusView; emphasis?:
   return (
     <li className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
-        <span className={emphasis ? "font-semibold" : "font-medium"}>{view.name}</span>
+        <span className={cn("min-w-0 break-words", emphasis ? "font-semibold" : "font-medium")}>
+          {view.name}
+        </span>
         <DueStatusBadge status={view.evaluation.status} partial={view.evaluation.partial} />
       </div>
       {/* M6: one line per dimension, brackets instead of " · " separators. */}

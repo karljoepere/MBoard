@@ -34,7 +34,8 @@ export default async function GarageSettingsPage() {
         km: reading.km,
         measuredAt: reading.measuredAt.toISOString(),
         provenance: reading.provenance,
-        reviewStatus: reading.reviewStatus
+        reviewStatus: reading.reviewStatus,
+        rejectedAt: reading.rejectedAt?.toISOString() ?? null
       }))
     ])
   );

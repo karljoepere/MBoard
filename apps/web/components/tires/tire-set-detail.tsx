@@ -51,7 +51,7 @@ function WheelsFacts({ wheels }: { wheels: WheelSetRecord | null }) {
   const front = formatWheelSpec(wheels.front);
   const rear = formatWheelSpec(wheels.rear);
   return (
-    <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1">
+    <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
       <dt className="text-muted">Wheels</dt>
       <dd>{wheelSetName(wheels)}</dd>
       <dt className="text-muted">Front</dt>
@@ -95,7 +95,8 @@ function PeriodRow({
             id: period.id,
             wheelSetId: period.wheelSetId,
             start: boundaryDraft(period.start),
-            end: period.end ? boundaryDraft(period.end) : null
+            end: period.end ? boundaryDraft(period.end) : null,
+            updatedAt: period.updatedAt.toISOString()
           }}
         />
         <TireActionButton
@@ -151,7 +152,7 @@ export function TireSetDetail({
         <ArrowLeft className="size-4" aria-hidden="true" />
         Back to Wheels & Tires
       </Link>
-      <Card className="space-y-4 p-4 sm:p-5">
+      <Card className="space-y-4 break-words p-4 sm:p-5">
         <header className="space-y-1">
           <TireTypeBadge type={set.type} />
           <h2 className="text-xl font-semibold">{name}</h2>
@@ -214,7 +215,7 @@ export function TireSetDetail({
         </div>
 
         <Section title="Sizes">
-          <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1">
+          <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
             <dt className="text-muted">Front</dt>
             <dd>{formatTireSizeWithMarking(set.front)}</dd>
             <dt className="text-muted">Rear</dt>
@@ -238,7 +239,7 @@ export function TireSetDetail({
               current period is not counted. Check the odometer or the period&apos;s start km.
             </p>
           ) : null}
-          <dl className="mt-2 grid grid-cols-[9rem_1fr] gap-x-3 gap-y-1">
+          <dl className="mt-2 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-3 gap-y-1">
             <dt className="text-muted">Before tracking</dt>
             <dd>{distanceBeforeText(breakdown.before)}</dd>
             {view.periods.map((period) => {

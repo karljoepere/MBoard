@@ -22,6 +22,13 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2 # a pull request is checked out as a merge; its first parent is the base
+
+      # The working tree is always clean here, so the change itself is checked (M12h).
+      - name: Check patch whitespace
+        if: github.event_name == 'pull_request'
+        run: git diff --check HEAD^1 HEAD
 
       - name: Install pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -36,6 +43,20 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # drizzle-kit compares schema.ts with the last migration's snapshot; it needs a URL but
+      # connects to nothing (M12h).
+      - name: Check that the migrations match the schema
+        env:
+          DATABASE_MIGRATION_URL: postgres://unused:unused@127.0.0.1:1/unused
+        run: |
+          pnpm db:generate
+          changes="$(git status --porcelain packages/db/migrations)"
+          if [ -n "$changes" ]; then
+            echo "schema.ts and the migrations differ; run 'pnpm db:generate' and review the result:"
+            echo "$changes"
+            exit 1
+          fi
 
       - name: Generate isolated local configuration
         run: pnpm db:setup
@@ -64,13 +85,13 @@ jobs:
       - name: Build production application
         run: pnpm build
 
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Install Playwright Chromium and WebKit
+        run: pnpm exec playwright install --with-deps chromium webkit
 
       # In CI, Playwright starts the build made above (`pnpm start:test`); see docs/TESTING.md.
       - name: Run browser E2E tests
         id: e2e
-        timeout-minutes: 12
+        timeout-minutes: 18
         run: pnpm test:e2e
 
       - name: Upload Playwright report
@@ -83,9 +104,6 @@ jobs:
             apps/web/test-results/
           if-no-files-found: ignore
           retention-days: 7
-
-      - name: Check patch whitespace
-        run: git diff --check
 
       - name: Stop local services
         if: always()

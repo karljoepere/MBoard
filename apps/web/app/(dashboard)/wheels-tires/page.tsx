@@ -47,7 +47,7 @@ function TireSetRow({ view }: { view: TireSetView }) {
         aria-label={`${name}, ${tireStatusLabel(view.status)}`}
         data-testid="tire-set-row"
       >
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 break-words">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
             <TireTypeBadge type={view.set.type} />
             {view.status === "on_car" ? (
@@ -56,7 +56,7 @@ function TireSetRow({ view }: { view: TireSetView }) {
               </span>
             ) : null}
           </span>
-          <span className="block break-words font-medium">{name}</span>
+          <span className="block font-medium">{name}</span>
           <span className="block text-xs text-muted">
             {view.wheels ? `On ${wheelSetName(view.wheels)} wheels` : "Not mounted on wheels"}
           </span>

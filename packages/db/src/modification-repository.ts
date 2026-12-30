@@ -10,6 +10,7 @@ import type {
   ModificationRepositoryPort,
   ModificationResult
 } from "@mboard/domain";
+import { recordChanged } from "@mboard/domain";
 
 import type { MBoardDatabase } from "./client";
 import { toExpenseRecord } from "./maintenance-repository";
@@ -290,12 +291,13 @@ export class ModificationRepository implements ModificationRepositoryPort {
     ownerId: string,
     vehicleId: string,
     modificationId: string,
-    input: ModificationFields
+    input: ModificationFields,
+    expectedUpdatedAt?: Date
   ): Promise<ModificationResult<ModificationRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId))) return fail("not_found");
       const [existing] = await tx
-        .select({ status: modifications.status })
+        .select({ status: modifications.status, updatedAt: modifications.updatedAt })
         .from(modifications)
         .where(
           and(
@@ -307,6 +309,7 @@ export class ModificationRepository implements ModificationRepositoryPort {
         .for("update")
         .limit(1);
       if (!existing) return fail("not_found");
+      if (recordChanged(existing, expectedUpdatedAt)) return fail("record_changed");
       const [row] = await tx
         .update(modifications)
         .set({ ...values(input), updatedAt: new Date() })

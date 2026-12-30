@@ -2,7 +2,7 @@ import { apiError } from "@/lib/server/api";
 import {
   guardRoute,
   maintenanceErrorResponse,
-  parseBody,
+  parseEditBody,
   privateJson
 } from "@/lib/server/maintenance-routes";
 import { serviceEventUpdateSchema } from "@/lib/server/maintenance-validation";
@@ -26,15 +26,17 @@ export async function GET(request: Request, context: Context): Promise<Response>
 export async function PATCH(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const body = await parseBody(request, serviceEventUpdateSchema);
+  const body = await parseEditBody(request, serviceEventUpdateSchema);
   if (!body.ok) return body.response;
+  const { confirmJump, moveExpenseDates, ...input } = body.data;
   const result = await maintenanceService.updateEvent(
     guard.principal,
     guard.ids.vehicleId,
     guard.ids.eventId,
-    body.data
+    input,
+    { expectedUpdatedAt: body.updatedAt, moveExpenseDates, reviewJump: !confirmJump }
   );
-  if (!result.ok) return maintenanceErrorResponse(result.error);
+  if (!result.ok) return maintenanceErrorResponse(result.error, result.detail);
   return privateJson({ data: result.value });
 }
 

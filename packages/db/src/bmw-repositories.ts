@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import {
   BmwConnectionInUseError,
+  exceedsDailyLimit,
+  fitsChronology,
   type BmwConnectionRepositoryPort,
   type BmwSyncRequest,
   type LatestTelemetryRecord,
@@ -25,6 +27,7 @@ import {
   vehicles
 } from "./schema";
 import { containerUncertaintyUpdate } from "./container-coordination";
+import { acceptedNeighbours, lockOdometer } from "./repositories";
 
 const MOCK_EXTERNAL_VIN = "WBADUMMY000000001";
 const RAW_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
@@ -2528,9 +2531,7 @@ export class TelemetryRepository {
     tx: Parameters<Parameters<MBoardDatabase["transaction"]>[0]>[0],
     input: { ownerId: string; vehicleId: string; km: number; measuredAt: Date }
   ): Promise<void> {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`${input.ownerId}:${input.vehicleId}:odometer`}, 0))`
-    );
+    await lockOdometer(tx, input);
     const [duplicate] = await tx
       .select({ id: odometerReadings.id })
       .from(odometerReadings)
@@ -2545,48 +2546,10 @@ export class TelemetryRepository {
       )
       .limit(1);
     if (duplicate) return;
-    const [sameTimestamp] = await tx
-      .select({ id: odometerReadings.id, km: odometerReadings.km })
-      .from(odometerReadings)
-      .where(
-        and(
-          eq(odometerReadings.ownerId, input.ownerId),
-          eq(odometerReadings.vehicleId, input.vehicleId),
-          eq(odometerReadings.reviewStatus, "accepted"),
-          eq(odometerReadings.measuredAt, input.measuredAt)
-        )
-      )
-      .limit(1);
-    const [before] = await tx
-      .select({ km: odometerReadings.km })
-      .from(odometerReadings)
-      .where(
-        and(
-          eq(odometerReadings.ownerId, input.ownerId),
-          eq(odometerReadings.vehicleId, input.vehicleId),
-          eq(odometerReadings.reviewStatus, "accepted"),
-          lt(odometerReadings.measuredAt, input.measuredAt)
-        )
-      )
-      .orderBy(desc(odometerReadings.measuredAt))
-      .limit(1);
-    const [after] = await tx
-      .select({ km: odometerReadings.km })
-      .from(odometerReadings)
-      .where(
-        and(
-          eq(odometerReadings.ownerId, input.ownerId),
-          eq(odometerReadings.vehicleId, input.vehicleId),
-          eq(odometerReadings.reviewStatus, "accepted"),
-          gt(odometerReadings.measuredAt, input.measuredAt)
-        )
-      )
-      .orderBy(asc(odometerReadings.measuredAt))
-      .limit(1);
-    const inconsistent =
-      Boolean(sameTimestamp && sameTimestamp.km !== input.km) ||
-      Boolean(before && input.km < before.km) ||
-      Boolean(after && input.km > after.km);
+    const neighbours = await acceptedNeighbours(tx, input);
+    // Nobody can be asked about a value from BMW, so one that no drive explains is set aside until
+    // the owner looks at it (M12h, ADR-032): one wrong value must not block every later one.
+    const plausible = fitsChronology(input.km, neighbours) && !exceedsDailyLimit(input, neighbours);
     await tx.insert(odometerReadings).values({
       id: randomUUID(),
       ownerId: input.ownerId,
@@ -2594,7 +2557,7 @@ export class TelemetryRepository {
       km: input.km,
       measuredAt: input.measuredAt,
       provenance: "bmw",
-      reviewStatus: inconsistent ? "needs_review" : "accepted",
+      reviewStatus: plausible ? "accepted" : "needs_review",
       createdByUserId: input.ownerId
     });
   }

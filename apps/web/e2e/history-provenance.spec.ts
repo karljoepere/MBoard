@@ -146,6 +146,9 @@ test("the new form fields create approximate, covered and previous-owner records
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(log.getByLabel("Approximate date")).toBeHidden();
   await log.getByLabel("Date", { exact: true }).fill("2026-03-01");
+  // Another day clears the prefilled kilometres (M12h).
+  await expect(log.getByLabel("Odometer (km)")).toHaveValue("");
+  await log.getByLabel("Odometer (km)").fill("64000");
   await more.focus();
   await page.keyboard.press("Enter");
   await expect(more).toHaveAttribute("aria-expanded", "true");

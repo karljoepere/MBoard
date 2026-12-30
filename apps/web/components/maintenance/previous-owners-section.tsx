@@ -2,8 +2,9 @@
 
 import { ChevronDown, Users } from "lucide-react";
 import Link from "next/link";
-import { useId, useState, useSyncExternalStore } from "react";
+import { useId, useState } from "react";
 
+import { useHydrated } from "@/lib/client/use-hydrated";
 import { cn } from "@/lib/utils";
 
 export type PreviousOwnerRow = {
@@ -16,17 +17,6 @@ export type PreviousOwnerRow = {
   coverage: string | null;
   active: boolean;
 };
-
-const noSubscription = () => () => {};
-
-/** False during server rendering and hydration, true once the client has taken over. */
-function useHydrated(): boolean {
-  return useSyncExternalStore(
-    noSubscription,
-    () => true,
-    () => false
-  );
-}
 
 /**
  * Known jobs done by previous owners (M5c). They are history only: outside the main timeline, its

@@ -27,9 +27,9 @@ export function ScheduleActions({
     const result = await sendJson(
       vehicleApiPath(vehicleId, "maintenance-schedules", schedule.id),
       "PATCH",
-      { ...fields.value, active: !schedule.active }
+      { ...fields.value, active: !schedule.active, updatedAt: schedule.draft.updatedAt }
     );
-    if (!result.ok) return { ok: false as const, message: result.message };
+    if (!result.ok) return result;
     router.refresh();
     return { ok: true as const };
   };

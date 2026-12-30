@@ -134,6 +134,7 @@ try {
   await verifyMilestone12dUpgrade();
   await verifyMilestone12fUpgrade();
   await verifyMilestone12gUpgrade();
+  await verifyMilestone12hUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -2224,7 +2225,7 @@ async function verifyMilestone12dUpgrade(): Promise<void> {
 }
 
 /**
- * Milestone 12f upgrade (0023 → current): a live BMW connection keeps its state, tokens, lease and
+ * Milestone 12f upgrade (0023 → 0024; later ones have their own check): a live BMW connection keeps its state, tokens, lease and
  * every other value, down to `updated_at`; all other rows, policies and grants stay; the reminder
  * function keeps its grants; the worker gets the two data-alarm functions and nothing else.
  */
@@ -2340,9 +2341,22 @@ async function verifyMilestone12fUpgrade(): Promise<void> {
       if (!rowsBefore.includes(expected))
         throw new Error("The upgrade check doesn't see the rows it compares.");
 
+    // Add 0024 to the same history and apply only that.
+    const through0024 = (
+      JSON.parse(await readFile(join(migrations, "meta", "_journal.json"), "utf8")) as {
+        entries: Array<{ idx: number; tag: string; when: number }>;
+      }
+    ).entries.filter(({ idx }) => idx <= 24);
+    for (const { idx, tag } of through0024)
+      if (idx === 24)
+        await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(
+      join(priorHistory, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: through0024 })
+    );
     const current = createDatabase(connectionString as string);
     try {
-      await migrate(current.db, { migrationsFolder: migrations });
+      await migrate(current.db, { migrationsFolder: priorHistory });
     } finally {
       await current.pool.end();
     }
@@ -2390,7 +2404,7 @@ async function verifyMilestone12fUpgrade(): Promise<void> {
 }
 
 /**
- * Milestone 12g upgrade (0024 → current): only two functions change. Every row, table, policy and
+ * Milestone 12g upgrade (0024 → 0025; 0026 has its own check): only two functions change. Every row, table, policy and
  * grant stays; a guest link of an admitted owner resolves as before and one of a withdrawn or
  * unverified owner no longer does; the clean-up of rate-limit rows belongs to the worker alone.
  */
@@ -2482,9 +2496,22 @@ async function verifyMilestone12gUpgrade(): Promise<void> {
       if (!(await resolves(hash)))
         throw new Error(`Before the upgrade, the ${name} owner's link must resolve.`);
 
+    // Add 0025 to the same history and apply only that.
+    const through0025 = (
+      JSON.parse(await readFile(join(migrations, "meta", "_journal.json"), "utf8")) as {
+        entries: Array<{ idx: number; tag: string; when: number }>;
+      }
+    ).entries.filter(({ idx }) => idx <= 25);
+    for (const { idx, tag } of through0025)
+      if (idx === 25)
+        await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(
+      join(priorHistory, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: through0025 })
+    );
     const current = createDatabase(connectionString as string);
     try {
-      await migrate(current.db, { migrationsFolder: migrations });
+      await migrate(current.db, { migrationsFolder: priorHistory });
     } finally {
       await current.pool.end();
     }
@@ -2516,6 +2543,137 @@ async function verifyMilestone12gUpgrade(): Promise<void> {
         throw new Error(`Unexpected clean-up grant for ${role}.`);
     process.stdout.write(
       "Verified guarded 0024 to 0025 upgrade: two functions changed; rows, tables, grants and policies preserved.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 12h upgrade (0025 → current): a review status, two empty columns, one check and one
+ * column grant on `odometer_readings`. Every row keeps its values and status, and nothing else in
+ * the schema changes.
+ */
+async function verifyMilestone12hUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0025-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 25);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    const ownerId = randomUUID();
+    const vehicleId = randomUUID();
+    await pool.query(
+      "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0025 User', 'upgrade-0025@example.invalid', true, true)",
+      [ownerId]
+    );
+    await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+    await pool.query(
+      "insert into vehicles (id, owner_id, model) values ($1, $2, 'Synthetic 0025 Model')",
+      [vehicleId, ownerId]
+    );
+    for (const [km, day, provenance, status] of [
+      [1_000, "2026-12-01", "manual", "accepted"],
+      [90_000, "2026-12-02", "bmw", "accepted"],
+      [1_100, "2026-12-03", "bmw", "needs_review"]
+    ])
+      await pool.query(
+        "insert into odometer_readings (owner_id, vehicle_id, km, measured_at, provenance, review_status, created_by_user_id) values ($1, $2, $3, $4, $5, $6, $1)",
+        [ownerId, vehicleId, km, day, provenance, status]
+      );
+
+    const added = "('rejected_at', 'rejected_by_user_id')";
+    const rowsQuery = `select string_agg((to_jsonb(o) - 'rejected_at' - 'rejected_by_user_id')::text, ',' order by o.id) as snapshot
+         from odometer_readings o`;
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public' and column_name not in ${added}),
+         (select string_agg(concat_ws(':', a.attrelid::regclass, a.attname, a.attacl::text), ',' order by a.attrelid::regclass::text, a.attname)
+            from pg_attribute a join pg_class c on c.oid = a.attrelid
+           where c.relnamespace = 'public'::regnamespace and a.attacl is not null and c.relname <> 'odometer_readings'),
+         (select string_agg(concat_ws(':', conrelid::regclass, conname, pg_get_constraintdef(oid)), ',' order by conrelid::regclass::text, conname)
+            from pg_constraint where connamespace = 'public'::regnamespace
+             and conname not in ('odometer_rejected_consistent', 'odometer_readings_rejected_by_user_id_users_id_fk')),
+         (select string_agg(concat_ws(':', tablename, policyname, cmd, roles::text, qual, with_check), ',' order by tablename, policyname)
+            from pg_policies where schemaname = 'public'),
+         (select string_agg(concat_ws(':', p.proname, p.prosecdef, p.proconfig::text, p.proacl::text, md5(p.prosrc)), ',' order by p.proname)
+            from pg_proc p where p.pronamespace = 'public'::regnamespace)
+       ) as snapshot`;
+    const snapshot = async (query: string) => {
+      const result = await pool.query<{ snapshot: string }>(query);
+      if (!result.rows[0]?.snapshot) throw new Error("The upgrade check read nothing.");
+      return result.rows[0].snapshot;
+    };
+    const rowsBefore = await snapshot(rowsQuery);
+    const structureBefore = await snapshot(structureQuery);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    if ((await snapshot(rowsQuery)) !== rowsBefore)
+      throw new Error("The odometer upgrade did not preserve the existing readings.");
+    if ((await snapshot(structureQuery)) !== structureBefore)
+      throw new Error("The odometer upgrade must change nothing but odometer_readings.");
+    const filled = await pool.query(
+      "select 1 from odometer_readings where rejected_at is not null or rejected_by_user_id is not null"
+    );
+    if (filled.rowCount !== 0) throw new Error("The new odometer columns must start empty.");
+
+    const grants = await pool.query<{ role: string; columns: string | null }>(
+      `select r.rolname as role,
+              (select string_agg(a.attname, ',' order by a.attname) from pg_attribute a
+                where a.attrelid = 'odometer_readings'::regclass and a.attnum > 0 and not a.attisdropped
+                  and has_column_privilege(r.rolname, a.attrelid, a.attnum, 'UPDATE')) as columns
+         from pg_roles r
+        where r.rolname in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker')`
+    );
+    if (!grants.rows.some(({ role }) => role.endsWith("_app")))
+      throw new Error("The web role is missing in the test database.");
+    for (const { role, columns } of grants.rows) {
+      const expected = role.endsWith("_app")
+        ? "rejected_at,rejected_by_user_id,review_status"
+        : null;
+      if (columns !== expected) throw new Error(`Unexpected odometer grant for ${role}.`);
+    }
+
+    // The status, the time and the person belong together.
+    for (const set of [
+      "review_status = 'rejected'",
+      "rejected_at = now()",
+      "review_status = 'rejected', rejected_at = now()"
+    ]) {
+      const refused = await pool.query(`update odometer_readings set ${set}`).then(
+        () => false,
+        (error: { constraint?: string }) => error.constraint === "odometer_rejected_consistent"
+      );
+      if (!refused) throw new Error(`The database must refuse: ${set}.`);
+    }
+    await pool.query(
+      "update odometer_readings set review_status = 'rejected', rejected_at = now(), rejected_by_user_id = owner_id where km = 90000"
+    );
+    process.stdout.write(
+      "Verified guarded 0025 to 0026 upgrade: every reading and status preserved; two empty columns, one check and the web role's column grant added; nothing else changed.\n"
     );
   } finally {
     await pool.end();

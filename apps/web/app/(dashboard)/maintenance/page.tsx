@@ -234,7 +234,7 @@ export default async function MaintenancePage({
                   className="flex min-h-11 items-center px-3 text-sm text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   href={`/history?entry=event:${event.id}`}
                 >
-                  {eventChoiceLabel(event)}
+                  <span className="min-w-0 break-words">{eventChoiceLabel(event)}</span>
                 </Link>
               </li>
             ))}

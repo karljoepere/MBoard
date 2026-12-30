@@ -9,13 +9,14 @@ import {
   parseEuroInput,
   scheduleCreateBody,
   scheduleFieldsBody,
-  schedulesToReset,
+  odometerForDate,
+  scheduleResets,
   sendJson,
   serviceEventBody,
   vehicleApiPath,
   type ServiceEventDraft
 } from "./maintenance-forms";
-import { VIN_LOCKED_UI_MESSAGE, vehicleUpdateOutcome } from "./vehicle-update";
+import { vehicleUpdateOutcome } from "./vehicle-update";
 
 const draft = (overrides: Partial<ServiceEventDraft> = {}): ServiceEventDraft => ({
   previousOwner: false,
@@ -139,19 +140,60 @@ describe("service event request shaping", () => {
   it("previews only performed, linked work items as schedule resets", () => {
     const schedules = [
       { id: "s-oil", name: "Engine oil and filter" },
-      { id: "s-plugs", name: "Spark plugs" }
+      { id: "s-plugs", name: "Spark plugs", lastDone: null }
     ];
-    expect(schedulesToReset(draft().workItems, schedules)).toEqual(["Engine oil and filter"]);
+    const workItems = [
+      { description: "a", scheduleId: "s-oil", performed: true },
+      { description: "b", scheduleId: "s-oil", performed: true },
+      { description: "c", scheduleId: "s-plugs", performed: false },
+      { description: "d", scheduleId: "s-unknown", performed: true }
+    ];
+    expect(scheduleResets({ occurredOn: "2026-05-02", workItems }, schedules)).toEqual({
+      reset: ["Engine oil and filter"],
+      doneLater: []
+    });
+  });
+
+  it("doesn't promise a reset when the schedule was done later (4.18)", () => {
+    const workItems = [{ description: "Oil", scheduleId: "s-oil", performed: true }];
+    const event = { occurredOn: "2026-05-02", workItems };
+    const oil = (on: string, eventId: string | null) => [
+      { id: "s-oil", name: "Oil", lastDone: { on, eventId } }
+    ];
+    const later = { reset: [], doneLater: [{ name: "Oil", on: "2026-08-01" }] };
+    expect(scheduleResets(event, oil("2026-08-01", "e-2"))).toEqual(later);
+    expect(scheduleResets(event, oil("2026-08-01", null))).toEqual(later);
+    // The event being edited is moved back itself.
+    expect(scheduleResets(event, oil("2026-08-01", "e-2"), "e-2").reset).toEqual(["Oil"]);
+    expect(scheduleResets(event, oil("2026-05-02", "e-3")).reset).toEqual(["Oil"]);
+  });
+
+  it("asks for the description of an item with a schedule instead of dropping it (4.18)", () => {
     expect(
-      schedulesToReset(
-        [
-          { key: "1", description: "a", scheduleId: "s-oil", performed: true },
-          { key: "2", description: "b", scheduleId: "s-oil", performed: true },
-          { key: "3", description: "c", scheduleId: "s-unknown", performed: true }
-        ],
-        schedules
+      serviceEventBody(
+        draft({
+          workItems: [
+            { key: "a", description: "Oil", scheduleId: "", performed: true },
+            { key: "b", description: "  ", scheduleId: "s-oil", performed: true }
+          ]
+        })
       )
-    ).toEqual(["Engine oil and filter"]);
+    ).toMatchObject({ ok: false, message: expect.stringMatching(/linked to a schedule/) });
+  });
+
+  it("clears the prefilled kilometres when another day is chosen (4.18)", () => {
+    const latest = { km: 84_100, day: "2026-12-28" };
+    const today = "2026-12-30";
+    const prefilled = { km: "84100", cleared: false };
+    const cleared = odometerForDate(prefilled, latest, today, "2026-04-02");
+    expect(cleared).toEqual({ km: "", cleared: true });
+    // The reading's own day and today keep it, and choosing one again brings it back.
+    expect(odometerForDate(prefilled, latest, today, "2026-12-28")).toEqual(prefilled);
+    expect(odometerForDate(cleared, latest, today, today)).toEqual(prefilled);
+    // A typed value always stays.
+    const typed = { km: "61000", cleared: false };
+    expect(odometerForDate(typed, latest, today, "2026-04-02")).toEqual(typed);
+    expect(odometerForDate({ km: "", cleared: false }, null, today, "2026-04-02").km).toBe("");
   });
 });
 
@@ -311,7 +353,13 @@ describe("API helpers", () => {
         {},
         respond(201, { data: { id: "1" }, meta: { duplicate: false } })
       )
-    ).toEqual({ ok: true, status: 201, data: { id: "1" }, duplicate: false });
+    ).toEqual({
+      ok: true,
+      status: 201,
+      data: { id: "1" },
+      duplicate: false,
+      meta: { duplicate: false }
+    });
     expect(
       await sendJson(
         "/x",
@@ -333,7 +381,8 @@ describe("API helpers", () => {
       ok: false,
       status: 409,
       code: "linked_expenses_confirmation_required",
-      message: "Confirm."
+      message: "Confirm.",
+      detail: {}
     });
     expect(
       await sendJson("/x", "PATCH", {}, respond(404, { error: { code: "not_found" } }))
@@ -352,21 +401,51 @@ describe("API helpers", () => {
   });
 });
 
-describe("vehicle update VIN outcomes", () => {
-  const response = (status: number, code?: string) =>
-    new Response(JSON.stringify(code ? { error: { code } } : { data: {} }), { status });
+describe("vehicle update outcomes", () => {
+  const updatedAt = "2026-12-30T10:00:00.000Z";
+  const send = async (status: number, code?: string, message?: string) =>
+    vehicleUpdateOutcome(
+      await sendJson<{ updatedAt: string }>(
+        "/x",
+        "PATCH",
+        {},
+        async () =>
+          new Response(
+            JSON.stringify(code ? { error: { code, message } } : { data: { updatedAt } }),
+            { status }
+          )
+      )
+    );
 
   it("distinguishes a locked VIN from a correction that needs confirmation", async () => {
-    expect(await vehicleUpdateOutcome(response(200))).toBe("saved");
-    expect(await vehicleUpdateOutcome(response(409, "vin_locked"))).toBe("vin_locked");
-    expect(await vehicleUpdateOutcome(response(409, "vin_correction_confirmation_required"))).toBe(
-      "confirmation_required"
-    );
-    expect(await vehicleUpdateOutcome(response(400, "invalid_request"))).toBe("failed");
-    expect(await vehicleUpdateOutcome(null)).toBe("failed");
-    expect(VIN_LOCKED_UI_MESSAGE).toBe(
-      "This VIN was verified by BMW. To track a different car, add it as a new vehicle."
-    );
+    expect(await send(200)).toEqual({ kind: "saved", updatedAt });
+    expect(await send(409, "vin_locked", "x")).toEqual({
+      kind: "failed",
+      code: "vin_locked",
+      message: "This VIN was verified by BMW. To track a different car, add it as a new vehicle."
+    });
+    expect(await send(409, "vin_correction_confirmation_required")).toEqual({
+      kind: "confirmation_required"
+    });
+  });
+
+  it("reports a change made elsewhere, invalid values and a dropped connection", async () => {
+    expect(
+      await send(409, "record_changed", "This record was changed elsewhere. Reload it.")
+    ).toMatchObject({
+      kind: "failed",
+      code: "record_changed",
+      message: "This record was changed elsewhere. Reload it."
+    });
+    expect(await send(400, "invalid_request")).toMatchObject({ kind: "failed" });
+    expect(
+      vehicleUpdateOutcome(
+        await sendJson("/x", "PATCH", {}, async () => Promise.reject(new Error("offline")))
+      )
+    ).toMatchObject({
+      kind: "failed",
+      message: expect.stringMatching(/Check your connection and try again/)
+    });
   });
 });
 

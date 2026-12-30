@@ -132,7 +132,7 @@ const ROUTES: Record<
     call: (request) => vehiclesRoute.POST(request)
   },
   "vehicles/[vehicleId]/route.ts": {
-    body: () => ({ ...VEHICLE, engine: SECRET }),
+    body: () => ({ ...VEHICLE, engine: SECRET, updatedAt: "2026-12-01T10:00:00Z" }),
     table: "vehicles",
     call: (request) => vehicleRoute.PATCH(request, params({ vehicleId: A.vehicleId }))
   },
@@ -218,8 +218,12 @@ describe("400 for a wrong request, 500 for a fault of the server", () => {
     expect((await create()).status).toBe(201);
     const duplicate = await create();
     expect([duplicate.status, (await duplicate.json()).error.code]).toEqual([409, "duplicate_vin"]);
+    const [current] = await rows<{ updated_at: Date }>(
+      "select updated_at from vehicles where id = $1",
+      [A.vehicleId]
+    );
     const other = await vehicleRoute.PATCH(
-      send(JSON.stringify({ ...VEHICLE, vin }), "PATCH"),
+      send(JSON.stringify({ ...VEHICLE, vin, updatedAt: current?.updated_at }), "PATCH"),
       params({ vehicleId: A.vehicleId })
     );
     expect([other.status, (await other.json()).error.code]).toEqual([409, "duplicate_vin"]);

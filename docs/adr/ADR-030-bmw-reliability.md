@@ -1,6 +1,6 @@
 # ADR-030 — BMW failure handling, one car per connection and the data alarm
 
-Status: implemented on `feat/m12f-bmw-reliability` (Milestone 12f), pending review. Owner decisions of 27 Dec 2026. Amends ADR-013 (BMW integration), ADR-014 (the Overview's "Live" state) and ADR-028 (one more reminder).
+Status: accepted (Milestone 12f, merged through PR #26, `v0.17.0`). Owner decisions of 27 Dec 2026. Amends ADR-013 (BMW integration), ADR-014 (the Overview's "Live" state) and ADR-028 (one more reminder).
 
 ## Context
 

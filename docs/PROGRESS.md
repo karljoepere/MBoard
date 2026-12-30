@@ -1,6 +1,11 @@
 # Development progress
 
-Last status update: 2026-12-28. M0–M12d are merged (M12d through PR #24, `d19fe3b`, tagged `v0.15.0` and live); MBoard is live for the owner at `https://mboard.ee` since 21 Dec 2026 on a netcup VPS 500 G12.5. M12e — Backups, restore and deploy fixes is merged (PR #25, `58d9bb9`), tagged `v0.16.0` and live. M12f — BMW reliability and alarms is merged (PR #26, `8801f3a`), tagged `v0.17.0` and live. M12g — Sign-in and web security is in progress on `feat/m12g-auth-security` (migration `0025`). M12h, Track Days and M13 follow.
+Last status update: 2026-12-31. **This is the only place for the current status**; the other documents link here.
+
+- **Live:** `v0.18.0` (M12g) at `https://mboard.ee`, for the owner since 21 Dec 2026.
+- **Merged:** everything through M12g (PR #27, `78e164e`).
+- **In review:** M12h — Forms, data accuracy and docs on `feat/m12h-data-accuracy`, with migration `0026` (not applied to `mboard_dev` until it is reviewed). It becomes `v0.19.0`.
+- **Next:** manual vehicle onboarding for an invited user, then Track Days, then M13 ([ROADMAP.md](ROADMAP.md)).
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -29,9 +34,34 @@ Last status update: 2026-12-28. M0–M12d are merged (M12d through PR #24, `d19f
 - [x] 12d Email reminders (ADR-028) — merged through PR #24 (`d19fe3b`), tagged `v0.15.0` and live.
 - [x] 12e Backups, restore and deploy fixes (ADR-029) — merged through PR #25 (`58d9bb9`), tagged `v0.16.0` and live.
 - [x] 12f BMW reliability and alarms (ADR-030, migration `0024`) — merged through PR #26 (`8801f3a`), tagged `v0.17.0` and live.
-- [ ] 12g Sign-in and web security (ADR-031, migration `0025`) — in progress on `feat/m12g-auth-security`.
-- [ ] Track Days (separate milestone, after 12h).
+- [x] 12g Sign-in and web security (ADR-031, migration `0025`) — merged through PR #27 (`78e164e`), tagged `v0.18.0` and live.
+- [ ] 12h Forms, data accuracy and docs (ADR-032, migration `0026`) — in review on `feat/m12h-data-accuracy`.
+- [ ] Manual vehicle onboarding for an invited user (a second account, a car without BMW CarData).
+- [ ] Track Days (separate milestone).
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-30 / Milestone 12h — Forms, data accuracy and docs (branch `feat/m12h-data-accuracy`)
+
+- Baseline checkpoint: `main` at `78e164e` (merge of PR #27, M12g, tag `v0.18.0`, live) with a clean tree; created `feat/m12h-data-accuracy`. Scope: the owner's M12h prompt of 30 Dec 2026, the last fix round after the independent review. No code, test or script contacts BMW, production, Backblaze, Healthchecks or Resend.
+- Application checkpoint: marking an odometer reading as wrong and restoring it, the question before a jump, implausible BMW values, one odometer form in Tallinn time; edits that name the version they were made from; the lock order of a refuel edit; "Restore vehicle"; forms without a connection; honest comparisons; Log maintenance for another day; error pages; long names; migration `0026` (**not applied to `mboard_dev`**; the owner applies it after the review); ADR-032 and the reference docs.
+- Decisions made on the way, all in ADR-032: a grant on three columns instead of a `SECURITY DEFINER` function; the jump limits 5,000 km and 1,000 km a day, checked on the server; only the daily limit for BMW values; restoring a reading checks the time order only.
+- Already done before this milestone: the deploy tests had a limit of 60 seconds since M12e, more than the 30 asked for, so nothing changed there.
+- Docs: the current status is only here now. `README.md` is a public front page, its detailed part moved to `docs/LOCAL_DEVELOPMENT.md`; `docs/HANDOFF.md` starts with a short "Start here" and lost its milestone table; the package READMEs, `docs/GITHUB_SETUP.md` and `docs/ROADMAP.md` describe today's state.
+- Verification checkpoint (2026-12-31, no dev server): `pnpm lint` (zero warnings), `pnpm typecheck`, `pnpm build`, `pnpm format:check` for every file of the repository, `git diff --check` and ShellCheck (without SC2016) clean; `pnpm audit` reports no known vulnerabilities; `drizzle-kit generate` finds no difference; `pnpm test:unit` 104 files / 1,085 tests on Windows and the same in a Linux container (Node 24) without a network; `pnpm test:integration` 28 files / 402 tests with every upgrade check, now also 0025 → 0026; `pnpm test:e2e` against the production build with the installed Chrome: 266 passed, 13 skipped by project or opt-in, 3.9 min; the WebKit projects in the Playwright container: 33 passed, 3 skipped; on locally built images `production-smoke.sh` 119 checks, `ops-tests.sh` 41, `rollback-smoke.sh` 15 (from the published `v0.18.0` images to this tree and back).
+- Proven to fail first: with the old lock order the 40 rounds of a refuel edit and a station rename didn't finish. With the database stopped, sign-in really answers `500`, so the new sentence is the one a person sees.
+- Corrected on the way: the test for long names first used hyphens, where a browser may wrap by itself; without them it found real overflows on Wheels & Tires and in a service event's detail, now fixed. The web image didn't build because a new integration test uses a helper that the images leave out; integration tests now stay out of the build context. The refuel edit's new lock order first answered `400` instead of `404` for another owner's refuel.
+- Data and migration impact: none on `mboard_dev`; `0026` waits for its review. Not verified: Safari on a real iPhone, production, the changed CI steps on GitHub.
+
+**Review findings that were deliberately not fixed** (owner decisions of 30 Dec 2026):
+
+| Finding | Why it stays |
+| --- | --- |
+| Sessions keep sliding within the 90-day limit | The absolute end 90 days after the sign-in (ADR-031) limits them |
+| The metadata of PDFs stays in shared documents | PDFs are stored unchanged by design; documents are off by default in a guest link |
+| `bmw-repositories.ts` and `maintenance-repository.ts` are not split | Moving code without a change in behaviour only adds risk now |
+| `storage_usage_by_owner()` is guarded for administrators in the app, not in the database | It returns sums only, and only the administration overview calls it |
+| Names of guest links stay in audit records | No page shows audit records, and the name says which link was meant |
+| Telemetry has no shorter retention | It waits for a measurement of the real growth (`mboard-ops telemetry-report`) |
 
 ## Session log — 2026-12-28 / Milestone 12g — Sign-in and web security (branch `feat/m12g-auth-security`)
 

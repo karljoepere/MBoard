@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { HELP_GUIDES, helpGuideWordCount } from "./help-content";
 
 describe("Settings › Help guides (M12c)", () => {
-  it("has the eleven guides in the agreed order", () => {
+  it("has the twelve guides in the agreed order", () => {
     expect(HELP_GUIDES.map(({ title }) => title)).toEqual([
+      "Your car and its odometer",
       "Logging a service",
       "Schedules versus issues and tasks",
       "Expenses",
@@ -28,7 +29,7 @@ describe("Settings › Help guides (M12c)", () => {
   it("uses no developer wording and no server commands", () => {
     const text = JSON.stringify(HELP_GUIDES);
     expect(text).not.toMatch(
-      /honest|deterministic|explicit|canonical|provenance|REST|MQTT|mboard-ops|reset-two-factor|docker|ssh/i
+      /honest|deterministic|explicit|canonical|provenance|\bREST\b|MQTT|mboard-ops|reset-two-factor|docker|ssh/i
     );
   });
 
@@ -45,6 +46,9 @@ describe("Settings › Help guides (M12c)", () => {
     expect(text("sign-in-and-two-factor")).toMatch(/Send the verification email again/);
     expect(text("sign-in-and-two-factor")).toMatch(/withdraws a person's access and gives it back/);
     expect(text("logging-a-service")).toMatch(/Resolved by service event/);
+    // M12h: correcting a reading, and what archiving does.
+    expect(text("car-and-odometer")).toMatch(/“Wrong reading”/);
+    expect(text("car-and-odometer")).toMatch(/“Restore vehicle”/);
     // M12d: the reminder rules, as the domain constants define them.
     expect(text("email-reminders")).toMatch(/within 1,000 km or 30 days/);
     expect(text("email-reminders")).toMatch(/7 days before the deadline/);

@@ -13,6 +13,7 @@ import {
   syncRequestedText
 } from "@/lib/bmw-presentation";
 import { bmwActionErrorText } from "@/lib/client/bmw-error";
+import { sendJson } from "@/lib/client/maintenance-forms";
 import { formatAbsoluteTime } from "@/lib/time-format";
 
 type Connection = {
@@ -86,30 +87,13 @@ export function BmwCarDataSettings({
     setPending(true);
     setError(undefined);
     setMessage(undefined);
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        ...(body === undefined
-          ? {}
-          : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-      });
-      const payload = (await response.json()) as {
-        data?: Record<string, unknown>;
-        error?: { code?: string; message?: string };
-      };
-      // Also after a refusal: it may have changed the connection's state.
-      router.refresh();
-      if (!response.ok) {
-        setError(bmwActionErrorText(payload.error));
-        return null;
-      }
-      return payload.data ?? null;
-    } catch {
-      setError("MBoard didn't answer. Check your internet connection and try again.");
-      return null;
-    } finally {
-      setPending(false);
-    }
+    const result = await sendJson<Record<string, unknown> | undefined>(url, "POST", body);
+    setPending(false);
+    // Also after a refusal: it may have changed the connection's state.
+    if (result.ok || result.code !== "network") router.refresh();
+    if (result.ok) return result.data ?? null;
+    setError(bmwActionErrorText(result));
+    return null;
   }
 
   async function loadVehicles({ attemptId, vehicleId: intended }: SignedIn) {

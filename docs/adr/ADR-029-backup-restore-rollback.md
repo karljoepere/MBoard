@@ -1,6 +1,6 @@
 # ADR-029 — Backup retention, restore safety, rollback and the off-server copy
 
-Status: implemented on `feat/m12e-ops-fixes` (Milestone 12e), pending review. Owner decisions of 27 Dec 2026. Amends ADR-026 (retention, backup time, rollback).
+Status: accepted (Milestone 12e, merged through PR #25, `v0.16.0`). Owner decisions of 27 Dec 2026. Amends ADR-026 (retention, backup time, rollback).
 
 ## Context
 

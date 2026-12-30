@@ -2,7 +2,7 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
-Current phase: M0–M5d are approved and merged; the current `main` baseline is `c827c6f80fe03a1ee285f7c4d4fed2ada7776edf` (M5a through PR #7, M5b through PR #8, M5c through PR #9, M5d through PR #10). Milestone 6 — Wheels & Tires is implemented on `feat/m6-wheels-tires` and awaits owner review.
+The current status is in [PROGRESS.md](PROGRESS.md). Decisions since Milestone 12e are recorded in their ADRs only (ADR-029 to ADR-032).
 
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.

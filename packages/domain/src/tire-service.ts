@@ -34,6 +34,7 @@ import {
   type WheelSetFields,
   type WheelSetRecord
 } from "./tires";
+import { odometerJumpOnDay, type OdometerJump } from "./odometer";
 import type {
   ApplicationPrincipal,
   GarageRepositoryPort,
@@ -75,7 +76,9 @@ export type TireErrorCode =
   /** The odometer conflicts with surrounding readings; confirm to save anyway. */
   | "chronology_review_required"
   /** An open period cannot be closed by an edit (switch instead), nor a closed one reopened. */
-  | "period_end_change";
+  | "period_end_change"
+  /** The record was saved elsewhere since the form was filled (M12h). */
+  | "record_changed";
 
 export type ReviewReading = {
   km: number;
@@ -83,8 +86,15 @@ export type ReviewReading = {
   provenance: "manual" | "bmw";
 };
 
-/** Readings that disagree with an entered odometer: a higher one before, a lower one after. */
-export type ChronologyReview = { before: ReviewReading | null; after: ReviewReading | null };
+/**
+ * Why an entered odometer is asked about: a higher reading before, a lower one after, or (M12h) a
+ * jump far above the last reading.
+ */
+export type ChronologyReview = {
+  before: ReviewReading | null;
+  after: ReviewReading | null;
+  jump?: OdometerJump;
+};
 
 export type TireErrorDetail = {
   /** The other tire set using the chosen wheels. */
@@ -194,7 +204,8 @@ export interface TireRepositoryPort {
     ownerId: string,
     vehicleId: string,
     wheelSetId: string,
-    input: WheelSetFields
+    input: WheelSetFields,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<WheelSetRecord>>;
   setWheelSetArchived(
     ownerId: string,
@@ -212,7 +223,8 @@ export interface TireRepositoryPort {
     ownerId: string,
     vehicleId: string,
     tireSetId: string,
-    input: TireSetUpdateInput
+    input: TireSetUpdateInput,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<TireSetRecord>>;
   /**
    * Archives a set that is not on the car; with `alsoArchiveWheels` its current wheels are
@@ -251,7 +263,8 @@ export interface TireRepositoryPort {
     ownerId: string,
     vehicleId: string,
     periodId: string,
-    input: WithToday<PeriodFields>
+    input: WithToday<PeriodFields>,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<TireUsagePeriodRecord>>;
   deletePeriod(ownerId: string, vehicleId: string, periodId: string): Promise<TireResult<true>>;
 }
@@ -476,7 +489,8 @@ export function chronologyReview(
     if (order > 0 && reading.km < km && (!after || reading.measuredAt < after.measuredAt))
       after = view;
   }
-  return before || after ? { before, after } : null;
+  const jump = odometerJumpOnDay(date, km, readings);
+  return before || after || jump ? { before, after, ...(jump ? { jump } : {}) } : null;
 }
 
 export class TireService {
@@ -631,10 +645,17 @@ export class TireService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     wheelSetId: string,
-    input: WheelSetFields
+    input: WheelSetFields,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<WheelSetRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    return this.repository.updateWheelSet(principal.userId, vehicleId, wheelSetId, input);
+    return this.repository.updateWheelSet(
+      principal.userId,
+      vehicleId,
+      wheelSetId,
+      input,
+      expectedUpdatedAt
+    );
   }
 
   async setWheelSetArchived(
@@ -687,12 +708,19 @@ export class TireService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     tireSetId: string,
-    input: TireSetUpdateInput
+    input: TireSetUpdateInput,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<TireSetRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
     const invalid = tireFieldsError(input);
     if (invalid) return { ok: false, error: invalid };
-    return this.repository.updateTireSet(principal.userId, vehicleId, tireSetId, input);
+    return this.repository.updateTireSet(
+      principal.userId,
+      vehicleId,
+      tireSetId,
+      input,
+      expectedUpdatedAt
+    );
   }
 
   async archiveTireSet(
@@ -783,13 +811,20 @@ export class TireService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     periodId: string,
-    input: PeriodFields
+    input: PeriodFields,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<TireUsagePeriodRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
     const today = this.today();
     const error = periodFieldsError(input, today);
     if (error) return placementFailure(error);
-    return this.repository.updatePeriod(principal.userId, vehicleId, periodId, { ...input, today });
+    return this.repository.updatePeriod(
+      principal.userId,
+      vehicleId,
+      periodId,
+      { ...input, today },
+      expectedUpdatedAt
+    );
   }
 
   async deletePeriod(

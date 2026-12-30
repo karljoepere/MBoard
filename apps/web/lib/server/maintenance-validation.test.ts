@@ -123,15 +123,19 @@ describe("maintenance request validation", () => {
       acquisitionKm: null,
       acquisitionPriceEurCents: null
     };
-    expect(parseVehicleUpdate(vehicle)).toMatchObject({
+    const body = { ...vehicle, updatedAt: "2026-12-30T10:00:00.123Z" };
+    expect(parseVehicleUpdate(body)).toMatchObject({
+      updatedAt: new Date("2026-12-30T10:00:00.123Z"),
       confirmVinCorrection: false,
       input: { vin: "WBAVXNLK000000001" }
     });
-    expect(
-      parseVehicleUpdate({ ...vehicle, confirmVinCorrection: true }).confirmVinCorrection
-    ).toBe(true);
-    expect(() => parseVehicleUpdate({ ...vehicle, confirmVinCorrection: "yes" })).toThrow();
-    expect(() => parseVehicleUpdate({ ...vehicle, ownerId: key })).toThrow();
+    expect(parseVehicleUpdate({ ...body, confirmVinCorrection: true }).confirmVinCorrection).toBe(
+      true
+    );
+    expect(() => parseVehicleUpdate({ ...body, confirmVinCorrection: "yes" })).toThrow();
+    expect(() => parseVehicleUpdate({ ...body, ownerId: key })).toThrow();
+    // An edit must name the version it was made from (M12h).
+    expect(() => parseVehicleUpdate(vehicle)).toThrow();
   });
 });
 
@@ -155,7 +159,8 @@ describe("M5c request validation", () => {
       coverage: "none",
       source: "app",
       sourceReference: null,
-      expense: { ...event.expense, amountPrecision: "exact" }
+      expense: { ...event.expense, amountPrecision: "exact" },
+      confirmJump: false
     });
     expect(serviceEventCreateSchema.parse({ ...event, odometerKm: null })).toMatchObject({
       odometerPrecision: null

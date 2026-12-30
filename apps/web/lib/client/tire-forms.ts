@@ -10,7 +10,13 @@ import type {
   TireType
 } from "@mboard/domain";
 
-import { optionalText, parseEuroInput, parseOptionalWhole, type Parsed } from "./maintenance-forms";
+import {
+  optionalText,
+  parseEuroInput,
+  parseOptionalWhole,
+  vehicleApiPath,
+  type Parsed
+} from "./maintenance-forms";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH_PATTERN = /^\d{4}-\d{2}$/;
@@ -66,6 +72,8 @@ export type WheelSetDraft = {
   frontSpacer: string;
   rearSpacer: string;
   notes: string;
+  /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
+  updatedAt?: string;
 };
 
 export function emptyWheelSetDraft(): WheelSetDraft {
@@ -159,6 +167,8 @@ export type TireSetDraft = {
   distance: DistanceChoice;
   distanceKm: string;
   notes: string;
+  /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
+  updatedAt?: string;
 };
 
 export function emptyTireSetDraft(): TireSetDraft {
@@ -362,74 +372,5 @@ export function boundaryLookupDate(draft: BoundaryDraft): string | null {
   return DATE_PATTERN.test(date) ? date : null;
 }
 
-export type ReviewReadingJson = { km: number; measuredAt: string; provenance: "manual" | "bmw" };
-
-export type TireErrorDetailJson = {
-  otherTireSet?: { id: string; name: string };
-  review?: { before: ReviewReadingJson | null; after: ReviewReadingJson | null };
-};
-
-export type TireSendResult<T> =
-  | { ok: true; status: number; data: T; meta: Record<string, unknown> }
-  | { ok: false; status: number; code: string; message: string; detail: TireErrorDetailJson };
-
-type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
-
-/** A same-origin JSON request to a tire route, keeping the error detail for the dialog. */
-export async function sendTireRequest<T>(
-  url: string,
-  method: "POST" | "PATCH" | "DELETE",
-  body?: unknown,
-  fetchImplementation: FetchLike = fetch
-): Promise<TireSendResult<T>> {
-  let response: Response;
-  try {
-    response = await fetchImplementation(url, {
-      method,
-      ...(body === undefined
-        ? {}
-        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-    });
-  } catch {
-    return {
-      ok: false,
-      status: 0,
-      code: "network",
-      message: "The request could not be sent. Check your connection and try again.",
-      detail: {}
-    };
-  }
-  const payload = (await response.json().catch(() => null)) as {
-    data?: T;
-    meta?: Record<string, unknown>;
-    error?: { code?: string; message?: string; detail?: TireErrorDetailJson };
-  } | null;
-  if (!response.ok) {
-    const code = payload?.error?.code ?? "error";
-    const message =
-      response.status === 401
-        ? "Sign in again to continue."
-        : code === "not_found"
-          ? "This record or vehicle is no longer available."
-          : code === "invalid_request"
-            ? "Check the highlighted fields and try again."
-            : (payload?.error?.message ?? "The change could not be saved. Try again.");
-    return {
-      ok: false,
-      status: response.status,
-      code,
-      message,
-      detail: payload?.error?.detail ?? {}
-    };
-  }
-  return { ok: true, status: response.status, data: payload?.data as T, meta: payload?.meta ?? {} };
-}
-
 /** Wheels & Tires API paths under the vehicle. */
-export function tireApiPath(vehicleId: string, ...segments: string[]): string {
-  return [
-    "/api/v1/vehicles",
-    encodeURIComponent(vehicleId),
-    ...segments.map(encodeURIComponent)
-  ].join("/");
-}
+export const tireApiPath = vehicleApiPath;

@@ -13,15 +13,13 @@ import {
   type OdometerValue
 } from "@/components/tires/odometer-field";
 import { Button } from "@/components/ui/button";
-import { newIdempotencyKey } from "@/lib/client/maintenance-forms";
+import { newIdempotencyKey, sendJson, type ErrorDetailJson } from "@/lib/client/maintenance-forms";
 import {
   fittingCostBody,
-  sendTireRequest,
   swapPointBody,
   tireApiPath,
   type FittingCostDraft,
-  type SwapPointBody,
-  type TireErrorDetailJson
+  type SwapPointBody
 } from "@/lib/client/tire-forms";
 import {
   formatCalendarDate,
@@ -47,7 +45,7 @@ function pointText(point: SwapPointBody): string {
     : `on ${date} at ${formatKmWithPrecision(point.km, point.kmPrecision as RecordPrecision)}`;
 }
 
-type Failure = { message: string; code: string; detail: TireErrorDetailJson };
+type Failure = { message: string; code: string; detail: ErrorDetailJson };
 
 function DateField({
   label = "Date",
@@ -130,7 +128,7 @@ export function SwitchTiresForm({
     if (!parsed.ok || !target) return;
     setState({ kind: "pending" });
     setFailure(null);
-    const result = await sendTireRequest(tireApiPath(context.vehicleId, "tire-switches"), "POST", {
+    const result = await sendJson(tireApiPath(context.vehicleId, "tire-switches"), "POST", {
       ...parsed.point,
       targetTireSetId: target.id,
       expectedOpenPeriodId: context.openPeriod?.id ?? null,
@@ -425,7 +423,7 @@ export function ChangeWheelsForm({
     if (!parsed.ok || !chosen) return;
     setState({ kind: "pending" });
     setFailure(null);
-    const result = await sendTireRequest(
+    const result = await sendJson(
       tireApiPath(context.vehicleId, "tire-sets", tireSetId, "change-wheels"),
       "POST",
       {

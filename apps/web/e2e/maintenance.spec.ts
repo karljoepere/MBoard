@@ -515,7 +515,7 @@ test("confirms an unverified VIN correction and shows a BMW-verified VIN read-on
   // The server enforces the same policy without the UI.
   const origin = new URL(page.url()).origin;
   const vehicles = (await (await page.request.get("/api/v1/vehicles")).json()) as {
-    data: Array<{ id: string; model: string; vin: string | null }>;
+    data: Array<{ id: string; model: string; vin: string | null; updatedAt: string }>;
   };
   const target = vehicles.data.find((vehicle) => vehicle.model === "Synthetic M5 car");
   const verified = vehicles.data.find((vehicle) => vehicle.model === "Synthetic verified car");
@@ -536,7 +536,7 @@ test("confirms an unverified VIN correction and shows a BMW-verified VIN read-on
     acquisitionPriceEurCents: null
   });
   const unconfirmed = await page.request.patch(`/api/v1/vehicles/${target?.id}`, {
-    data: body("WBAE2EUNV00000003", "Synthetic M5 car"),
+    data: { ...body("WBAE2EUNV00000003", "Synthetic M5 car"), updatedAt: target?.updatedAt },
     headers: { origin }
   });
   expect(unconfirmed.status()).toBe(409);
@@ -544,7 +544,11 @@ test("confirms an unverified VIN correction and shows a BMW-verified VIN read-on
     "vin_correction_confirmation_required"
   );
   const lockedPatch = await page.request.patch(`/api/v1/vehicles/${verified?.id}`, {
-    data: { ...body("WBAE2EVRF00000003", "Synthetic verified car"), confirmVinCorrection: true },
+    data: {
+      ...body("WBAE2EVRF00000003", "Synthetic verified car"),
+      updatedAt: verified?.updatedAt,
+      confirmVinCorrection: true
+    },
     headers: { origin }
   });
   expect(lockedPatch.status()).toBe(409);
@@ -622,7 +626,8 @@ test("denies forged cross-tenant maintenance and history identifiers", async ({
           notes: null,
           active: true,
           baselineOn: null,
-          baselineKm: null
+          baselineKm: null,
+          updatedAt: "2026-01-01T00:00:00Z"
         },
         headers: { origin }
       }),
@@ -658,7 +663,8 @@ test("denies forged cross-tenant maintenance and history identifiers", async ({
           deadlineOn: null,
           estimatedCostCents: null,
           notes: null,
-          resolvedByEventId: null
+          resolvedByEventId: null,
+          updatedAt: "2026-01-01T00:00:00Z"
         },
         headers: { origin }
       }),

@@ -2,6 +2,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures";
+import { localCalendarDate } from "@mboard/domain";
 
 import { accountEmail, expectSingleAddAction, openPage, reviewScreenshot, signIn } from "./helpers";
 
@@ -101,6 +102,7 @@ async function expectCostOfOwnership(page: Page, testInfo: TestInfo) {
   await expect(card.getByTestId("ownership-since")).toHaveText(`Since ${acquired}`);
   await expect(card.getByTestId("ownership-total")).toHaveText("≈€21,500.00");
   await expect(card).toContainText("Purchase price and everything recorded since");
+  await expect(card.getByTestId("ownership-unknown")).toHaveText("1 amount unknown, not included");
   // 2,000,000 : 150,000 cents → 93 % and 7 % (largest remainder, sums to 100).
   await expect(card.getByTestId("ownership-purchase")).toHaveText(
     `Purchase price€20,000.0093% · ${acquired}`
@@ -259,6 +261,9 @@ test.describe("with expenses", () => {
     await expect(total).toContainText("≈€500.00");
     // Owned since two years ago, so the same range last year is compared.
     await expect(total).toContainText(/(less|more) than by \d{1,2} \w{3} \d{4}|same as by/);
+    // M12h: last year's parking fee (15 June) has no amount, and the line says so.
+    if (localCalendarDate(new Date()).slice(5) >= "06-15")
+      await expect(total).toContainText(/ \(1 amount unknown, not included\)/);
     await expect(page.getByTestId("expenses-count")).toContainText("4");
     await expect(page.getByTestId("yearly-chart")).toHaveCount(0);
     await expect(page.getByTestId("cost-of-ownership")).toHaveCount(0);

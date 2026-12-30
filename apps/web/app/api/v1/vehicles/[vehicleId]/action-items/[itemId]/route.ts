@@ -2,7 +2,7 @@ import { apiError } from "@/lib/server/api";
 import {
   guardRoute,
   maintenanceErrorResponse,
-  parseBody,
+  parseEditBody,
   privateJson
 } from "@/lib/server/maintenance-routes";
 import { actionItemUpdateSchema } from "@/lib/server/maintenance-validation";
@@ -14,13 +14,14 @@ type Context = { params: Promise<{ vehicleId: string; itemId: string }> };
 export async function PATCH(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const body = await parseBody(request, actionItemUpdateSchema);
+  const body = await parseEditBody(request, actionItemUpdateSchema);
   if (!body.ok) return body.response;
   const result = await maintenanceService.updateActionItem(
     guard.principal,
     guard.ids.vehicleId,
     guard.ids.itemId,
-    body.data
+    body.data,
+    body.updatedAt
   );
   if (!result.ok) return maintenanceErrorResponse(result.error);
   return privateJson({ data: result.value });

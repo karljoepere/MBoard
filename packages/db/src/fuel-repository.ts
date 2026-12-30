@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, isNull, ne, sql, type SQL } from "drizzle-or
 import {
   gradeAllowed,
   localCalendarDate,
+  recordChanged,
   refuelExpenseDescription,
   refuelGradeOptions,
   stationLocationKey,
@@ -345,26 +346,25 @@ export class FuelRepository implements FuelRepositoryPort {
     ownerId: string,
     vehicleId: string,
     refuelId: string,
-    input: RefuelFields
+    input: RefuelFields,
+    expectedUpdatedAt?: Date
   ): Promise<FuelResult<RefuelWithStation>> {
     return this.inTransaction(ownerId, async (tx) => {
       const gradeFailure = await this.lockVehicleForGrade(tx, ownerId, vehicleId, input.grade);
       if (gradeFailure) return gradeFailure;
-      const [existing] = await tx
-        .select()
-        .from(refuels)
-        .where(
-          and(
-            eq(refuels.ownerId, ownerId),
-            eq(refuels.vehicleId, vehicleId),
-            eq(refuels.id, refuelId)
-          )
-        )
-        .for("update")
-        .limit(1);
-      if (!existing) return fail("not_found");
+      const thisRefuel = and(
+        eq(refuels.ownerId, ownerId),
+        eq(refuels.vehicleId, vehicleId),
+        eq(refuels.id, refuelId)
+      );
+      const [found] = await tx.select({ id: refuels.id }).from(refuels).where(thisRefuel).limit(1);
+      if (!found) return fail("not_found");
+      // The station before the refuel, as a rename locks them (M12h): the other order deadlocks.
       const station = await this.resolveStation(tx, ownerId, input.station);
       if ("ok" in station) return station;
+      const [existing] = await tx.select().from(refuels).where(thisRefuel).for("update").limit(1);
+      if (!existing) return fail("not_found");
+      if (recordChanged(existing, expectedUpdatedAt)) return fail("record_changed");
       const now = new Date();
       const [row] = await tx
         .update(refuels)

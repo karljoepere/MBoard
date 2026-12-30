@@ -5,14 +5,21 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
+import {
+  ConfirmDialog,
+  MutationStatus,
+  failedState,
+  type MutationState
+} from "@/components/maintenance/form-dialog";
+import { OdometerForm } from "@/components/odometer-form";
 import { VehicleImageStrip } from "@/components/settings/vehicle-image-strip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
-import { odometerRequestBody } from "@/lib/client/odometer-submission";
+import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
 import { useHydrated } from "@/lib/client/use-hydrated";
-import { vehicleUpdateOutcome, VIN_LOCKED_UI_MESSAGE } from "@/lib/client/vehicle-update";
+import { vehicleUpdateOutcome } from "@/lib/client/vehicle-update";
 
 type Vehicle = {
   id: string;
@@ -33,16 +40,22 @@ type Vehicle = {
   vinLocked: boolean;
   /** The factory vehicle image, or null. */
   imageSrc: string | null;
+  updatedAt: string;
 };
 
-type VehicleFieldValues = Omit<Vehicle, "id" | "archivedAt" | "vinLocked" | "imageSrc">;
+type VehicleFieldValues = Omit<
+  Vehicle,
+  "id" | "archivedAt" | "vinLocked" | "imageSrc" | "updatedAt"
+>;
 
 type Reading = {
   id: string;
   km: number;
   measuredAt: string;
-  reviewStatus: "accepted" | "needs_review";
+  reviewStatus: "accepted" | "needs_review" | "rejected";
   provenance: "manual" | "bmw";
+  /** When the reading was marked as wrong. */
+  rejectedAt: string | null;
 };
 
 const emptyVehicle = {
@@ -87,6 +100,8 @@ function vehiclePayload(form: FormData) {
     acquisitionPriceEurCents: priceEur === null ? null : Math.round(priceEur * 100)
   };
 }
+
+type VehiclePayload = ReturnType<typeof vehiclePayload>;
 
 function VehicleFields({
   vehicle = emptyVehicle,
@@ -263,7 +278,7 @@ function AddVehicleSection({
 }: {
   prominent: boolean;
   pending: boolean;
-  onSubmit: (payload: ReturnType<typeof vehiclePayload>) => Promise<boolean>;
+  onSubmit: (payload: VehiclePayload) => Promise<boolean>;
 }) {
   const [open, setOpen] = useState(false);
   const toggled = useRef<"open" | "close" | null>(null);
@@ -357,11 +372,88 @@ const readingTimeFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Tallinn"
 });
 
+const readingDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeZone: "Europe/Tallinn"
+});
+
+/** What a correction changed (M12h): the reading itself and the set-aside ones that fit now. */
+function reviewMessage(action: "reject" | "restore", status: string, accepted: number): string {
+  const first =
+    action === "reject"
+      ? "Reading marked as wrong. It isn't used any more."
+      : status === "needs_review"
+        ? "Reading restored, but it conflicts with other readings, so it isn't used."
+        : "Reading restored.";
+  if (accepted === 0) return first;
+  return `${first} ${accepted} set-aside ${accepted === 1 ? "reading is" : "readings are"} used now.`;
+}
+
+/** "Wrong reading" or "Restore" for one reading, with the question first. */
+function ReadingReviewButton({
+  vehicleId,
+  reading,
+  onDone
+}: {
+  vehicleId: string;
+  reading: Reading;
+  onDone: (message: string) => void;
+}) {
+  const rejected = reading.reviewStatus === "rejected";
+  const action = rejected ? "restore" : "reject";
+  const label = rejected ? "Restore" : "Wrong reading";
+  const km = `${new Intl.NumberFormat("en-GB").format(reading.km)} km`;
+  const time = readingTimeFormatter.format(new Date(reading.measuredAt));
+  return (
+    <ConfirmDialog
+      triggerLabel={label}
+      triggerAccessibleName={`${label}: ${km}, ${time}`}
+      triggerVariant="ghost"
+      title={rejected ? "Restore this reading?" : "Mark this reading as wrong?"}
+      description={
+        rejected ? (
+          <p>
+            {km} of {time} is used again if it fits the other readings.
+          </p>
+        ) : (
+          <p>
+            {km} of {time} stays in the history but isn&apos;t used any more. Readings that were set
+            aside because of it are checked again. You can restore it later.
+          </p>
+        )
+      }
+      confirmLabel={rejected ? "Restore reading" : "Mark as wrong"}
+      destructive={!rejected}
+      onConfirm={async () => {
+        const result = await sendJson<{ reviewStatus: string }>(
+          vehicleApiPath(vehicleId, "odometer-readings", reading.id),
+          "PATCH",
+          { action }
+        );
+        if (!result.ok) return result;
+        onDone(reviewMessage(action, result.data.reviewStatus, Number(result.meta.accepted ?? 0)));
+        return { ok: true };
+      }}
+    />
+  );
+}
+
 /**
  * The newest readings first (the server's order), the first ten with the rest one press away; the
  * full list stays on the page (M12c, owner's site sweep).
  */
-function OdometerHistory({ readings }: { readings: Reading[] }) {
+function OdometerHistory({
+  vehicleId,
+  readings,
+  editable,
+  onReviewed
+}: {
+  vehicleId: string;
+  readings: Reading[];
+  /** An archived vehicle's history is read-only. */
+  editable: boolean;
+  onReviewed: (message: string) => void;
+}) {
   const [all, setAll] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   if (readings.length === 0)
@@ -381,13 +473,29 @@ function OdometerHistory({ readings }: { readings: Reading[] }) {
             data-first-revealed={index === ODOMETER_HISTORY_SHOWN ? "true" : undefined}
             className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <span>{new Intl.NumberFormat("en-GB").format(reading.km)} km</span>
+            <span className={reading.reviewStatus === "rejected" ? "text-muted line-through" : ""}>
+              {new Intl.NumberFormat("en-GB").format(reading.km)} km
+            </span>
             <span className="text-muted">
               {readingTimeFormatter.format(new Date(reading.measuredAt))}
             </span>
             <span className="text-muted">{odometerProvenanceLabel(reading.provenance)}</span>
             {reading.reviewStatus === "needs_review" ? (
               <span className="text-warning">Needs chronological review</span>
+            ) : null}
+            {reading.reviewStatus === "rejected" ? (
+              <span className="text-muted">
+                Marked as wrong
+                {reading.rejectedAt
+                  ? ` on ${readingDateFormatter.format(new Date(reading.rejectedAt))}`
+                  : ""}
+              </span>
+            ) : null}
+            {editable ? (
+              // On a phone the button has a row of its own and stays at the right edge.
+              <span className="max-sm:ml-auto">
+                <ReadingReviewButton vehicleId={vehicleId} reading={reading} onDone={onReviewed} />
+              </span>
             ) : null}
           </li>
         ))}
@@ -413,6 +521,40 @@ function OdometerHistory({ readings }: { readings: Reading[] }) {
   );
 }
 
+/**
+ * The edit form of one vehicle. It keeps the version that its fields were filled from, so a change
+ * made elsewhere meanwhile is reported and not overwritten (M12h).
+ */
+function EditVehicleForm({
+  vehicle,
+  pending,
+  onSubmit
+}: {
+  vehicle: Vehicle;
+  pending: boolean;
+  onSubmit: (payload: VehiclePayload, updatedAt: string) => void;
+}) {
+  const [updatedAt] = useState(vehicle.updatedAt);
+  return (
+    <form
+      className="space-y-4 pt-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(vehiclePayload(new FormData(event.currentTarget)), updatedAt);
+      }}
+    >
+      <VehicleFields
+        vehicle={vehicle}
+        vinLocked={vehicle.vinLocked}
+        idPrefix={`vehicle-${vehicle.id}`}
+      />
+      <Button type="submit" disabled={pending}>
+        Save vehicle
+      </Button>
+    </form>
+  );
+}
+
 export function GarageManager({
   vehicles,
   selectedId,
@@ -423,61 +565,53 @@ export function GarageManager({
   readings: Record<string, Reading[]>;
 }) {
   const router = useRouter();
-  const [message, setMessage] = useState<string>();
-  const [error, setError] = useState<string>();
-  const [pending, setPending] = useState(false);
+  const [state, setState] = useState<MutationState>({ kind: "idle" });
+  const pending = state.kind === "pending";
+  /** The versions of vehicles saved here, newer than the ones their forms were opened with. */
+  const savedVersions = useRef(new Map<string, string>());
   const [vinCorrection, setVinCorrection] = useState<{
     vehicleId: string;
-    payload: ReturnType<typeof vehiclePayload>;
+    payload: VehiclePayload;
+    updatedAt: string;
   } | null>(null);
 
   async function saveVehicle(
     vehicleId: string,
-    payload: ReturnType<typeof vehiclePayload>,
+    payload: VehiclePayload,
+    updatedAt: string,
     confirmVinCorrection: boolean
   ) {
-    setPending(true);
-    setError(undefined);
-    setMessage(undefined);
-    const response = await fetch(`/api/v1/vehicles/${vehicleId}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(
-        confirmVinCorrection ? { ...payload, confirmVinCorrection: true } : payload
-      )
-    }).catch(() => null);
-    setPending(false);
-    const outcome = await vehicleUpdateOutcome(response);
-    if (outcome === "saved") {
-      setVinCorrection(null);
-      setMessage("Saved successfully.");
-      router.refresh();
-    } else if (outcome === "confirmation_required") setVinCorrection({ vehicleId, payload });
-    else if (outcome === "vin_locked") {
-      setVinCorrection(null);
-      setError(VIN_LOCKED_UI_MESSAGE);
-    } else {
-      setVinCorrection(null);
-      setError("The change could not be saved. Check the fields and try again.");
+    setState({ kind: "pending" });
+    const outcome = vehicleUpdateOutcome(
+      await sendJson<{ updatedAt: string }>(vehicleApiPath(vehicleId), "PATCH", {
+        ...payload,
+        updatedAt,
+        ...(confirmVinCorrection ? { confirmVinCorrection: true } : {})
+      })
+    );
+    if (outcome.kind === "confirmation_required") {
+      setVinCorrection({ vehicleId, payload, updatedAt });
+      setState({ kind: "idle" });
+      return;
     }
+    setVinCorrection(null);
+    if (outcome.kind === "failed") {
+      setState(failedState(outcome));
+      return;
+    }
+    savedVersions.current.set(vehicleId, outcome.updatedAt);
+    setState({ kind: "success", message: "Saved successfully." });
+    router.refresh();
   }
 
-  async function mutate(url: string, method: string, body?: unknown) {
-    setPending(true);
-    setError(undefined);
-    setMessage(undefined);
-    const response = await fetch(url, {
-      method,
-      ...(body === undefined
-        ? {}
-        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-    });
-    setPending(false);
-    if (!response.ok) {
-      setError("The change could not be saved. Check the fields and try again.");
+  async function mutate(url: string, body?: unknown, message = "Saved successfully.") {
+    setState({ kind: "pending" });
+    const result = await sendJson(url, "POST", body);
+    if (!result.ok) {
+      setState(failedState(result));
       return false;
     }
-    setMessage("Saved successfully.");
+    setState({ kind: "success", message });
     router.refresh();
     return true;
   }
@@ -485,7 +619,7 @@ export function GarageManager({
   function renderVehicle(vehicle: Vehicle) {
     const archived = vehicle.archivedAt !== null;
     return (
-      <Card key={vehicle.id} className={archived ? "opacity-75" : undefined}>
+      <Card key={vehicle.id}>
         <CardHeader>
           <div className="min-w-0">
             {vehicle.imageSrc ? (
@@ -494,7 +628,7 @@ export function GarageManager({
               </div>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-lg font-semibold">{vehicle.model}</h3>
+              <h3 className="min-w-0 break-words text-lg font-semibold">{vehicle.model}</h3>
               {selectedId === vehicle.id ? (
                 <span className="rounded-full border border-accent/30 px-2 py-1 text-xs text-accent">
                   Selected
@@ -506,7 +640,7 @@ export function GarageManager({
                 </span>
               ) : null}
             </div>
-            <p className="mt-1 text-sm text-muted">
+            <p className="mt-1 break-words text-sm text-muted">
               {[vehicle.chassis, vehicle.modelYear, vehicle.engine].filter(Boolean).join(" · ") ||
                 "Identity details not recorded"}
             </p>
@@ -520,7 +654,7 @@ export function GarageManager({
                   type="button"
                   variant="outline"
                   disabled={pending}
-                  onClick={() => mutate(`/api/v1/vehicles/${vehicle.id}/select`, "POST")}
+                  onClick={() => void mutate(vehicleApiPath(vehicle.id, "select"))}
                 >
                   Select vehicle
                 </Button>
@@ -530,94 +664,74 @@ export function GarageManager({
                 variant="outline"
                 disabled={pending}
                 onClick={() => {
-                  if (window.confirm("Archive this vehicle? History will be preserved."))
-                    void mutate(`/api/v1/vehicles/${vehicle.id}/archive`, "POST");
+                  if (
+                    window.confirm(
+                      "Archive this vehicle? It disappears from the dashboard until you restore it. History is kept."
+                    )
+                  ) {
+                    // Restoring opens a new edit form with the version of then.
+                    savedVersions.current.delete(vehicle.id);
+                    void mutate(vehicleApiPath(vehicle.id, "archive"));
+                  }
                 }}
               >
                 Archive
               </Button>
             </div>
-          ) : null}
+          ) : (
+            <div className="space-y-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() =>
+                  void mutate(vehicleApiPath(vehicle.id, "restore"), undefined, "Vehicle restored.")
+                }
+              >
+                Restore vehicle
+              </Button>
+              <p className="text-xs text-muted">
+                It returns to the dashboard with its whole history. A BMW connection needs a new
+                sign-in.
+              </p>
+            </div>
+          )}
           {!archived ? (
             <details>
               <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-accent">
                 Edit vehicle information
               </summary>
-              <form
-                className="space-y-4 pt-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
+              <EditVehicleForm
+                vehicle={vehicle}
+                pending={pending}
+                onSubmit={(payload, updatedAt) =>
                   void saveVehicle(
                     vehicle.id,
-                    vehiclePayload(new FormData(event.currentTarget)),
+                    payload,
+                    savedVersions.current.get(vehicle.id) ?? updatedAt,
                     false
-                  );
-                }}
-              >
-                <VehicleFields
-                  vehicle={vehicle}
-                  vinLocked={vehicle.vinLocked}
-                  idPrefix={`vehicle-${vehicle.id}`}
-                />
-                <Button type="submit" disabled={pending}>
-                  Save vehicle
-                </Button>
-              </form>
+                  )
+                }
+              />
             </details>
           ) : null}
           {!archived ? (
             <section>
               <h4 className="font-semibold">Manual odometer</h4>
-              <form
-                className="mt-3 grid grid-cols-1 gap-3 @xl:grid-cols-[1fr_1fr_auto]"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  const formElement = event.currentTarget;
-                  const form = new FormData(formElement);
-                  const body = odometerRequestBody(
-                    String(form.get("km") ?? ""),
-                    String(form.get("measuredAt") ?? "")
-                  );
-                  if (!body) {
-                    setMessage(undefined);
-                    setError("The change could not be saved. Check the fields and try again.");
-                    return;
-                  }
-                  if (
-                    await mutate(`/api/v1/vehicles/${vehicle.id}/odometer-readings`, "POST", body)
-                  )
-                    formElement.reset();
-                }}
-              >
-                <label className="min-w-0 text-sm font-medium">
-                  Kilometres
-                  <input
-                    className={fieldClassName}
-                    name="km"
-                    type="number"
-                    min="0"
-                    step="1"
-                    required
-                  />
-                </label>
-                <label className="min-w-0 text-sm font-medium">
-                  Measured at
-                  <input
-                    className={fieldClassName}
-                    name="measuredAt"
-                    type="datetime-local"
-                    required
-                  />
-                </label>
-                <Button className="self-end" type="submit" disabled={pending}>
-                  Add reading
-                </Button>
-              </form>
+              <OdometerForm vehicleId={vehicle.id} inline />
             </section>
           ) : null}
           <section>
             <h4 className="font-semibold">Odometer history</h4>
-            <OdometerHistory readings={readings[vehicle.id] ?? []} />
+            <OdometerHistory
+              vehicleId={vehicle.id}
+              readings={readings[vehicle.id] ?? []}
+              editable={!archived}
+              onReviewed={(text) => {
+                setState({ kind: "success", message: text });
+                router.refresh();
+              }}
+            />
           </section>
         </CardContent>
       </Card>
@@ -652,16 +766,9 @@ export function GarageManager({
       <AddVehicleSection
         prominent={vehicles.length === 0}
         pending={pending}
-        onSubmit={(payload) => mutate("/api/v1/vehicles", "POST", payload)}
+        onSubmit={(payload) => mutate("/api/v1/vehicles", payload)}
       />
-      <div aria-live="polite">
-        {message ? <p className="text-sm text-accent">{message}</p> : null}
-        {error ? (
-          <p role="alert" className="text-sm text-danger">
-            {error}
-          </p>
-        ) : null}
-      </div>
+      <MutationStatus id="garage-status" state={state} />
       {archived.map(renderVehicle)}
       <Sheet
         open={vinCorrection !== null}
@@ -691,7 +798,12 @@ export function GarageManager({
               aria-busy={pending}
               onClick={() => {
                 if (vinCorrection)
-                  void saveVehicle(vinCorrection.vehicleId, vinCorrection.payload, true);
+                  void saveVehicle(
+                    vinCorrection.vehicleId,
+                    vinCorrection.payload,
+                    vinCorrection.updatedAt,
+                    true
+                  );
               }}
             >
               {pending ? "Saving…" : "Correct VIN for the same car"}

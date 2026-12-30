@@ -27,7 +27,9 @@ export type ModificationErrorCode =
   | ModificationFieldError
   | "idempotency_conflict"
   /** Delete only without linked expenses and attachments; otherwise mark it as removed. */
-  | "modification_in_use";
+  | "modification_in_use"
+  /** The record was saved elsewhere since the form was filled (M12h). */
+  | "record_changed";
 
 export type ModificationResult<T> =
   { ok: true; value: T } | { ok: false; error: ModificationErrorCode };
@@ -56,7 +58,8 @@ export interface ModificationRepositoryPort {
     ownerId: string,
     vehicleId: string,
     modificationId: string,
-    input: ModificationFields
+    input: ModificationFields,
+    expectedUpdatedAt?: Date
   ): Promise<ModificationResult<ModificationRecord>>;
   delete(
     ownerId: string,
@@ -204,13 +207,20 @@ export class ModificationService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     modificationId: string,
-    input: ModificationFields
+    input: ModificationFields,
+    expectedUpdatedAt?: Date
   ): Promise<ModificationResult<ModificationRecord>> {
     const vehicle = await this.ownedVehicle(principal, vehicleId, true);
     if (!vehicle) return notFound;
     const fields = this.validated(vehicle, input);
     if (!fields.ok) return fields;
-    return this.repository.update(principal.userId, vehicleId, modificationId, fields.value);
+    return this.repository.update(
+      principal.userId,
+      vehicleId,
+      modificationId,
+      fields.value,
+      expectedUpdatedAt
+    );
   }
 
   async delete(

@@ -1,8 +1,8 @@
-# Deployment and operations runbook (Milestones 12a to 12g)
+# Deployment and operations runbook (Milestones 12a to 12h)
 
 MBoard runs for the owner on one netcup VPS with Docker Compose: Caddy (HTTPS), the web, the worker, PostgreSQL and a backup job (ADR-026). Images are built by GitHub Actions for a release tag and pulled by the server; the server never builds. Backups go encrypted (restic) to Backblaze B2; Healthchecks.io alerts when a backup or the worker stops. This page is the owner's step-by-step guide: the PC steps are for Windows PowerShell with the built-in OpenSSH client, the server steps for Ubuntu 24.04. Replace values in `<angle brackets>`.
 
-Status: live at `https://mboard.ee` since 21 Dec 2026 (M12a, `v0.12.0`). The hosting changed from the planned OVHcloud VPS-1, which was sold out, to a netcup VPS 500 G12.5 (ADR-026, amendment of 21 Dec 2026).
+Live at `https://mboard.ee` since 21 Dec 2026. Which version is live is in [PROGRESS.md](PROGRESS.md) only. The hosting changed from the planned OVHcloud VPS-1, which was sold out, to a netcup VPS 500 G12.5 (ADR-026, amendment of 21 Dec 2026).
 
 Nothing secret is ever committed: the repository is public. Production settings live only in `/opt/mboard/.env.production` on the server and in your password manager.
 
@@ -246,6 +246,18 @@ When `https://mboard.ee` has worked for a few days (including a certificate rene
 2. On your PC, tag the merged commit with the next version: `git switch main; git pull; git tag <new version>; git push origin <new version>`. Wait for "Images".
 3. On the server: `cd /opt/mboard && scripts/deploy.sh <new version>`. Read the release's notes first, also for a migration.
 4. Note the last lines: the snapshot and the rollback command. They stay in `.env.rollback` on the server too, until the next deploy.
+
+### Before deploying `v0.19.0` (once)
+
+Nothing to add to `.env.production`, Healthchecks or Resend. Deploy as above. The release has a migration (`0026`), so going back means `scripts/rollback.sh` with the command the deploy prints. Open pages from before the deploy can't save an edit: reload them once.
+
+**After the deploy:**
+
+- My Garage › Odometer history has "Wrong reading" beside each reading. Look for one that is wrong or says "Needs chronological review". Marking one also accepts the later readings that fit again.
+- The Overview shows the same odometer as before the deploy.
+- Settings › BMW CarData says "Connected. Live updates are on." You don't sign in to BMW again.
+- On your iPhone: sign in, open Add refuel and close it, open a gallery photo and close it.
+- `scripts/mboard-compose.sh logs --since 10m web worker` has no `error` line.
 
 ### Before deploying `v0.18.0` (once)
 

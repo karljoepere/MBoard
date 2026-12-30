@@ -1,16 +1,38 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+  type SQL
+} from "drizzle-orm";
+import {
+  OdometerJumpError,
+  RecordChangedError,
   VinPolicyError,
+  acceptableAfterCorrection,
   decideVinChange,
+  fitsChronology,
+  odometerJump,
+  recordChanged,
   type ApplicationPrincipal,
+  type OdometerNeighbours,
+  type OdometerReviewResult,
   type VehicleUpdateOptions,
   type VehicleWrite
 } from "@mboard/domain";
 
 import { everAdmitted } from "./access-repository";
-import type { MBoardDatabase } from "./client";
+import type { MBoardDatabase, MBoardTransaction } from "./client";
 import {
   auditRecords,
   bmwVehicleLinks,
@@ -377,7 +399,7 @@ export class GarageRepository {
         sql`select pg_advisory_xact_lock(hashtextextended(${`${ownerId}:${vehicleId}:identity`}, 0))`
       );
       const [current] = await tx
-        .select({ vin: vehicles.vin })
+        .select({ vin: vehicles.vin, updatedAt: vehicles.updatedAt })
         .from(vehicles)
         .where(
           and(
@@ -389,6 +411,7 @@ export class GarageRepository {
         .for("update")
         .limit(1);
       if (!current) return [];
+      if (recordChanged(current, options.expectedUpdatedAt)) throw new RecordChangedError();
       const [personalLink] = await tx
         .select({ id: bmwVehicleLinks.id })
         .from(bmwVehicleLinks)
@@ -515,6 +538,47 @@ export class GarageRepository {
     return Boolean(row);
   }
 
+  /**
+   * Brings an archived vehicle back (M12h, ADR-032) with everything recorded for it. Its BMW links
+   * stay disabled: BMW data needs a new sign-in. It becomes the selected vehicle only when no other
+   * one is selected.
+   */
+  async restore(ownerId: string, vehicleId: string, now = new Date()): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}, 0))`);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${ownerId}:${vehicleId}:identity`}, 0))`
+      );
+      const [restored] = await tx
+        .update(vehicles)
+        .set({ archivedAt: null, updatedAt: now })
+        .where(
+          and(
+            eq(vehicles.ownerId, ownerId),
+            eq(vehicles.id, vehicleId),
+            isNotNull(vehicles.archivedAt)
+          )
+        )
+        .returning({ id: vehicles.id });
+      if (!restored) return false;
+      await tx
+        .insert(selectedVehiclePreferences)
+        .values({ ownerId, vehicleId })
+        .onConflictDoNothing({ target: selectedVehiclePreferences.ownerId });
+      await tx.insert(auditRecords).values({
+        ownerId,
+        actorUserId: ownerId,
+        vehicleId,
+        action: "vehicle.restored",
+        entityType: "vehicle",
+        entityId: vehicleId,
+        safeSummary: "Owner restored an archived vehicle."
+      });
+      return true;
+    });
+  }
+
   async select(ownerId: string, vehicleId: string): Promise<boolean> {
     const result = await this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${ownerId}, true)`);
@@ -564,6 +628,52 @@ export class GarageRepository {
   }
 }
 
+type OdometerScope = { ownerId: string; vehicleId: string };
+
+/** One writer at a time decides on a vehicle's readings. */
+export async function lockOdometer(tx: MBoardTransaction, scope: OdometerScope): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`${scope.ownerId}:${scope.vehicleId}:odometer`}, 0))`
+  );
+}
+
+/** The accepted readings around a moment; the owner context must be set. */
+export async function acceptedNeighbours(
+  tx: MBoardTransaction,
+  { ownerId, vehicleId, measuredAt }: OdometerScope & { measuredAt: Date }
+): Promise<OdometerNeighbours> {
+  const nearest = async (where: SQL, order: SQL) => {
+    const [row] = await tx
+      .select({ km: odometerReadings.km, measuredAt: odometerReadings.measuredAt })
+      .from(odometerReadings)
+      .where(
+        and(
+          eq(odometerReadings.ownerId, ownerId),
+          eq(odometerReadings.vehicleId, vehicleId),
+          eq(odometerReadings.reviewStatus, "accepted"),
+          where
+        )
+      )
+      .orderBy(order)
+      .limit(1);
+    return row ?? null;
+  };
+  return {
+    before: await nearest(
+      lt(odometerReadings.measuredAt, measuredAt),
+      desc(odometerReadings.measuredAt)
+    ),
+    same: await nearest(
+      eq(odometerReadings.measuredAt, measuredAt),
+      asc(odometerReadings.createdAt)
+    ),
+    after: await nearest(
+      gt(odometerReadings.measuredAt, measuredAt),
+      asc(odometerReadings.measuredAt)
+    )
+  };
+}
+
 export class OdometerRepository {
   constructor(private readonly db: MBoardDatabase) {}
 
@@ -572,6 +682,7 @@ export class OdometerRepository {
     vehicleId: string;
     km: number;
     measuredAt: Date;
+    confirmJump?: boolean;
     now?: Date;
   }) {
     const now = input.now ?? new Date();
@@ -580,9 +691,7 @@ export class OdometerRepository {
     }
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`${input.ownerId}:${input.vehicleId}:odometer`}, 0))`
-      );
+      await lockOdometer(tx, input);
       const [owned] = await tx
         .select({ id: vehicles.id })
         .from(vehicles)
@@ -611,49 +720,11 @@ export class OdometerRepository {
         .limit(1);
       if (duplicate) return { reading: duplicate, created: false };
 
-      const [sameTimestamp] = await tx
-        .select({ id: odometerReadings.id, km: odometerReadings.km })
-        .from(odometerReadings)
-        .where(
-          and(
-            eq(odometerReadings.ownerId, input.ownerId),
-            eq(odometerReadings.vehicleId, input.vehicleId),
-            eq(odometerReadings.reviewStatus, "accepted"),
-            eq(odometerReadings.measuredAt, input.measuredAt)
-          )
-        )
-        .orderBy(asc(odometerReadings.createdAt), asc(odometerReadings.id))
-        .limit(1);
-      const [before] = await tx
-        .select({ km: odometerReadings.km })
-        .from(odometerReadings)
-        .where(
-          and(
-            eq(odometerReadings.ownerId, input.ownerId),
-            eq(odometerReadings.vehicleId, input.vehicleId),
-            eq(odometerReadings.reviewStatus, "accepted"),
-            lt(odometerReadings.measuredAt, input.measuredAt)
-          )
-        )
-        .orderBy(desc(odometerReadings.measuredAt))
-        .limit(1);
-      const [after] = await tx
-        .select({ km: odometerReadings.km })
-        .from(odometerReadings)
-        .where(
-          and(
-            eq(odometerReadings.ownerId, input.ownerId),
-            eq(odometerReadings.vehicleId, input.vehicleId),
-            eq(odometerReadings.reviewStatus, "accepted"),
-            gt(odometerReadings.measuredAt, input.measuredAt)
-          )
-        )
-        .orderBy(asc(odometerReadings.measuredAt))
-        .limit(1);
-      const inconsistent =
-        Boolean(sameTimestamp && sameTimestamp.km !== input.km) ||
-        Boolean(before && input.km < before.km) ||
-        Boolean(after && input.km > after.km);
+      const neighbours = await acceptedNeighbours(tx, input);
+      const inconsistent = !fitsChronology(input.km, neighbours);
+      // Asked before anything is written (M12h). A reading that will be set aside anyway isn't.
+      const jump = inconsistent ? null : odometerJump(input, neighbours);
+      if (jump && !input.confirmJump) throw new OdometerJumpError(jump);
       const [reading] = await tx
         .insert(odometerReadings)
         .values({
@@ -679,6 +750,112 @@ export class OdometerRepository {
           : "Manual reading recorded."
       });
       return { reading, created: true };
+    });
+  }
+
+  /**
+   * Marks a reading as wrong or restores it, and checks the set-aside readings again in the same
+   * transaction (M12h, ADR-032). The reading itself never changes and is never deleted. A restored
+   * reading is accepted when it fits the accepted ones, and set aside for review otherwise.
+   */
+  async review(input: {
+    ownerId: string;
+    vehicleId: string;
+    readingId: string;
+    action: "reject" | "restore";
+    now?: Date;
+  }): Promise<OdometerReviewResult | null> {
+    const now = input.now ?? new Date();
+    const reject = input.action === "reject";
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('mboard.owner_id', ${input.ownerId}, true)`);
+      await lockOdometer(tx, input);
+      const [vehicle] = await tx
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(
+          and(
+            eq(vehicles.ownerId, input.ownerId),
+            eq(vehicles.id, input.vehicleId),
+            isNull(vehicles.archivedAt)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!vehicle) return null;
+      const ofVehicle = and(
+        eq(odometerReadings.ownerId, input.ownerId),
+        eq(odometerReadings.vehicleId, input.vehicleId)
+      );
+      const [current] = await tx
+        .select()
+        .from(odometerReadings)
+        .where(and(ofVehicle, eq(odometerReadings.id, input.readingId)))
+        .limit(1);
+      if (!current) return null;
+      // Done already, for example in another tab.
+      if ((current.reviewStatus === "rejected") === reject)
+        return { reading: current, acceptedCount: 0 };
+
+      const neighbours = await acceptedNeighbours(tx, {
+        ...input,
+        measuredAt: current.measuredAt
+      });
+      const [reading] = await tx
+        .update(odometerReadings)
+        .set(
+          reject
+            ? { reviewStatus: "rejected", rejectedAt: now, rejectedByUserId: input.ownerId }
+            : {
+                reviewStatus: fitsChronology(current.km, neighbours) ? "accepted" : "needs_review",
+                rejectedAt: null,
+                rejectedByUserId: null
+              }
+        )
+        .where(and(ofVehicle, eq(odometerReadings.id, input.readingId)))
+        .returning();
+      if (!reading) throw new Error("The odometer review did not return a row.");
+
+      const others = await tx
+        .select()
+        .from(odometerReadings)
+        .where(
+          and(
+            ofVehicle,
+            ne(odometerReadings.reviewStatus, "rejected"),
+            ne(odometerReadings.id, input.readingId)
+          )
+        )
+        .orderBy(asc(odometerReadings.measuredAt), asc(odometerReadings.createdAt));
+      const accepted = others.filter(({ reviewStatus }) => reviewStatus === "accepted");
+      if (reading.reviewStatus === "accepted") accepted.push(reading);
+      const fitting = acceptableAfterCorrection(
+        accepted,
+        others.filter(({ reviewStatus }) => reviewStatus === "needs_review")
+      );
+      if (fitting.length > 0)
+        await tx
+          .update(odometerReadings)
+          .set({ reviewStatus: "accepted" })
+          .where(
+            and(
+              ofVehicle,
+              inArray(
+                odometerReadings.id,
+                fitting.map(({ id }) => id)
+              )
+            )
+          );
+      await tx.insert(auditRecords).values({
+        ownerId: input.ownerId,
+        actorUserId: input.ownerId,
+        vehicleId: input.vehicleId,
+        action: reject ? "odometer.rejected" : "odometer.restored",
+        entityType: "odometer_reading",
+        entityId: reading.id,
+        safeSummary: `${reject ? "Reading marked as wrong" : "Reading restored"}; ${fitting.length} set-aside readings accepted.`
+      });
+      return { reading, acceptedCount: fitting.length };
     });
   }
 

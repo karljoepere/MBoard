@@ -109,7 +109,11 @@ export const serviceEventUpdateSchema = z
     ownershipScope: z.enum(OWNERSHIP_SCOPES),
     occurredOnLatest: calendarDate.nullable(),
     odometerPrecision: precision.nullable(),
-    coverage: z.enum(COVERAGES)
+    coverage: z.enum(COVERAGES),
+    /** Save an odometer far above the last reading (M12h). */
+    confirmJump: z.boolean().optional().default(false),
+    /** Also move the linked expenses that have the event's previous date (M12h). */
+    moveExpenseDates: z.boolean().optional().default(false)
   })
   .strict()
   .refine(dateRangeValid, dateRangeMessage)
@@ -141,7 +145,9 @@ export const serviceEventCreateSchema = z
     odometerPrecision: precision.nullable().optional(),
     coverage: z.enum(COVERAGES).optional(),
     idempotencyKey,
-    expense: eventExpenseSchema.nullable()
+    expense: eventExpenseSchema.nullable(),
+    /** Save an odometer far above the last reading (M12h). */
+    confirmJump: z.boolean().optional().default(false)
   })
   .strict()
   .refine(dateRangeValid, dateRangeMessage)

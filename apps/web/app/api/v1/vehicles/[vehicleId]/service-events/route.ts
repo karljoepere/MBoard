@@ -26,12 +26,11 @@ export async function POST(request: Request, context: Context): Promise<Response
   if (!guard.ok) return guard.response;
   const body = await parseBody(request, serviceEventCreateSchema);
   if (!body.ok) return body.response;
-  const result = await maintenanceService.createEvent(
-    guard.principal,
-    guard.ids.vehicleId,
-    body.data
-  );
-  if (!result.ok) return maintenanceErrorResponse(result.error);
+  const { confirmJump, ...input } = body.data;
+  const result = await maintenanceService.createEvent(guard.principal, guard.ids.vehicleId, input, {
+    reviewJump: !confirmJump
+  });
+  if (!result.ok) return maintenanceErrorResponse(result.error, result.detail);
   return privateJson(
     { data: result.value.record, meta: { duplicate: !result.value.created } },
     { status: result.value.created ? 201 : 200 }

@@ -87,7 +87,8 @@ export function tireSetDraft(set: TireSetRecord): TireSetDraft {
             : "exactly",
     distanceKm:
       before.kind === "exact" || before.kind === "approximate" ? numberText(before.km) : "",
-    notes: set.notes ?? ""
+    notes: set.notes ?? "",
+    updatedAt: set.updatedAt.toISOString()
   };
 }
 
@@ -106,7 +107,8 @@ export function wheelSetDraft(wheels: WheelSetRecord): WheelSetDraft {
     rear: axle(wheels.rear),
     frontSpacer: wheels.frontSpacerMm > 0 ? String(wheels.frontSpacerMm) : "",
     rearSpacer: wheels.rearSpacerMm > 0 ? String(wheels.rearSpacerMm) : "",
-    notes: wheels.notes ?? ""
+    notes: wheels.notes ?? "",
+    updatedAt: wheels.updatedAt.toISOString()
   };
 }
 

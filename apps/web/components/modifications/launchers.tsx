@@ -26,7 +26,7 @@ export function ModificationLauncher({
 }: {
   vehicleId: string;
   today: string;
-  initial?: { id: string; fields: ModificationFields };
+  initial?: { id: string; fields: ModificationFields; updatedAt: string };
   label: string;
   variant?: ButtonVariant;
   size?: "sm" | "default";
@@ -59,12 +59,14 @@ export function MarkRemovedLauncher({
   vehicleId,
   today,
   modificationId,
-  fields
+  fields,
+  updatedAt
 }: {
   vehicleId: string;
   today: string;
   modificationId: string;
   fields: ModificationFields;
+  updatedAt: string;
 }) {
   return (
     <Launcher
@@ -80,6 +82,7 @@ export function MarkRemovedLauncher({
           today={today}
           modificationId={modificationId}
           fields={fields}
+          updatedAt={updatedAt}
           onSaved={(message) => onSaved(message)}
         />
       )}

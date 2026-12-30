@@ -1,4 +1,4 @@
-import { guardRoute, parseBody, privateJson } from "@/lib/server/maintenance-routes";
+import { guardRoute, parseEditBody, privateJson } from "@/lib/server/maintenance-routes";
 import { tireService } from "@/lib/server/services";
 import { tireErrorResponse } from "@/lib/server/tire-routes";
 import { wheelSetUpdateSchema } from "@/lib/server/tire-validation";
@@ -8,13 +8,14 @@ type Context = { params: Promise<{ vehicleId: string; wheelSetId: string }> };
 export async function PATCH(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const body = await parseBody(request, wheelSetUpdateSchema);
+  const body = await parseEditBody(request, wheelSetUpdateSchema);
   if (!body.ok) return body.response;
   const result = await tireService.updateWheelSet(
     guard.principal,
     guard.ids.vehicleId,
     guard.ids.wheelSetId,
-    body.data
+    body.data,
+    body.updatedAt
   );
   if (!result.ok) return tireErrorResponse(result.error, result.detail);
   return privateJson({ data: result.value });

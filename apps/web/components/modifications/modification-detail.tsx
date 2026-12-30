@@ -113,7 +113,7 @@ export function ModificationDetail({
           <ModificationLauncher
             vehicleId={vehicleId}
             today={today}
-            initial={{ id: record.id, fields }}
+            initial={{ id: record.id, fields, updatedAt: record.updatedAt.toISOString() }}
             label="Edit"
             variant="outline"
             size="sm"
@@ -124,6 +124,7 @@ export function ModificationDetail({
               today={today}
               modificationId={record.id}
               fields={fields}
+              updatedAt={record.updatedAt.toISOString()}
             />
           )}
           {view.deletable ? (

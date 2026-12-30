@@ -9,7 +9,7 @@ import {
 } from "@mboard/integrations/testing";
 import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures";
 
-import { accountEmail, openPage, reloadPage, reviewScreenshot, signIn } from "./helpers";
+import { accountEmail, openPage, reloadPage, reviewScreenshot, signIn, layoutOf } from "./helpers";
 
 // Milestone 10b: the Gallery (ADR-023). One synthetic account per project (`e2e-m10b-<project>`,
 // desktop and mobile) owns one vehicle with an empty gallery (see `seedGalleryFixtures`); the tests
@@ -27,7 +27,7 @@ const storageState = join(
 test.use({ storageState });
 
 test.beforeAll(async ({ browser }, testInfo) => {
-  if (testInfo.project.name === "tablet") return;
+  if (layoutOf(testInfo) === "tablet") return;
   const baseURL = testInfo.project.use.baseURL;
   if (!baseURL) throw new Error("The Playwright baseURL is not configured.");
   const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
@@ -38,7 +38,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
 });
 
 test.beforeEach(({}, testInfo) => {
-  test.skip(testInfo.project.name === "tablet", "M10b flows run on desktop and mobile.");
+  test.skip(layoutOf(testInfo) === "tablet", "M10b flows run on desktop and mobile.");
 });
 
 function dialog(page: Page, name: string): Locator {
@@ -155,7 +155,7 @@ async function checkWidths(
 ) {
   const original = page.viewportSize();
   if (!original) throw new Error("No viewport.");
-  const extra = testInfo.project.name === "desktop" ? 1024 : 320;
+  const extra = layoutOf(testInfo) === "desktop" ? 1024 : 320;
   for (const width of [original.width, extra]) {
     await page.setViewportSize({ width, height: original.height });
     await expectNoHorizontalOverflow(page, `${width}px ${label}`);
@@ -188,7 +188,7 @@ async function settled(page: Page, action: () => Promise<void>) {
 }
 
 function quickActionsTrigger(page: Page, testInfo: TestInfo): Locator {
-  return testInfo.project.name === "mobile"
+  return layoutOf(testInfo) === "mobile"
     ? page.getByRole("button", { name: "Open quick actions" })
     : page.getByRole("button", { name: "Quick actions", exact: true });
 }
@@ -441,7 +441,7 @@ test("the viewer moves through photos, edits the caption, sets the cover and sur
   expect(after.titleX).toBeCloseTo(before.titleX, 0);
   expect(after.titleInPanel).toBeCloseTo(before.titleInPanel, 0);
   expect(after.panelBottom).toBeCloseTo(before.panelBottom, 0);
-  if (testInfo.project.name === "desktop") expect(after.titleY).toBeCloseTo(before.titleY, 0);
+  if (layoutOf(testInfo) === "desktop") expect(after.titleY).toBeCloseTo(before.titleY, 0);
   await page.keyboard.press("ArrowLeft");
   await expect(viewer.getByTestId("viewer-position")).toHaveText("2 of 4");
   await expect(viewer.getByTestId("viewer-date")).toHaveText(/^(Taken|Added) \d{1,2} \w{3} \d{4}$/);
@@ -601,7 +601,7 @@ test("refuses another owner's photos and anonymous requests through the API", as
   page,
   browser
 }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "The API checks run once.");
+  test.skip(layoutOf(testInfo) !== "desktop", "The API checks run once.");
   await gotoGallery(page);
   const origin = new URL(page.url()).origin;
   const vehicles = await page.request.get("/api/v1/vehicles");
@@ -842,7 +842,7 @@ test("the viewer shows the town with a pin and a blurred photo background", asyn
 
   // Desktop checks the backdrop behind the portrait, phones behind the landscape (both are
   // letterboxed in both layouts; each project covers the case the owner named).
-  if (testInfo.project.name === "desktop") {
+  if (layoutOf(testInfo) === "desktop") {
     await expectBackdrop(portrait, "portrait");
     await reviewScreenshot(page, `m10b-viewer-place-${testInfo.project.name}`, {
       fullPage: false
@@ -866,7 +866,7 @@ test("the viewer shows the town with a pin and a blurred photo background", asyn
           title.nextElementSibling === document.querySelector('[data-testid="viewer-position"]')
       )
   ).toBe(true);
-  if (testInfo.project.name !== "desktop") await expectBackdrop(landscape, "landscape");
+  if (layoutOf(testInfo) !== "desktop") await expectBackdrop(landscape, "landscape");
   await reviewScreenshot(page, `m10b-viewer-backdrop-${testInfo.project.name}`, {
     fullPage: false
   });
@@ -883,7 +883,7 @@ test("the viewer shows the town with a pin and a blurred photo background", asyn
   expect(await viewer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   const placeBox = await viewer.getByTestId("viewer-place").boundingBox();
   expect((placeBox?.x ?? 0) + (placeBox?.width ?? 0)).toBeLessThanOrEqual(320);
-  if (testInfo.project.name === "mobile") await expectPhoneViewerFitsContent("320px place line");
+  if (layoutOf(testInfo) === "mobile") await expectPhoneViewerFitsContent("320px place line");
   await reviewScreenshot(page, `m10b-viewer-place-320-${testInfo.project.name}`, {
     fullPage: false
   });
@@ -895,7 +895,7 @@ test("the viewer shows the town with a pin and a blurred photo background", asyn
 test("the phone viewer never scrolls: a tall info panel shrinks the image area instead", async ({
   page
 }, testInfo) => {
-  test.skip(testInfo.project.name !== "mobile", "The phone layout (below md) only.");
+  test.skip(layoutOf(testInfo) !== "mobile", "The phone layout (below md) only.");
   // Two synthetic photos, one with a place and one without, each with a 200-character caption and
   // three albums: the tallest ordinary info panel. Dated 2 and 1 Feb 2026, the newest in the grid.
   await gotoGallery(page);

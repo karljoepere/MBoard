@@ -139,7 +139,8 @@ function rows(view: FuelPageView): RefuelRow[] {
     grade: entry.grade,
     litres: entry.litres,
     totalCents: entry.totalCents,
-    priceMilli: entry.priceMilli
+    priceMilli: entry.priceMilli,
+    updatedAt: entry.updatedAt.toISOString()
   }));
 }
 

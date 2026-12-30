@@ -2,7 +2,7 @@ import "server-only";
 
 import type { ModificationErrorCode } from "@mboard/domain";
 
-import { apiError } from "./api";
+import { RECORD_CHANGED, apiError } from "./api";
 
 const MODIFICATION_ERRORS: Record<ModificationErrorCode, { status: number; message: string }> = {
   not_found: { status: 404, message: "Not found." },
@@ -45,7 +45,8 @@ const MODIFICATION_ERRORS: Record<ModificationErrorCode, { status: number; messa
     status: 409,
     message:
       "This modification has linked expenses or attached files and cannot be deleted. Mark it as removed instead."
-  }
+  },
+  record_changed: RECORD_CHANGED
 };
 
 export function modificationErrorResponse(code: ModificationErrorCode): Response {

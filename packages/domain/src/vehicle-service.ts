@@ -70,7 +70,11 @@ export class VinPolicyError extends Error {
   }
 }
 
-export type VehicleUpdateOptions = { confirmVinCorrection?: boolean };
+export type VehicleUpdateOptions = {
+  confirmVinCorrection?: boolean;
+  /** The `updatedAt` the form was filled from (M12h); another value raises `RecordChangedError`. */
+  expectedUpdatedAt?: Date | undefined;
+};
 
 export function vehicleSelectorLabel(
   vehicle: Pick<VehicleRecord, "id" | "model" | "registrationNumber" | "modelYear">
@@ -97,10 +101,16 @@ export type OdometerRecord = {
   measuredAt: Date;
   provenance: "manual" | "bmw";
   precision: string;
-  reviewStatus: "accepted" | "needs_review";
+  reviewStatus: "accepted" | "needs_review" | "rejected";
   createdByUserId: string;
   createdAt: Date;
+  /** Set exactly while the reading is marked as wrong (M12h). */
+  rejectedAt: Date | null;
+  rejectedByUserId: string | null;
 };
+
+/** The reading after a correction, and how many set-aside readings were accepted with it. */
+export type OdometerReviewResult = { reading: OdometerRecord; acceptedCount: number };
 
 export type OdometerWriteResult = {
   reading: OdometerRecord;
@@ -119,6 +129,8 @@ export interface GarageRepositoryPort {
     options?: VehicleUpdateOptions
   ): Promise<VehicleRecord | null>;
   archive(ownerId: string, vehicleId: string, now?: Date): Promise<boolean>;
+  /** Brings an archived vehicle back (M12h); its BMW links stay disabled. */
+  restore(ownerId: string, vehicleId: string, now?: Date): Promise<boolean>;
   select(ownerId: string, vehicleId: string): Promise<boolean>;
   selected(ownerId: string): Promise<VehicleRecord | null>;
   /**
@@ -129,12 +141,25 @@ export interface GarageRepositoryPort {
 }
 
 export interface OdometerRepositoryPort {
+  /** Throws `OdometerJumpError` before writing when a jump isn't confirmed. */
   addManual(input: {
     ownerId: string;
     vehicleId: string;
     km: number;
     measuredAt: Date;
+    /** The person confirmed that the reading is far above the last one. */
+    confirmJump?: boolean;
   }): Promise<OdometerWriteResult | null>;
+  /**
+   * Marks a reading as wrong, or restores it (M12h). The set-aside readings are checked again in
+   * the same transaction. `null` for a reading or vehicle that isn't the owner's active one.
+   */
+  review(input: {
+    ownerId: string;
+    vehicleId: string;
+    readingId: string;
+    action: "reject" | "restore";
+  }): Promise<OdometerReviewResult | null>;
   history(ownerId: string, vehicleId: string): Promise<OdometerRecord[]>;
   latestApplicable(ownerId: string, vehicleId: string): Promise<OdometerRecord | null>;
 }
@@ -177,15 +202,26 @@ export class VehicleService {
     return this.garage.archive(principal.userId, vehicleId);
   }
 
+  restore(principal: ApplicationPrincipal, vehicleId: string) {
+    return this.garage.restore(principal.userId, vehicleId);
+  }
+
   select(principal: ApplicationPrincipal, vehicleId: string) {
     return this.garage.select(principal.userId, vehicleId);
   }
 
   addManualOdometer(
     principal: ApplicationPrincipal,
-    input: { vehicleId: string; km: number; measuredAt: Date }
+    input: { vehicleId: string; km: number; measuredAt: Date; confirmJump?: boolean }
   ) {
     return this.odometer.addManual({ ownerId: principal.userId, ...input });
+  }
+
+  reviewOdometer(
+    principal: ApplicationPrincipal,
+    input: { vehicleId: string; readingId: string; action: "reject" | "restore" }
+  ) {
+    return this.odometer.review({ ownerId: principal.userId, ...input });
   }
 
   odometerHistory(principal: ApplicationPrincipal, vehicleId: string) {

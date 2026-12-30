@@ -7,7 +7,8 @@ import {
   expenseCountLabel,
   formatApproximateEuro,
   formatEuroCents,
-  ownershipShareLine
+  ownershipShareLine,
+  unknownAmountsLine
 } from "@/lib/expense-presentation";
 import { formatCalendarDate } from "@/lib/maintenance-presentation";
 
@@ -68,6 +69,7 @@ export function CostOfOwnershipCard({
   ownership: CostOfOwnership;
   acquiredOn: string | null;
 }) {
+  const unknown = unknownAmountsLine(ownership.unknownCount);
   const acquired = acquiredOn === null ? null : formatCalendarDate(acquiredOn);
   return (
     <Card
@@ -92,6 +94,11 @@ export function CostOfOwnershipCard({
         {formatApproximateEuro(ownership.totalCents, ownership.approximate)}
       </p>
       <p className="mt-0.5 text-sm text-muted">Purchase price and everything recorded since</p>
+      {unknown ? (
+        <p className="mt-0.5 text-sm text-muted" data-testid="ownership-unknown">
+          {unknown}
+        </p>
+      ) : null}
       {/* Decorative: the breakdown below carries the values. */}
       <div aria-hidden="true" className="mt-4 flex h-2 gap-0.5" data-testid="ownership-bar">
         {ownership.purchaseCents > 0 ? (

@@ -69,7 +69,7 @@ function AxleBox({
       className="min-w-0 rounded-xl border border-border bg-background/40 p-3"
     >
       <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">{heading}</h3>
-      <dl className="mt-2 grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 text-sm">
+      <dl className="mt-2 grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         <dt className="text-muted">Tires</dt>
         <dd className="min-w-0 break-words">{tiresBoxLine(set, set[axle])}</dd>
         <dt className="text-muted">Wheels</dt>

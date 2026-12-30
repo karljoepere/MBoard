@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 import { loadPageAfterAuthChange } from "@/lib/client/full-page-load";
+import { CONNECTION_FAILED } from "@/lib/client/maintenance-forms";
 import { formatAge } from "@/lib/time-format";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +17,11 @@ type SessionItem = {
 };
 
 type SessionViewState = "loading" | "ready" | "error" | "reauthentication-required";
+
+/** A Better Auth call throws when no answer comes back (M12h); `null` then. */
+async function answered<T>(call: Promise<T>): Promise<T | null> {
+  return call.catch(() => null);
+}
 
 function isSessionNotFresh(error: { code?: string | undefined } | null): boolean {
   return error?.code === "SESSION_NOT_FRESH";
@@ -33,11 +39,16 @@ export function SessionManager() {
   const [now, setNow] = useState(() => new Date());
 
   const requestSessions = useCallback(
-    () => Promise.all([authClient.listSessions(), authClient.getSession()]),
+    () => answered(Promise.all([authClient.listSessions(), authClient.getSession()])),
     []
   );
 
   const applySessions = useCallback((response: Awaited<ReturnType<typeof requestSessions>>) => {
+    if (!response) {
+      setViewState("error");
+      setError(CONNECTION_FAILED);
+      return;
+    }
     const [result, current] = response;
     if (result.error) {
       setViewState(isSessionNotFresh(result.error) ? "reauthentication-required" : "error");
@@ -73,11 +84,11 @@ export function SessionManager() {
     setSigningOut(true);
     setSignOutFailed(false);
     setError(undefined);
-    const result = await authClient.signOut();
-    if (result.error || !result.data?.success) {
+    const result = await answered(authClient.signOut());
+    if (!result || result.error || !result.data?.success) {
       setSigningOut(false);
       setSignOutFailed(true);
-      setError("Sign-out failed. Retry before signing in again.");
+      setError(result ? "Sign-out failed. Retry before signing in again." : CONNECTION_FAILED);
       return;
     }
     loadPageAfterAuthChange("/login");
@@ -87,20 +98,22 @@ export function SessionManager() {
     if (revokingToken) return;
     setRevokingToken(token);
     setActionError(undefined);
-    const revoked = await authClient.revokeSession({ token });
-    if (revoked.error || revoked.data?.status !== true) {
+    const revoked = await answered(authClient.revokeSession({ token }));
+    if (!revoked || revoked.error || revoked.data?.status !== true) {
       setRevokingToken(null);
-      setActionError("The session could not be revoked. It remains in the list.");
+      setActionError(
+        revoked ? "The session could not be revoked. It remains in the list." : CONNECTION_FAILED
+      );
       return;
     }
     if (token === currentToken) {
       loadPageAfterAuthChange("/login");
       return;
     }
-    const refreshed = await authClient.listSessions();
+    const refreshed = await answered(authClient.listSessions());
     setRevokingToken(null);
-    if (refreshed.error) {
-      if (refreshed.error.code === "UNAUTHORIZED") {
+    if (!refreshed || refreshed.error) {
+      if (refreshed?.error?.code === "UNAUTHORIZED") {
         loadPageAfterAuthChange("/login");
         return;
       }

@@ -83,6 +83,15 @@ Dropped on 5 Dec 2026 (ADR-019). Liitrihind.ee prices are user-reported (no fres
 ## Mileage and history
 Odometer observations in UTC; use local period dates. Compute deltas only across valid ordered observations, not subtract lifetime from owner costs. Do not distribute multi-day gaps across days; heatmap unknown vs 0 only when coverage supports zero. Mark approximate period coverage, exclude resets/negative readings until correction. No driving days claim without evidence. Raw telemetry not history by default. History timeline event categories, chronological stable sort; dates approximate distinct from exact. Guest exports omit identity and sensitive attachments unless authorized.
 
+### Odometer readings (Milestone 12h, ADR-032)
+
+- A reading is `accepted`, set aside (`needs_review`) or marked as wrong (`rejected`). Only accepted readings count anywhere: the current odometer, schedules, tire distance, cost per km, reminders, the guest page and suggestions in forms.
+- **Time order:** a reading may not be lower than an accepted one before it, higher than one after it, or differ from one of the same moment; otherwise it is set aside.
+- **Jump:** a value that would become the current one and is more than 5,000 km above the last accepted reading, or more than 1,000 km for each day since it (at least one day), is saved only after a confirmation. Service events and tire changes compare calendar days.
+- **BMW values** can't be confirmed: more than 1,000 km for each day above the last accepted reading is set aside. There is no 5,000 km limit for them.
+- **Marking as wrong or restoring** checks all set-aside readings again, oldest first, in the same transaction. Those that fit in time and stay within the daily limit are accepted. Nothing is deleted.
+- Times are entered and shown in Europe/Tallinn.
+
 ## Mods, track and gallery
 M9 modifications (ADR-021, owner decisions of 6 Dec 2026):
 - One record per part or change: name (1–120), one of nine fixed categories (Exhaust, Suspension, Brakes, Intake and engine, Wheels and hubs, Exterior, Interior, Electronics and coding, Other), optional brand and part number (≤ 80), an http(s) link only (≤ 500; `javascript:` and every other scheme refused), notes (≤ 2000), original part kept (unknown/yes/no) and up to 10 custom fields (label 1–40 and value 1–200, single line, labels unique ignoring case). Wheel sets and spacers stay in Wheels & Tires; hub-level changes are modifications.
@@ -162,3 +171,15 @@ ADR-028; owner decisions of 21 and 26 Dec 2026.
 - No email for archived vehicles, or for users without application access or a verified address.
 - First run: work already due or approaching is reported once; nothing is backdated.
 - Preview: today's own digest to the user's own address, 3 a day, without recording a reminder as sent.
+
+## Expenses with unknown amounts (Milestone 12h, ADR-032)
+
+- The comparison with the same period last year is shown only when both periods have at least one known amount. Nothing recorded, or only unknown amounts, isn't €0.
+- The comparison, Cost per km and Cost of ownership name the unknown amounts they leave out ("1 amount unknown, not included").
+
+## Logging work for another day (Milestone 12h)
+
+- The prefilled kilometres belong to today. Choosing another day clears them unless they were typed.
+- The review lists only the schedules that will really be reset. A schedule that was also done later than the chosen date keeps the later one and is named with that reason.
+- A work item with a schedule needs a description.
+- A new date for a service event offers to move the linked expenses that have the old date.

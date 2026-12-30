@@ -22,6 +22,7 @@ import { runWorkerOnce } from "../../worker/src/index";
 import { auth } from "../lib/auth";
 import { database } from "../lib/server/database";
 import { getServerEnvironment } from "../lib/server/env";
+import { LONG_WORD } from "./long-word";
 
 const environment = getServerEnvironment();
 if (environment.APP_ENV !== "test")
@@ -766,7 +767,10 @@ async function seedTireFixtures() {
   }
 }
 
-const m7Accounts = (["desktop", "mobile"] as const).map((project) => ({
+/** M12h: the fuel, gallery and sign-in specs also run in WebKit, with their own accounts. */
+const WEBKIT_PROJECTS = ["desktop-webkit", "mobile-webkit"] as const;
+
+const m7Accounts = (["desktop", "mobile", ...WEBKIT_PROJECTS] as const).map((project) => ({
   email: `e2e-m7-${project}@example.invalid`
 }));
 
@@ -1006,7 +1010,7 @@ async function seedFactoryFixtures() {
   }
 }
 
-const m10bAccounts = (["desktop", "mobile"] as const).map((project) => ({
+const m10bAccounts = (["desktop", "mobile", ...WEBKIT_PROJECTS] as const).map((project) => ({
   email: `e2e-m10b-${project}@example.invalid`,
   otherEmail: `e2e-m10b-other-${project}@example.invalid`
 }));
@@ -1557,6 +1561,144 @@ async function seedBmwConnectionFixtures() {
   }
 }
 
+/**
+ * M12h (data-accuracy.spec.ts): per project a manual-only car with one reading, a schedule and an
+ * expense, plus a second car; and an owner whose names have no spaces, for the phone layout.
+ */
+async function seedAccuracyFixtures() {
+  const garage = new GarageRepository(database.db);
+  const odometer = new OdometerRepository(database.db);
+  const maintenance = new MaintenanceRepository(database.db);
+  const tires = new TireRepository(database.db);
+  const day = (ago: number) => localCalendarDate(new Date(Date.now() - ago * 86_400_000));
+  const event = {
+    ownershipScope: "owner",
+    occurredOnLatest: null,
+    coverage: "none",
+    source: "app",
+    sourceReference: null,
+    notes: null
+  } as const;
+  for (const project of ["desktop", "mobile"] as const) {
+    const ownerId = await createVerifiedUser(`e2e-m12h-${project}@example.invalid`);
+    const car = await garage.create(ownerId, {
+      ...syntheticVehicle,
+      model: "Synthetic M12h car",
+      acquiredOn: "2025-01-01",
+      acquisitionKm: 74_350
+    });
+    await garage.create(ownerId, { ...syntheticVehicle, model: "Synthetic M12h second car" });
+    await odometer.addManual({
+      ownerId,
+      vehicleId: car.id,
+      km: 84_100,
+      measuredAt: new Date(Date.now() - 40 * 86_400_000)
+    });
+    const schedule = await maintenance.createSchedule(ownerId, car.id, {
+      type: { kind: "catalogue", key: "engine_oil_filter" },
+      intervalKm: 10_000,
+      intervalMonths: null,
+      notes: null,
+      baselineOn: day(100),
+      baselineKm: 80_000
+    });
+    if (!schedule.ok) throw new Error("Synthetic M12h schedule could not be created.");
+    const visit = await maintenance.createEvent(ownerId, car.id, {
+      ...event,
+      occurredOn: day(60),
+      odometerKm: null,
+      odometerPrecision: null,
+      performer: "Synthetic M12h Garage",
+      workItems: [{ description: "Synthetic M12h visit", scheduleId: null, performed: true }],
+      idempotencyKey: randomUUID(),
+      expense: {
+        category: "maintenance",
+        amountCents: 100_000,
+        amountPrecision: "exact",
+        description: "Synthetic M12h invoice"
+      }
+    });
+    if (!visit.ok) throw new Error("Synthetic M12h event could not be created.");
+
+    const longOwnerId = await createVerifiedUser(`e2e-m12h-long-${project}@example.invalid`);
+    const longCar = await garage.create(longOwnerId, {
+      ...syntheticVehicle,
+      model: LONG_WORD,
+      chassis: null,
+      engine: LONG_WORD
+    });
+    await garage.create(longOwnerId, { ...syntheticVehicle, model: `${LONG_WORD}-2` });
+    const longSchedule = await maintenance.createSchedule(longOwnerId, longCar.id, {
+      type: { kind: "new_custom", name: LONG_WORD },
+      intervalKm: null,
+      intervalMonths: 12,
+      notes: LONG_WORD,
+      baselineOn: day(30),
+      baselineKm: null
+    });
+    const longVisit = await maintenance.createEvent(longOwnerId, longCar.id, {
+      ...event,
+      occurredOn: day(10),
+      odometerKm: null,
+      odometerPrecision: null,
+      performer: LONG_WORD,
+      workItems: [{ description: LONG_WORD, scheduleId: null, performed: true }],
+      idempotencyKey: randomUUID(),
+      expense: {
+        category: "maintenance",
+        amountCents: 100_000,
+        amountPrecision: "exact",
+        description: LONG_WORD
+      }
+    });
+    const longItem = await maintenance.createActionItem(longOwnerId, longCar.id, {
+      kind: "task",
+      title: LONG_WORD,
+      status: "open",
+      priority: "high",
+      deadlineOn: null,
+      estimatedCostCents: null,
+      notes: LONG_WORD,
+      resolvedByEventId: null,
+      idempotencyKey: randomUUID()
+    });
+    const wheels = await tires.createWheelSet(longOwnerId, longCar.id, {
+      brand: LONG_WORD,
+      model: LONG_WORD,
+      front: { diameterIn: 19, widthIn: 9, offsetMm: 29 },
+      rear: { diameterIn: 19, widthIn: 10, offsetMm: 40 },
+      frontSpacerMm: 0,
+      rearSpacerMm: 0,
+      notes: LONG_WORD,
+      idempotencyKey: randomUUID()
+    });
+    if (!longSchedule.ok || !longVisit.ok || !longItem.ok || !wheels.ok)
+      throw new Error("Synthetic M12h long names could not be created.");
+    const size = { widthMm: 245, aspectRatio: 35, rimDiameterIn: 19, marking: null };
+    const set = await tires.createTireSet(longOwnerId, longCar.id, {
+      brand: LONG_WORD,
+      model: LONG_WORD,
+      type: "summer",
+      front: size,
+      rear: size,
+      wheelSetId: wheels.value.record.id,
+      distanceBefore: { kind: "new", km: 0 },
+      notes: LONG_WORD,
+      detachWheelsFromOtherSet: false,
+      today: day(0),
+      idempotencyKey: randomUUID(),
+      mount: {
+        date: day(5),
+        km: null,
+        kmPrecision: null,
+        expectedOpenPeriodId: null,
+        confirmChronology: false
+      }
+    });
+    if (!set.ok) throw new Error("Synthetic M12h tire set could not be created.");
+  }
+}
+
 async function main() {
   try {
     for (const account of accounts) {
@@ -1609,11 +1751,12 @@ async function main() {
     for (const project of ["desktop", "mobile"] as const)
       await createVerifiedUser(`e2e-m12b-${project}@example.invalid`);
     // M12b follow-up (sign-in-navigation.spec.ts): signs in and out with a delayed page.
-    for (const project of ["desktop", "mobile"] as const)
+    for (const project of ["desktop", "mobile", ...WEBKIT_PROJECTS] as const)
       await createVerifiedUser(`e2e-m12b-nav-${project}@example.invalid`);
     await seedReminderFixtures();
     await seedBmwConnectionFixtures();
     await seedAccessFixtures();
+    await seedAccuracyFixtures();
     process.stdout.write("Seeded isolated synthetic E2E accounts.\n");
   } finally {
     await database.pool.end();

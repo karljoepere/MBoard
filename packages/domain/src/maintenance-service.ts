@@ -36,6 +36,7 @@ import {
   type ServiceEventRecord
 } from "./maintenance";
 import type { StoredFileRemover } from "./attachments";
+import { odometerJumpOnDay, type OdometerJump } from "./odometer";
 import type {
   ApplicationPrincipal,
   GarageRepositoryPort,
@@ -159,10 +160,21 @@ export type MaintenanceErrorCode =
   /** Previous-owner work never carries expenses (M5c, D1). */
   | "previous_owner_costs"
   /** M7: the expense belongs to a refuel and changes only with it (Fuel page). */
-  | "refuel_owned";
+  | "refuel_owned"
+  /** The record was saved elsewhere since the form was filled (M12h). */
+  | "record_changed"
+  /** The odometer is far above the last reading; confirm to save anyway (M12h). */
+  | "odometer_jump_confirmation_required";
 
 export type MaintenanceResult<T> =
-  { ok: true; value: T } | { ok: false; error: MaintenanceErrorCode };
+  | { ok: true; value: T }
+  | { ok: false; error: MaintenanceErrorCode; detail?: { jump: OdometerJump } };
+
+export type EventUpdateOptions = {
+  expectedUpdatedAt?: Date | undefined;
+  /** Also move the linked expenses that have the event's previous date (M12h). */
+  moveExpenseDates?: boolean | undefined;
+};
 
 export type CreatedResult<T> = { record: T; created: boolean };
 
@@ -198,7 +210,8 @@ export interface MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     scheduleId: string,
-    input: ScheduleUpdateInput
+    input: ScheduleUpdateInput,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<MaintenanceScheduleRecord>>;
   listEvents(ownerId: string, vehicleId: string): Promise<ServiceEventRecord[]>;
   /** The owner's event with this idempotency key in any of their vehicles (read-only). */
@@ -225,7 +238,8 @@ export interface MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     eventId: string,
-    input: ServiceEventFields
+    input: ServiceEventFields,
+    options?: EventUpdateOptions
   ): Promise<MaintenanceResult<ServiceEventRecord>>;
   /**
    * Deletes the event, its work items and (confirmed) linked expenses, removes their attachment
@@ -248,7 +262,8 @@ export interface MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     expenseId: string,
-    input: ExpenseFields
+    input: ExpenseFields,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<ExpenseRecord>>;
   deleteExpense(
     ownerId: string,
@@ -266,7 +281,8 @@ export interface MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     itemId: string,
-    input: ActionItemFields
+    input: ActionItemFields,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<ActionItemRecord>>;
   deleteActionItem(
     ownerId: string,
@@ -401,6 +417,23 @@ export class MaintenanceService {
     return dates.every((date) => date === null || compareCalendarDates(date, today) <= 0);
   }
 
+  /** The question before a service's odometer far above the last reading is saved (M12h). */
+  private async reviewJump(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    input: Pick<ServiceEventFields, "occurredOn" | "occurredOnLatest" | "odometerKm">
+  ): Promise<MaintenanceResult<never> | null> {
+    if (input.odometerKm === null) return null;
+    const jump = odometerJumpOnDay(
+      input.occurredOnLatest ?? input.occurredOn,
+      input.odometerKm,
+      await this.odometer.history(principal.userId, vehicleId)
+    );
+    return jump
+      ? { ok: false, error: "odometer_jump_confirmation_required", detail: { jump } }
+      : null;
+  }
+
   /** Owned vehicle; mutations additionally require it to be active (not archived). */
   private async ownedVehicle(
     principal: ApplicationPrincipal,
@@ -453,11 +486,18 @@ export class MaintenanceService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     scheduleId: string,
-    input: ScheduleUpdateInput
+    input: ScheduleUpdateInput,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<MaintenanceScheduleRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
     if (!this.notInFuture(input.baselineOn)) return futureDate;
-    return this.repository.updateSchedule(principal.userId, vehicleId, scheduleId, input);
+    return this.repository.updateSchedule(
+      principal.userId,
+      vehicleId,
+      scheduleId,
+      input,
+      expectedUpdatedAt
+    );
   }
 
   async events(principal: ApplicationPrincipal, vehicleId: string): Promise<ServiceEventRecord[]> {
@@ -477,12 +517,18 @@ export class MaintenanceService {
   async createEvent(
     principal: ApplicationPrincipal,
     vehicleId: string,
-    input: ServiceEventCreateInput
+    input: ServiceEventCreateInput,
+    /** Ask about an odometer far above the last reading; the history importer doesn't. */
+    options: { reviewJump?: boolean } = {}
   ): Promise<MaintenanceResult<CreatedResult<ServiceEventRecord>>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
     const invalid = eventCreateError(input);
     if (invalid) return { ok: false, error: invalid };
     if (!this.notInFuture(input.occurredOn, input.occurredOnLatest)) return futureDate;
+    if (options.reviewJump) {
+      const jump = await this.reviewJump(principal, vehicleId, input);
+      if (jump) return jump;
+    }
     return this.repository.createEvent(principal.userId, vehicleId, input);
   }
 
@@ -490,13 +536,26 @@ export class MaintenanceService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     eventId: string,
-    input: ServiceEventFields
+    input: ServiceEventFields,
+    options: EventUpdateOptions & { reviewJump?: boolean } = {}
   ): Promise<MaintenanceResult<ServiceEventRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
     const invalid = eventFieldsError(input);
     if (invalid) return { ok: false, error: invalid };
     if (!this.notInFuture(input.occurredOn, input.occurredOnLatest)) return futureDate;
-    return this.repository.updateEvent(principal.userId, vehicleId, eventId, input);
+    if (options.reviewJump) {
+      const existing = await this.repository.findEvent(principal.userId, vehicleId, eventId);
+      if (!existing) return notFound;
+      if (existing.odometerKm !== input.odometerKm) {
+        const jump = await this.reviewJump(principal, vehicleId, input);
+        if (jump) return jump;
+      }
+    }
+    const { expectedUpdatedAt, moveExpenseDates } = options;
+    return this.repository.updateEvent(principal.userId, vehicleId, eventId, input, {
+      expectedUpdatedAt,
+      moveExpenseDates
+    });
   }
 
   async deleteEvent(
@@ -569,13 +628,20 @@ export class MaintenanceService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     expenseId: string,
-    input: ExpenseFields
+    input: ExpenseFields,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<ExpenseRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
     const invalid = expenseFieldsError(input);
     if (invalid) return { ok: false, error: invalid };
     if (!this.notInFuture(input.occurredOn, input.occurredOnLatest)) return futureDate;
-    return this.repository.updateExpense(principal.userId, vehicleId, expenseId, input);
+    return this.repository.updateExpense(
+      principal.userId,
+      vehicleId,
+      expenseId,
+      input,
+      expectedUpdatedAt
+    );
   }
 
   async deleteExpense(
@@ -616,10 +682,17 @@ export class MaintenanceService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     itemId: string,
-    input: ActionItemFields
+    input: ActionItemFields,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<ActionItemRecord>> {
     if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
-    return this.repository.updateActionItem(principal.userId, vehicleId, itemId, input);
+    return this.repository.updateActionItem(
+      principal.userId,
+      vehicleId,
+      itemId,
+      input,
+      expectedUpdatedAt
+    );
   }
 
   async deleteActionItem(

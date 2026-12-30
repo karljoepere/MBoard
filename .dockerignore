@@ -20,4 +20,6 @@ apps/web/e2e
 packages/db/test
 packages/integrations/test
 apps/worker/test
+# They use the test helpers above; `pnpm typecheck` and CI check them outside the image.
+**/*.integration.test.ts
 apps/web/next-env.d.ts
