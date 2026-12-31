@@ -199,9 +199,9 @@ export function parseBmwMqttEnvelope(
 }
 
 /**
- * Closes what `end()` left open. MQTT.js calls back at once when the login wasn't answered yet, with
- * the socket still open, and a second, forced `end()` does nothing while the first one is waiting
- * for a broker that doesn't close its side.
+ * Closes what `end()` left open: a broker that doesn't close its side keeps the first `end()`
+ * waiting, and a second, forced one does nothing meanwhile. Before the login is answered, MQTT.js
+ * closes the socket itself since 5.18; older versions called back with it still open.
  */
 async function closeSocket(socket: MqttClient["stream"]): Promise<void> {
   if (socket.closed) return;

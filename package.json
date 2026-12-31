@@ -40,16 +40,16 @@
     "worker:smoke-local": "node --env-file=.env.local --import tsx scripts/smoke-local-worker.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
-    "@types/node": "24.19.4",
-    "@types/react": "19.3.3",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "dotenv": "18.0.10",
     "drizzle-kit": "0.31.11",
     "eslint": "9.39.5",
-    "eslint-config-next": "16.4.6",
-    "prettier": "3.10.1",
-    "tsx": "4.23.15",
+    "eslint-config-next": "16.5.3",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }
