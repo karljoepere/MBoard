@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { useReturnFocus } from "@/lib/client/return-focus";
 import { cn } from "@/lib/utils";
 
 /** Full-height sheet on phones; centred dialog from the `md` breakpoint (as Record odometer). */
@@ -181,9 +182,11 @@ export function ConfirmDialog({
   onOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { trigger, onCloseAutoFocus } = useReturnFocus(open);
   return (
     <>
       <Button
+        ref={trigger}
         type="button"
         size="sm"
         variant={triggerVariant}
@@ -196,7 +199,12 @@ export function ConfirmDialog({
       >
         {triggerLabel}
       </Button>
-      <ConfirmSheet open={open} onOpenChange={setOpen} {...confirmation} />
+      <ConfirmSheet
+        open={open}
+        onOpenChange={setOpen}
+        onCloseAutoFocus={onCloseAutoFocus}
+        {...confirmation}
+      />
     </>
   );
 }

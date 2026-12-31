@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import {
@@ -18,6 +18,7 @@ import {
   startTwoFactorSetup,
   turnOffTwoFactor
 } from "@/lib/client/two-factor";
+import { useReturnFocus } from "@/lib/client/return-focus";
 import { useHydrated } from "@/lib/client/use-hydrated";
 import { PASSWORD_MAX_LENGTH } from "@/lib/password-rules";
 import {
@@ -108,12 +109,8 @@ export function TwoFactorCard({
 /** A dialog opened from an outline button that gets the focus back when the dialog closes. */
 function useDialog() {
   const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const { trigger, onCloseAutoFocus } = useReturnFocus(open);
   const hydrated = useHydrated();
-  const onCloseAutoFocus = (event: Event) => {
-    event.preventDefault();
-    trigger.current?.focus();
-  };
   return { open, setOpen, trigger, hydrated, onCloseAutoFocus };
 }
 

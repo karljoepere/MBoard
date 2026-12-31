@@ -25,10 +25,11 @@ import {
   type MutationState
 } from "@/components/maintenance/form-dialog";
 import { Launcher } from "@/components/maintenance/launchers";
-import { RowMenu, focusRowMenu } from "@/components/row-menu";
+import { RowMenu, rowMenuButton } from "@/components/row-menu";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
+import { useReturnFocus } from "@/lib/client/return-focus";
 import { cn } from "@/lib/utils";
 
 const hintClassName = "mt-1 block text-xs font-normal text-muted";
@@ -312,6 +313,8 @@ export function OptionCodesCard({
   const [query, setQuery] = useState("");
   const [showTechnical, setShowTechnical] = useState(false);
   const [action, setAction] = useState<RowAction>(null);
+  // Rename and Remove are opened from the menu of a row.
+  const { trigger, onCloseAutoFocus } = useReturnFocus(action !== null);
   const [message, setMessage] = useState("");
   const searching = query.trim() !== "";
   const matching = options.filter((option) => optionMatchesQuery(option, query));
@@ -320,16 +323,11 @@ export function OptionCodesCard({
   const visible = groups.filter((group) => searching || showTechnical || group.group !== TECHNICAL);
 
   const finish = (done: string | null) => {
-    const code = action?.option.code;
     setAction(null);
     if (done) {
       setMessage(done);
       router.refresh();
     }
-    // Focus returns to the row's menu button (or the search field when the row is gone).
-    requestAnimationFrame(() => {
-      if (!code || !focusRowMenu(optionMenuKey(code))) document.getElementById(searchId)?.focus();
-    });
   };
 
   return (
@@ -417,7 +415,10 @@ export function OptionCodesCard({
               <OptionRow
                 key={option.code}
                 option={option}
-                onAction={(kind) => setAction({ kind, option })}
+                onAction={(kind) => {
+                  trigger.current = rowMenuButton(optionMenuKey(option.code));
+                  setAction({ kind, option });
+                }}
               />
             ))}
           </ul>
@@ -448,7 +449,7 @@ export function OptionCodesCard({
         onOpenChange={(open) => (open ? undefined : finish(null))}
         title={action ? `Rename ${action.option.code}` : "Rename"}
         description="The name shown for this option code."
-        onCloseAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         {action?.kind === "rename" ? (
           <RenameForm vehicleId={vehicleId} option={action.option} onDone={finish} />
@@ -461,7 +462,7 @@ export function OptionCodesCard({
         <SheetContent
           role="alertdialog"
           className={cn(formDialogClassName, "max-md:top-auto max-md:rounded-t-3xl")}
-          onCloseAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={onCloseAutoFocus}
         >
           <SheetTitle>Remove option {action?.option.code}?</SheetTitle>
           <SheetDescription asChild>

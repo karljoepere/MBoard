@@ -586,14 +586,140 @@ describe("Overview section selection", () => {
       status("d", "due"),
       status("e", "ok")
     ]);
-    expect(section).toMatchObject({ kind: "schedules", next: { name: "a" } });
+    expect(section).toMatchObject({ kind: "schedules", next: [{ name: "a" }] });
     if (section.kind === "schedules")
       expect(section.attention.map(({ name }) => name)).toEqual(["b", "c"]);
   });
 
-  it("shows an OK schedule as next service without adding OK extras", () => {
-    const section = selectOverviewMaintenance([status("a", "ok"), status("b", "ok")]);
-    expect(section).toMatchObject({ kind: "schedules", next: { name: "a" }, attention: [] });
+  /** A schedule with its real evaluation, on 1 Jan 2026 at 50,000 km. */
+  const withRemaining = (
+    name: string,
+    left: { km?: number; days?: number },
+    used: { km?: number; days?: number } = {}
+  ): ScheduleStatusView => {
+    const level = (remaining: number, soon: number) => (remaining <= soon ? "approaching" : "ok");
+    const share = (remaining: number, done: number) => done / (done + remaining);
+    const distance: DueEvaluation["distance"] =
+      left.km === undefined
+        ? { state: "not_configured" }
+        : {
+            state: "known",
+            level: level(left.km, 1_000),
+            nextDueKm: 50_000 + left.km,
+            remainingKm: left.km,
+            elapsedFraction: share(left.km, used.km ?? 1_000)
+          };
+    const time: DueEvaluation["time"] =
+      left.days === undefined
+        ? { state: "not_configured" }
+        : {
+            state: "known",
+            level: level(left.days, 30),
+            nextDueOn: "2027-01-01",
+            remainingDays: left.days,
+            elapsedFraction: share(left.days, used.days ?? 10)
+          };
+    const known = [distance, time].flatMap((part) => (part.state === "known" ? [part] : []));
+    const raw = Math.max(...known.map((part) => part.elapsedFraction));
+    return {
+      name,
+      schedule: { id: name },
+      evaluation: {
+        status: known.some((part) => part.level === "approaching") ? "approaching" : "ok",
+        partial: false,
+        lastPerformed: null,
+        distance,
+        time,
+        progress: { raw, display: raw }
+      }
+    } as ScheduleStatusView;
+  };
+  /** The names on the card, for schedules in the Maintenance page's own order. */
+  const nextService = (...views: ScheduleStatusView[]) => {
+    const section = selectOverviewMaintenance([...views].sort(compareDueUrgency));
+    if (section.kind !== "schedules") throw new Error("Expected schedules.");
+    return {
+      next: section.next.map(({ name }) => name),
+      attention: section.attention.map(({ name }) => name)
+    };
+  };
+
+  it("all OK: shows the nearest schedule, not the one with the largest used share", () => {
+    const cabinFilter = withRemaining(
+      "Cabin filter",
+      { km: 17_000, days: 370 },
+      { km: 13_000, days: 360 }
+    );
+    const engineOil = withRemaining(
+      "Engine oil",
+      { km: 6_000, days: 250 },
+      { km: 1_000, days: 115 }
+    );
+    expect(compareDueUrgency(cabinFilter, engineOil)).toBeLessThan(0);
+    expect(nextService(cabinFilter, engineOil)).toEqual({ next: ["Engine oil"], attention: [] });
+  });
+
+  it("all OK: shows two schedules when distance and time name different ones", () => {
+    const brakeFluid = withRemaining("Brake fluid", { days: 90 }, { days: 640 });
+    const engineOil = withRemaining("Engine oil", { km: 4_000, days: 200 }, { km: 3_000 });
+    const sparkPlugs = withRemaining("Spark plugs", { km: 30_000 }, { km: 60_000 });
+    // In the page's order: the used shares are 0.88, 0.67 and 0.43.
+    expect(nextService(engineOil, sparkPlugs, brakeFluid)).toEqual({
+      next: ["Brake fluid", "Engine oil"],
+      attention: []
+    });
+    const wornOil = withRemaining("Engine oil", { km: 4_000, days: 200 }, { km: 96_000 });
+    expect(nextService(wornOil, sparkPlugs, brakeFluid).next).toEqual([
+      "Engine oil",
+      "Brake fluid"
+    ]);
+  });
+
+  it("all OK: uses distance alone or time alone when only one is known", () => {
+    expect(
+      nextService(
+        withRemaining("a", { km: 9_000 }, { km: 90_000 }),
+        withRemaining("b", { km: 5_000 })
+      ).next
+    ).toEqual(["b"]);
+    expect(
+      nextService(
+        withRemaining("a", { days: 300 }, { days: 900 }),
+        withRemaining("b", { days: 60 })
+      ).next
+    ).toEqual(["b"]);
+  });
+
+  it("all OK: a tie goes to the larger used share, then to the name", () => {
+    const little = withRemaining("a", { km: 5_000 }, { km: 1_000 });
+    const much = withRemaining("b", { km: 5_000 }, { km: 9_000 });
+    expect(nextService(little, much).next).toEqual(["b"]);
+    const same = withRemaining("c", { km: 5_000 }, { km: 9_000 });
+    expect(nextService(same, much).next).toEqual(["b"]);
+    // The same for days.
+    expect(
+      nextService(
+        withRemaining("a", { days: 60 }, { days: 10 }),
+        withRemaining("b", { days: 60 }, { days: 90 })
+      ).next
+    ).toEqual(["b"]);
+  });
+
+  it("keeps the most urgent schedule and up to two more when any schedule isn't OK", () => {
+    const cabinFilter = withRemaining("Cabin filter", { km: 17_000 }, { km: 90_000 });
+    const engineOil = withRemaining("Engine oil", { km: 6_000 });
+    const approaching = withRemaining("Coolant", { days: 20 });
+    expect(nextService(cabinFilter, engineOil, approaching)).toEqual({
+      next: ["Coolant"],
+      attention: []
+    });
+    // A schedule without a baseline is unknown: today's behaviour, with the first one shown.
+    const unknown = status("Gearbox oil", "unknown");
+    const [first, ...rest] = [cabinFilter, engineOil, approaching, unknown].sort(compareDueUrgency);
+    expect(nextService(cabinFilter, engineOil, approaching, unknown)).toEqual({
+      next: [first?.name],
+      attention: rest.filter((view) => view.evaluation.status !== "ok").map(({ name }) => name)
+    });
   });
 
   it("selects the top three open action items by priority and deadline", () => {

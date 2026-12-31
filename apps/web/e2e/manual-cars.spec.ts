@@ -7,11 +7,11 @@ import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures
 import {
   LONG_FLOW_TIMEOUT,
   accountEmail,
+  goTo,
   layoutOf,
   openPage,
   reviewScreenshot,
-  signIn,
-  waitForInteractive
+  signIn
 } from "./helpers";
 
 // Milestone 12i (ADR-033): a car that sends no BMW data. A new account per project
@@ -68,22 +68,6 @@ async function fillSize(form: Locator) {
   await size.getByLabel("Width (mm)").fill("245");
   await size.getByLabel("Aspect ratio").fill("35");
   await size.getByLabel("Rim (in)").fill("19");
-}
-
-/**
- * Opens a page right after a save. When the refresh after the save is still loading, leaving stops
- * it, Next then loads the old page again, and WebKit gives up the new navigation for it. Only that
- * interruption is tried once more; every other error counts.
- */
-async function goTo(page: Page, url: string): Promise<void> {
-  try {
-    await page.goto(url);
-  } catch (error) {
-    if (!String(error).includes("is interrupted by another navigation")) throw error;
-    await page.waitForLoadState("load");
-    await page.goto(url);
-  }
-  await waitForInteractive(page);
 }
 
 /** The card of one car in My Garage. */

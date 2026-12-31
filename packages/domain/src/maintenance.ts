@@ -865,18 +865,58 @@ export function historyVersion(entries: readonly HistoryEntry[]): string {
 export type OverviewMaintenanceSection =
   | { kind: "none" }
   | { kind: "setup" }
-  | { kind: "schedules"; next: ScheduleStatusView; attention: ScheduleStatusView[] };
+  | {
+      kind: "schedules";
+      /** One schedule, or two of equal weight: the nearest by distance and the nearest by date. */
+      next: [ScheduleStatusView, ...ScheduleStatusView[]];
+      attention: ScheduleStatusView[];
+    };
 
-/** Most urgent active schedule as "next service" plus up to two more non-OK schedules. */
+/** The schedule with the smallest known value; the first of them on a tie. */
+function nearestSchedule(
+  views: readonly ScheduleStatusView[],
+  remaining: (evaluation: DueEvaluation) => number | null
+): ScheduleStatusView | null {
+  let nearest: { view: ScheduleStatusView; value: number } | null = null;
+  for (const view of views) {
+    const value = remaining(view.evaluation);
+    if (value !== null && (nearest === null || value < nearest.value)) nearest = { view, value };
+  }
+  return nearest?.view ?? null;
+}
+
+/**
+ * The Overview's "Next service", from the active schedules in the Maintenance page's order
+ * (`compareDueUrgency`).
+ *
+ * - A schedule that isn't OK: the most urgent one, plus up to two more that aren't OK.
+ * - Every schedule OK (owner decision of 31 Dec 2026): the one with the fewest kilometres left and
+ *   the one with the fewest days left, once when they are the same. Kilometres and days are never
+ *   converted into each other. On a tie the page's order decides: among OK schedules that is the
+ *   larger used share of the interval, then the name.
+ */
 export function selectOverviewMaintenance(
   sortedActive: readonly ScheduleStatusView[]
 ): OverviewMaintenanceSection {
-  const [next, ...rest] = sortedActive;
-  if (!next) return { kind: "setup" };
+  const [first, ...rest] = sortedActive;
+  if (!first) return { kind: "setup" };
+  if (sortedActive.some((view) => view.evaluation.status !== "ok"))
+    return {
+      kind: "schedules",
+      next: [first],
+      attention: rest.filter((view) => view.evaluation.status !== "ok").slice(0, 2)
+    };
+  const byDistance = nearestSchedule(sortedActive, ({ distance }) =>
+    distance.state === "known" ? distance.remainingKm : null
+  );
+  const byDate = nearestSchedule(sortedActive, ({ time }) =>
+    time.state === "known" ? time.remainingDays : null
+  );
+  const [next, second] = sortedActive.filter((view) => view === byDistance || view === byDate);
   return {
     kind: "schedules",
-    next,
-    attention: rest.filter((view) => view.evaluation.status !== "ok").slice(0, 2)
+    next: second ? [next ?? first, second] : [next ?? first],
+    attention: []
   };
 }
 

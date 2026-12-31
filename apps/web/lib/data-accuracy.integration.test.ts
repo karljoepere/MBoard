@@ -306,7 +306,7 @@ describe("a wrong odometer reading (2.8)", () => {
       return {
         odometer: maintenance?.odometer?.km,
         schedule: maintenance?.active[0]?.evaluation.status,
-        next: next?.kind === "schedules" ? next.next.evaluation.status : null,
+        next: next?.kind === "schedules" ? next.next[0].evaluation.status : null,
         costPerKm: expenses?.costPerKm?.kind === "known" ? expenses.costPerKm.centsPerKm : null,
         tireKm: JSON.stringify(wheels?.tireSets[0]?.breakdown.distance)
       };

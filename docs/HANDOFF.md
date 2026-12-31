@@ -29,7 +29,7 @@ See [PROGRESS.md](PROGRESS.md). It has every milestone with its pull request, it
 
 MBoard is a modular monolith with one web process, one long-lived worker, PostgreSQL, and shared TypeScript packages:
 
-- `apps/web`: Next.js 16.4.6 App Router UI, Better Auth 1.7.32, server services, authenticated pages, `/api/auth`, and versioned `/api/v1` routes. UI components are in `apps/web/components`; server boundaries are under `apps/web/lib/server`; Playwright tests are in `apps/web/e2e`.
+- `apps/web`: Next.js 16.5.3 App Router UI, Better Auth 1.7.32, server services, authenticated pages, `/api/auth`, and versioned `/api/v1` routes. UI components are in `apps/web/components`; server boundaries are under `apps/web/lib/server`; Playwright tests are in `apps/web/e2e`.
 - `apps/worker`: sync claiming, retention, token refresh coordination, REST snapshots, MQTT sessions/reconnect, ingestion, and sanitized lifecycle logging. Provider I/O is not worker-only: device authorization start, token polling, PRIMARY mapping and container inspection/creation run server-side in owner-scoped web routes. The browser never calls BMW or opens provider sessions.
 - `packages/domain`: Zod-backed contracts and server-only vehicle/BMW use cases independent of Next.js.
 - `packages/db`: Drizzle ORM 0.45.4 schema, migrations, scoped repositories, RLS context, claims/leases/fencing, CLI commands, and real-PostgreSQL integration tests.
@@ -37,7 +37,7 @@ MBoard is a modular monolith with one web process, one long-lived worker, Postgr
 - `infra`: the Caddy configuration, the backup and operations scripts, restore drills and the smoke tests; `compose.yaml` is the local PostgreSQL and `compose.production.yaml` the production stack ([DEPLOYMENT.md](DEPLOYMENT.md)).
 - `.github/workflows/ci.yml`: frozen install, generated isolated configuration, PostgreSQL, migrations, format, lint, typecheck, unit/integration, production build, E2E against that build, and diff checks.
 
-Direct versions are pinned in tracked manifests and the lockfile. The established core includes Node 24.x (`>=24 <25`), pnpm 12.23.0, React 19.3.1, TypeScript 6.0.3, Tailwind 4.3.5, Zod 4.6.7, PostgreSQL 18.7, node-postgres 8.23.1, MQTT.js 5.16.1, Vitest 5.1.2, and Playwright 1.65.1. Do not silently upgrade or substitute them.
+Direct versions are pinned in tracked manifests and the lockfile. The established core includes Node 24.x (`>=24 <25`), pnpm 12.23.0, React 19.3.1, TypeScript 6.0.3, Tailwind 4.3.5, Zod 4.6.7, PostgreSQL 18.7, node-postgres 8.23.1, MQTT.js 5.18.1, Vitest 5.1.2, and Playwright 1.66.1. Do not silently upgrade or substitute them.
 
 Server services derive `ownerId` from the authenticated principal. Repositories combine explicit owner predicates, composite tenant keys, transaction-local RLS context, and scoped worker privileges. The migration owner is never an application runtime. Database claims, generation leases, token-version compare-and-swap, and connection-first locking coordinate work without Redis.
 

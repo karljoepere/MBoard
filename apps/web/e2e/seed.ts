@@ -1770,6 +1770,11 @@ async function main() {
     // M12i (manual-cars.spec.ts): a new person with an empty garage and no BMW connection.
     for (const project of ["desktop", "mobile", ...WEBKIT_PROJECTS] as const)
       await createVerifiedUser(`e2e-m12i-${project}@example.invalid`);
+    // v0.20.1 (dialog-focus.spec.ts, next-service.spec.ts): the specs add the cars themselves.
+    for (const project of ["desktop", "mobile", ...WEBKIT_PROJECTS] as const)
+      await createVerifiedUser(`e2e-focus-${project}@example.invalid`);
+    for (const project of ["desktop", "mobile"] as const)
+      await createVerifiedUser(`e2e-next-service-${project}@example.invalid`);
     await seedReminderFixtures();
     await seedBmwConnectionFixtures();
     await seedAccessFixtures();

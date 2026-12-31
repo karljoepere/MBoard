@@ -61,7 +61,9 @@ export function OverviewMaintenanceCard({ summary }: { summary: OverviewMaintena
         Next service
       </h2>
       <ul className="mt-2 space-y-3 text-sm">
-        <ScheduleLine view={maintenance.next} emphasis />
+        {maintenance.next.map((view) => (
+          <ScheduleLine key={view.schedule.id} view={view} emphasis />
+        ))}
         {maintenance.attention.map((view) => (
           <ScheduleLine key={view.schedule.id} view={view} />
         ))}
