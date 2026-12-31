@@ -25,7 +25,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
         "Without BMW CarData, record the odometer from time to time: Update on the Overview's odometer card, Record odometer in Quick actions, or My Garage. Schedules, tire distance and Cost per km use the newest reading. Times are Tallinn time."
       ),
       p(
-        "A wrong reading? In My Garage › Odometer history press “Wrong reading”. It stays in the list but isn't used any more, and later readings that didn't fit because of it are checked again. You can restore it."
+        "A wrong reading? In My Garage › Odometer history open the reading's three-dot menu and choose “Mark as wrong”. It stays in the list but isn't used any more, and later readings that didn't fit because of it are checked again. You can restore it."
       ),
       p(
         "Archiving a car hides it from the dashboard and keeps its history. “Restore vehicle” in My Garage brings it back; a BMW connection then needs a new sign-in."

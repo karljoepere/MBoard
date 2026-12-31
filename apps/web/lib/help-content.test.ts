@@ -47,7 +47,7 @@ describe("Settings › Help guides (M12c)", () => {
     expect(text("sign-in-and-two-factor")).toMatch(/withdraws a person's access and gives it back/);
     expect(text("logging-a-service")).toMatch(/Resolved by service event/);
     // M12h: correcting a reading, and what archiving does.
-    expect(text("car-and-odometer")).toMatch(/“Wrong reading”/);
+    expect(text("car-and-odometer")).toMatch(/three-dot menu and choose “Mark as wrong”/);
     expect(text("car-and-odometer")).toMatch(/“Restore vehicle”/);
     // M12i: a car without BMW data, and one wheel set with two tire sets.
     expect(text("refuels")).toMatch(/deleting a refuel keeps the reading/);

@@ -12,9 +12,9 @@ import {
   type FactoryOptionView,
   type ManualFactorySource
 } from "@mboard/domain";
-import { ChevronDown, MoreHorizontal, Search } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { AddOptionListForm } from "@/components/factory/option-list";
@@ -25,6 +25,7 @@ import {
   type MutationState
 } from "@/components/maintenance/form-dialog";
 import { Launcher } from "@/components/maintenance/launchers";
+import { RowMenu, focusRowMenu } from "@/components/row-menu";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
@@ -155,105 +156,11 @@ function AddOptionForm({
 }
 
 // ---------------------------------------------------------------------------------------------
-// Row menu, rename and remove
+// Rename and remove
+
+const optionMenuKey = (code: string) => `option-${code}`;
 
 type RowAction = { kind: "rename" | "remove"; option: FactoryOptionView } | null;
-
-function RowMenu({
-  option,
-  onAction
-}: {
-  option: FactoryOptionView;
-  onAction: (kind: "rename" | "remove") => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
-  const container = useRef<HTMLDivElement>(null);
-  const items = useRef<Array<HTMLButtonElement | null>>([]);
-
-  useEffect(() => {
-    if (!open) return;
-    items.current[0]?.focus();
-    const onPointer = (event: PointerEvent) => {
-      if (!container.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
-  }, [open]);
-
-  const close = (refocus: boolean) => {
-    setOpen(false);
-    if (refocus) triggerRef.current?.focus();
-  };
-
-  return (
-    <div ref={container} className="relative shrink-0">
-      <button
-        ref={triggerRef}
-        type="button"
-        className="grid size-11 place-items-center rounded-xl text-muted hover:bg-white/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={`Actions for option ${option.code}`}
-        data-option-menu={option.code}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((value) => !value)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            setOpen(true);
-          }
-        }}
-      >
-        <MoreHorizontal className="size-4" aria-hidden="true" />
-      </button>
-      {open ? (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label={`Option ${option.code}`}
-          className="absolute right-0 top-full z-20 mt-1 grid min-w-36 gap-0.5 rounded-xl border border-border bg-surface-raised p-1 shadow-lg"
-          onKeyDown={(event) => {
-            const buttons = items.current.filter((item): item is HTMLButtonElement => !!item);
-            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-            if (event.key === "Escape") {
-              event.preventDefault();
-              close(true);
-            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              const step = event.key === "ArrowDown" ? 1 : -1;
-              buttons[(index + step + buttons.length) % buttons.length]?.focus();
-            } else if (event.key === "Tab") {
-              setOpen(false);
-            }
-          }}
-        >
-          {(["rename", "remove"] as const).map((kind, index) => (
-            <button
-              key={kind}
-              ref={(element) => {
-                items.current[index] = element;
-              }}
-              type="button"
-              role="menuitem"
-              className={cn(
-                "flex min-h-11 items-center rounded-lg px-3 text-left text-sm hover:bg-white/[0.06] focus-visible:bg-white/[0.06] focus-visible:outline-none",
-                kind === "remove" && "text-danger"
-              )}
-              onClick={() => {
-                setOpen(false);
-                onAction(kind);
-              }}
-            >
-              {kind === "rename" ? "Rename" : "Remove"}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 function RenameForm({
   vehicleId,
@@ -380,7 +287,15 @@ function OptionRow({
         {option.name ?? <span className="text-muted">Name not known</span>}
         <span className="sr-only">, source {FACTORY_SOURCE_LABELS[option.source]}</span>
       </span>
-      <RowMenu option={option} onAction={onAction} />
+      <RowMenu
+        menuKey={optionMenuKey(option.code)}
+        accessibleName={`Actions for option ${option.code}`}
+        menuLabel={`Option ${option.code}`}
+        items={[
+          { label: "Rename", onSelect: () => onAction("rename") },
+          { label: "Remove", destructive: true, onSelect: () => onAction("remove") }
+        ]}
+      />
     </li>
   );
 }
@@ -413,11 +328,7 @@ export function OptionCodesCard({
     }
     // Focus returns to the row's menu button (or the search field when the row is gone).
     requestAnimationFrame(() => {
-      const trigger = code
-        ? document.querySelector<HTMLButtonElement>(`[data-option-menu="${code}"]`)
-        : null;
-      if (trigger) trigger.focus();
-      else document.getElementById(searchId)?.focus();
+      if (!code || !focusRowMenu(optionMenuKey(code))) document.getElementById(searchId)?.focus();
     });
   };
 

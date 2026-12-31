@@ -86,6 +86,47 @@ async function goTo(page: Page, url: string): Promise<void> {
   await waitForInteractive(page);
 }
 
+/** The card of one car in My Garage. */
+const garageCard = (page: Page, model: string) =>
+  page.getByRole("heading", { name: model, exact: true }).locator("xpath=ancestor::section[1]");
+
+/**
+ * Opens a row's menu with the button as low as it can be pressed, right above the phone's
+ * navigation or the window's edge, and in the middle of the screen. Every corner of the menu must
+ * be visible: not cut off, and not under the navigation.
+ */
+async function expectWholeMenu(page: Page, trigger: Locator) {
+  for (const place of ["low", "middle"] as const) {
+    await trigger.evaluate((element, where) => {
+      const bars = [...document.querySelectorAll("nav")]
+        .filter((nav) => getComputedStyle(nav).position === "fixed")
+        .map((nav) => nav.getBoundingClientRect())
+        .filter(({ height, top }) => height > 0 && top > window.innerHeight / 2);
+      const edge = Math.min(window.innerHeight, ...bars.map(({ top }) => top));
+      const target = where === "low" ? edge - 4 : edge / 2;
+      window.scrollBy({
+        top: element.getBoundingClientRect().bottom - target,
+        behavior: "instant"
+      });
+    }, place);
+    await trigger.click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem")).toBeFocused();
+    const hidden = await menu.evaluate((element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return [
+        [left + 6, top + 6],
+        [right - 6, top + 6],
+        [left + 6, bottom - 6],
+        [right - 6, bottom - 6]
+      ].filter(([x = 0, y = 0]) => !element.contains(document.elementFromPoint(x, y))).length;
+    });
+    expect(hidden, `hidden corners of the menu (${place})`).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
+}
+
 test.describe("a car without BMW data", () => {
   test.use({ storageState });
 
@@ -486,6 +527,140 @@ test.describe("a car without BMW data", () => {
     const reminders = page.getByTestId("reminders-card");
     await expect(reminders.getByRole("switch")).toHaveCount(2);
     await expect(reminders).not.toContainText("BMW");
+  });
+
+  test("a reading is marked as wrong and restored through its row's menu", async ({
+    page
+  }, testInfo) => {
+    test.setTimeout(LONG_FLOW_TIMEOUT);
+    const project = testInfo.project.name;
+    await goTo(page, "/settings/garage");
+    const card = garageCard(page, MODEL);
+    const history = card.getByTestId("odometer-history");
+    const rows = history.getByRole("listitem");
+    const row = rows.filter({ hasText: "190,500 km" });
+    const actions = row.getByRole("button");
+    const menu = page.getByRole("menu");
+    const status = page.locator("#garage-status");
+    await expect(actions).toHaveAccessibleName(
+      /^Actions for 190,500 km, \d{1,2} \w+ \d{4}, \d{2}:\d{2}$/
+    );
+    const size = await actions.boundingBox();
+    expect(Math.min(size?.width ?? 0, size?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    // Nothing in the list says that a reading is wrong before one is.
+    await expect(history).not.toContainText(/wrong|delete/i);
+
+    // With the mouse or a finger. A press outside closes the menu and changes nothing.
+    await actions.click();
+    await expect(page.getByRole("menuitem")).toHaveText(["Mark as wrong"]);
+    await reviewScreenshot(page, `m12i-reading-menu-${project}`, { fullPage: false });
+    await card.getByRole("heading", { name: "Odometer history" }).click();
+    await expect(menu).toHaveCount(0);
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Mark as wrong" }).click();
+    const mark = page.getByRole("alertdialog", { name: "Mark this reading as wrong?" });
+    await mark.getByRole("button", { name: "Cancel" }).click();
+    await expect(mark).toBeHidden();
+    await expect(actions).toBeFocused();
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Mark as wrong" }).click();
+    await mark.getByRole("button", { name: "Mark as wrong" }).click();
+    await expect(mark).toBeHidden({ timeout: MUTATION_TIMEOUT });
+    await expect(status).toContainText("Reading marked as wrong.");
+    await expect(row).toContainText(/Marked as wrong on/);
+    await expect(rows.filter({ hasText: "Marked as wrong" })).toHaveCount(1);
+    await expect(actions).toBeFocused();
+    await reviewScreenshot(page, `m12i-reading-marked-${project}`, { fullPage: false });
+
+    // With the keyboard only: Escape gives the focus back, then the reading is restored.
+    const restore = page.getByRole("alertdialog", { name: "Restore this reading?" });
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Restore" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(actions).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitem", { name: "Restore" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(restore.getByRole("button", { name: "Restore reading" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(restore).toBeHidden({ timeout: MUTATION_TIMEOUT });
+    await expect(status).toContainText("Reading restored.");
+    await expect(row).not.toContainText("Marked as wrong");
+    await expect(actions).toBeFocused();
+    // And marked and restored again, still without the mouse.
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Mark as wrong" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(mark.getByRole("button", { name: "Mark as wrong" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(row).toContainText(/Marked as wrong on/, { timeout: MUTATION_TIMEOUT });
+    await expect(mark).toBeHidden();
+    await expect(actions).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(restore.getByRole("button", { name: "Restore reading" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(row).not.toContainText("Marked as wrong", { timeout: MUTATION_TIMEOUT });
+
+    // The menu is whole in the last row, wherever the row stands.
+    await expectWholeMenu(page, rows.last().getByRole("button"));
+    await atWidth(page, 320, async () => {
+      await expectWholeMenu(page, rows.last().getByRole("button"));
+      await expectWholeMenu(page, rows.first().getByRole("button"));
+      await expectNoOverflow(page, "odometer history at 320 px");
+    });
+  });
+
+  test("the menu of a single reading is whole, and an archived car has none", async ({
+    page
+  }, testInfo) => {
+    await goTo(page, "/settings/garage");
+    const origin = new URL(page.url()).origin;
+    const model = "Synthetic Archive";
+    const created = await page.request.post("/api/v1/vehicles", {
+      headers: { origin },
+      data: {
+        model,
+        registrationNumber: null,
+        vin: null,
+        chassis: null,
+        modelYear: null,
+        engine: null,
+        fuelType: null,
+        preferredFuelGrade: null,
+        fuelTankLiters: null,
+        acquiredOn: null,
+        acquisitionKm: null,
+        acquisitionPriceEurCents: null
+      }
+    });
+    expect(created.status()).toBe(201);
+    const { data: car } = (await created.json()) as { data: { id: string } };
+    const reading = await page.request.post(`/api/v1/vehicles/${car.id}/odometer-readings`, {
+      headers: { origin },
+      data: { km: 1000, measuredAt: `${day(3)}T12:00:00.000Z` }
+    });
+    expect(reading.status()).toBe(201);
+    await goTo(page, "/settings/garage");
+    const history = garageCard(page, model).getByTestId("odometer-history");
+    await expect(history.getByRole("listitem")).toHaveCount(1);
+    await expectWholeMenu(page, history.getByRole("button"));
+    await atWidth(page, 320, async () => {
+      await expectWholeMenu(page, history.getByRole("button"));
+      await expectNoOverflow(page, "one reading at 320 px");
+      await reviewScreenshot(page, `m12i-one-reading-320-${testInfo.project.name}`, {
+        fullPage: false
+      });
+    });
+
+    const archived = await page.request.post(`/api/v1/vehicles/${car.id}/archive`, {
+      headers: { origin }
+    });
+    expect(archived.ok()).toBe(true);
+    await goTo(page, "/settings/garage");
+    await expect(history.getByRole("listitem")).toContainText("1,000 km");
+    await expect(history.getByRole("button")).toHaveCount(0);
   });
 });
 

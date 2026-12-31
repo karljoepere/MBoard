@@ -4,7 +4,7 @@ Last status update: 2026-12-31. **This is the only place for the current status*
 
 - **Released:** `v0.19.0` (M12h). `https://mboard.ee` has been live for the owner since 21 Dec 2026.
 - **Merged:** everything through M12h (PR #30, `3578bba`).
-- **In review:** M12i — Cars without BMW data on `feat/m12i-manual-cars`, with migration `0027` (not applied to `mboard_dev` until it is reviewed). It becomes `v0.20.0`.
+- **In review:** M12i — Cars without BMW data on `feat/m12i-manual-cars`, with migration `0027` (reviewed; the owner applies it to `mboard_dev`). It becomes `v0.20.0`.
 - **Next:** Track Days, then M13 ([ROADMAP.md](ROADMAP.md)).
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
@@ -51,6 +51,13 @@ Last status update: 2026-12-31. **This is the only place for the current status*
 - Verification checkpoint (2026-12-31, no dev server): `pnpm lint` (zero warnings), `pnpm typecheck`, `pnpm build`, Prettier for every file of the repository, `git diff --check` and ShellCheck (without SC2016) clean; `drizzle-kit generate` finds no difference; `pnpm test:unit` 104 files / 1,115 tests on Windows and the same in a Linux container (Node 24) without a network; `pnpm test:integration` 29 files / 424 tests with every upgrade check, now also 0026 → 0027; `pnpm test:e2e` against the production build with the installed Chrome: 250 passed, 12 skipped; the WebKit projects: 41 passed, 5 skipped. On locally built images `production-smoke.sh` 119 checks, `ops-tests.sh` 41, `rollback-smoke.sh` 15 (from the published `v0.19.0` images to this tree and back).
 - **`pnpm audit` reports 5 high advisories**, new since M12h and not from this branch (the lockfile is unchanged): four for `ws` 8.23.0 (fixed in 8.23.4), which comes with MQTT.js and is used only for WebSocket connections, while MBoard connects over plain TLS; one for `js-yaml` (fixed in 4.3.3), used only by ESLint. Left for the owner, because a dependency change needs approval.
 - Data and migration impact: none on `mboard_dev`; `0027` waits for its review. Not verified: Safari on a real iPhone, production.
+
+### Follow-up: the odometer history menu (2026-12-31; "fix: M12i follow-up, odometer history menu")
+
+- Baseline: `51d945e`, approved by the web review with migration `0027`. The owner's finding on `v0.19.0`: "Wrong reading" had no border until the mouse was over it, so the list read as if every reading were wrong.
+- Every reading has a three-dot menu with "Mark as wrong" or "Restore". The menu of the option codes is now one shared component (`components/row-menu.tsx`), and `ConfirmSheet` is the confirmation without its own button. The questions, rules and API are unchanged. No migration, no dependency.
+- The menu opens upwards when there is no room below it or it would lie under the phone's navigation. Proven to fail first: without that, the new browser test finds hidden corners on desktop and phone. Its first version put the button where Playwright moved it away again and proved nothing.
+- Verification checkpoint (no dev server): `pnpm lint` (zero warnings), `pnpm typecheck`, `pnpm build`, Prettier for every file and `git diff --check` clean; `pnpm test:unit` 104 files / 1,115 tests; `pnpm test:integration` 29 files / 424 tests with every upgrade check; `pnpm test:e2e` against the production build with the installed Chrome: 254 passed, 12 skipped; the WebKit projects, with the new menu tests: 45 passed, 5 skipped. Not verified: Safari on a real iPhone, production.
 
 ## Session log — 2026-12-30 / Milestone 12h — Forms, data accuracy and docs (branch `feat/m12h-data-accuracy`)
 
