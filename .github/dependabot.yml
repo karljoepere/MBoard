@@ -3,9 +3,10 @@
 # Security updates are not grouped or scheduled: each comes as its own pull request as soon as
 # there is a fix. They are switched on in the repository's settings (Code security).
 #
-# New major versions are left out here, because they need a decision and often a change in MBoard:
-# another Node or PostgreSQL major version, for example, is a task of its own. Security updates
-# ignore this rule.
+# New major versions of npm packages and container images are left out here, because they need a
+# decision and often a change in MBoard: another Node or PostgreSQL major version, for example, is a
+# task of its own. Security updates ignore this rule. GitHub Actions are not left out: their new
+# major versions are proposed too, and their release notes are read before the merge.
 version: 2
 
 multi-ecosystem-groups:

@@ -2,9 +2,9 @@
 
 Last status update: 2026-12-31. **This is the only place for the current status**; the other documents link here.
 
-- **Released:** `v0.19.0` (M12h). `https://mboard.ee` has been live for the owner since 21 Dec 2026.
-- **Merged:** everything through M12h (PR #30, `3578bba`).
-- **In review:** M12i — Cars without BMW data on `feat/m12i-manual-cars`, with migration `0027` (reviewed; the owner applies it to `mboard_dev`). It becomes `v0.20.0`.
+- **Released:** `v0.20.0` (M12i). `https://mboard.ee` has been live for the owner since 21 Dec 2026.
+- **Merged:** everything through M12i (PR #33, `555f21c`).
+- **In review:** a chore on `chore/v0.20.1`: dependency updates, the focus after a dialog, "Next service". No migration. It becomes `v0.20.1`.
 - **Next:** Track Days, then M13 ([ROADMAP.md](ROADMAP.md)).
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
@@ -36,9 +36,23 @@ Last status update: 2026-12-31. **This is the only place for the current status*
 - [x] 12f BMW reliability and alarms (ADR-030, migration `0024`) — merged through PR #26 (`8801f3a`), tagged `v0.17.0` and live.
 - [x] 12g Sign-in and web security (ADR-031, migration `0025`) — merged through PR #27 (`78e164e`), tagged `v0.18.0` and live.
 - [x] 12h Forms, data accuracy and docs (ADR-032, migration `0026`) — merged through PR #30 (`3578bba`), tagged `v0.19.0`.
-- [ ] 12i Cars without BMW data, the manual onboarding of an invited person (ADR-033, migration `0027`) — in review on `feat/m12i-manual-cars`.
+- [x] 12i Cars without BMW data, the manual onboarding of an invited person (ADR-033, migration `0027`) — merged through PR #33 (`555f21c`), tagged `v0.20.0` and live.
 - [ ] Track Days (separate milestone).
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-31 / Chore after v0.20.0 (branch `chore/v0.20.1`)
+
+- Baseline checkpoint: `main` at `555f21c` (merge of PR #33, M12i, tag `v0.20.0`, live) with a clean tree; created `chore/v0.20.1`. Scope: the owner's prompt of 31 Dec 2026 with four parts: Dependabot's pull requests #28, #29, #31 and #32 together, the focus after a dialog, "Next service", documentation. No migration, no schema or API change.
+- **Updates:** Next.js and its ESLint configuration 16.5.3, MQTT.js 5.18.1, Radix Dialog 1.3.6, Lucide 1.96.0, tailwind-merge 3.7.3, Playwright 1.66.1, Prettier 3.10.3, tsx 4.23.16 and three type packages; `ws` 8.23.4 and `js-yaml` 4.3.3 without an override; seven GitHub Actions. The lockfile starts from the one on `main`, and no package went back to an older version (`minimatch` 11 stays at 11.0.28).
+- **MQTT.js, checked in its code and against the local broker:** the reason of a refused login is still in `error.code` and of a refused subscription in `error.packet.granted`, `reconnectPeriod: 0` still means no reconnect, the keepalive is the same. New: `end()` before the login is answered closes the socket itself, and a malformed packet closes the connection. `stop()` still destroys the socket, for a broker that doesn't close its side.
+- **Focus:** one rule in `apps/web/lib/client/return-focus.ts`. `ConfirmDialog`, "Attach an existing file" and the VIN question lost the focus every time. The maintenance launchers, option codes, the gallery, "Delete permanently", user access and two-factor sign-in came back to their button and lost the focus when the refresh took it away. Change password, "New share link", Quick actions, the odometer dialog and the row menu in My Garage were right.
+- **Next service:** the rule is in `selectOverviewMaintenance`; `next` is a list of one or two schedules now.
+- Proven to fail first: all nine browser tests for the focus failed on the old components, built with the new versions.
+- Corrected on the way: the test for a dialog inside another one closed both with Escape; Radix hands the key over a few milliseconds late, with the same code in 1.3.1 and 1.3.6. Option codes had a focus rule of their own that WebKit missed once; they use the shared one now.
+- **Next.js 16.5, checked on the production build:** the nonce CSP, the proxy, the standalone images and the security headers are as before. Next.js now compresses JSON answers of route handlers itself; a ZIP export is not compressed again.
+- Verification checkpoint (no dev server; the code as pushed): `pnpm lint` (zero warnings), `pnpm typecheck`, `pnpm build`, Prettier for every file of the repository and `git diff --check` clean; `pnpm audit` reports no known vulnerabilities; `drizzle-kit generate` finds no difference; `pnpm test:unit` 104 files / 1,119 tests; `pnpm test:integration` 29 files / 424 tests with every upgrade check; the MQTT and stream tests five times in a row, 38 each; `pnpm test:e2e` against the production build with the installed Chrome: 300 passed, 13 skipped; the WebKit projects: 63 passed, 5 skipped (WebKit for Playwright 1.66.1 in the container of 1.65.1). On locally built images `production-smoke.sh` 119 checks, `ops-tests.sh` 41, `rollback-smoke.sh` 15 (from the published `v0.20.0` images to this tree and back).
+- **One integration run failed before that, not because of the updates:** three of the ten "edits from two tabs" tests accepted the second edit. A new record's version comes from the database's clock and an edit's from the web process's clock. On the PC these are two clocks (Docker's virtual machine and Windows), and when they differ by just the few milliseconds between the two steps, both versions are equal. The repeated run passed. In production both clocks are the server's. Neither the code nor the test was changed; left for the owner.
+- Data and migration impact: none. Not verified: `images.yml` with the new actions (it runs on a tag), the changed CI on GitHub, the BMW stream with MQTT.js 5.18.1 against BMW itself, Safari on a real iPhone, a screen reader, production.
 
 ## Session log — 2026-12-31 / Milestone 12i — Cars without BMW data (branch `feat/m12i-manual-cars`)
 

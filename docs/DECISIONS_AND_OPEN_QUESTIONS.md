@@ -2,7 +2,14 @@
 
 This register complements the detailed specs. Scope decisions in the prose override text baked into mockup images. Do not implement invented figures or features visible only in images.
 
-The current status is in [PROGRESS.md](PROGRESS.md). Decisions since Milestone 12e are recorded in their ADRs only (ADR-029 to ADR-032).
+The current status is in [PROGRESS.md](PROGRESS.md). Decisions since Milestone 12e are recorded in their ADRs only (ADR-029 to ADR-033), except the one for `v0.20.1` below.
+
+## Next service on the Overview (owner decision, 31 Dec 2026, `v0.20.1`)
+
+- **Rule, only when every active schedule is OK:** the card names the schedule with the fewest kilometres left and the one with the fewest days left; one line when they are the same, both with equal emphasis when they differ. A tie goes to the larger used share of the interval, then the name.
+- **Reason:** the card showed the schedule that had used the largest share of its interval. That can be the wrong one: a cabin filter with 17,000 km and 370 days left was shown, although the engine oil had 6,000 km and 250 days left (invented numbers).
+- **Not done:** kilometres and time are never converted into each other; no driving averages and no forecast.
+- **Unchanged:** the card when any schedule isn't OK, and the order of the Maintenance page, the reminders and the guest page.
 
 ## Agreed
 - Personal-first, 5–10 invited accounts initially, one or multiple vehicles per owner. Separate tenants, manual use possible without BMW. Future product/native app possible, no premature microservices or billing.

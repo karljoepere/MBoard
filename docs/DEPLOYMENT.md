@@ -554,10 +554,12 @@ Until the restore the new database is empty; its nightly backup is refused (`emp
 **MBoard (PC and GitHub), about once a month:**
 
 1. Dependabot opens up to three pull requests: npm packages, container images (Node, PostgreSQL, restic, Caddy) and GitHub Actions. Merge each one when its CI is green. If CI is red, leave it open and have it looked at.
+   - **npm:** before the merge, compare the lockfile with the one on `main` and run `pnpm audit` on the branch. An update can take a package that MBoard uses only indirectly back to an older version: in December 2026 one took `minimatch` from 11.0.28 back to 11.0.24, which has a known advisory.
+   - **GitHub Actions:** new major versions are included, so read their release notes first. `images.yml` runs only on a tag; a pull request doesn't test it.
 2. When the Node image changed, `node-version` in `.github/workflows/ci.yml` should name the same version. Dependabot doesn't change that line.
 3. When CI is green on `main`, tag the next patch version and deploy it ("Deploy the next version"). One release for all of them is enough.
 
-A **security update** comes as its own pull request at any time. Merge, release and deploy it in the same way, without waiting for the month's end. New major versions are not proposed (except as security updates); they are a task of their own.
+A **security update** comes as its own pull request at any time. Merge, release and deploy it in the same way, without waiting for the month's end. New major versions of npm packages and container images are not proposed (except as security updates); they are a task of their own. GitHub Actions are the exception: their new major versions come with the monthly pull request.
 
 **The server:** Ubuntu's own **security** updates install themselves, and the server restarts at 04:30 when one needs it (section 3). Not covered: Ubuntu's other updates, and **Docker**, which comes from Docker's own package source. So once a month, during the day:
 
