@@ -245,6 +245,35 @@ export async function syntheticPaddedVehiclePng(): Promise<Uint8Array> {
   return toBytes(await sharp(Buffer.from(svg)).png().toBuffer());
 }
 
+/**
+ * An owner's own car picture (M12i): a generated silhouette with the nose pointing left on a
+ * transparent canvas, a plate with invented text (so a mirrored picture is easy to see), and
+ * synthetic EXIF with a GPS position that processing must remove.
+ */
+export async function syntheticOwnCarPicture(
+  format: "png" | "webp" = "png",
+  colour = "#b8542a"
+): Promise<Uint8Array> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500" viewBox="0 0 900 500">
+  <path d="M100 360 L104 286 Q110 256 150 248 L250 232 L340 150 Q352 140 372 140 L560 140 Q584 140 600 154 L684 232 L770 244 Q800 252 804 290 L804 360 Z" fill="${colour}"/>
+  <path d="M282 232 L352 164 L440 164 L440 232 Z M460 164 L556 164 L632 232 L460 232 Z" fill="#cfd8e3"/>
+  <rect x="112" y="300" width="96" height="30" rx="4" fill="#ffffff"/>
+  <text x="160" y="322" font-family="sans-serif" font-size="22" text-anchor="middle" fill="#111">TEST 1</text>
+  <circle cx="258" cy="360" r="46" fill="#15181d"/>
+  <circle cx="660" cy="360" r="46" fill="#15181d"/>
+</svg>`;
+  const image = sharp(Buffer.from(svg)).withExif({
+    IFD0: { ImageDescription: SYNTHETIC_EXIF_MARKER },
+    IFD3: {
+      GPSLatitudeRef: "N",
+      GPSLatitude: "10/1 20/1 30/1",
+      GPSLongitudeRef: "E",
+      GPSLongitude: "40/1 50/1 0/1"
+    }
+  });
+  return toBytes(await (format === "png" ? image.png() : image.webp()).toBuffer());
+}
+
 /** The synthetic basic values (BMW's names) of the default archive. */
 export const SYNTHETIC_ARCHIVE_BASIC_VALUES: ReadonlyArray<readonly [string, string]> = [
   ["Activation status of the installed SIM card", "ACTIVE"],

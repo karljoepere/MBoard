@@ -21,7 +21,7 @@ export MSYS_NO_PATHCONV=1
 
 cd "$(dirname "$0")/../.."
 readonly VERSION=${MBOARD_SMOKE_VERSION:-local-smoke}
-readonly PREVIOUS=${MBOARD_SMOKE_PREVIOUS:-v0.18.0}
+readonly PREVIOUS=${MBOARD_SMOKE_PREVIOUS:-v0.19.0}
 readonly NEXT=v99.0.0 OLD=v0.0.1
 readonly REGISTRY=ghcr.io/karljoepere/mboard
 failures=0

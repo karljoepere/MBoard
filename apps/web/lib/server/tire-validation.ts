@@ -153,6 +153,8 @@ export const tireSwitchSchema = z
     targetTireSetId: z.uuid(),
     expectedOpenPeriodId: z.uuid().nullable(),
     fittingCost: fittingCost.nullable(),
+    /** A set without wheels goes onto the wheels that are on the car (M12i). */
+    fitOntoCarWheels: z.boolean().optional().default(false),
     idempotencyKey,
     confirmChronology: z.boolean().optional().default(false)
   })

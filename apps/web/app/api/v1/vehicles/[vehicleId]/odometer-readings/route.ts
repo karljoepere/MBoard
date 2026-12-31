@@ -1,10 +1,9 @@
 import { OdometerJumpError } from "@mboard/domain";
 import { z } from "zod";
 import {
-  ODOMETER_JUMP,
   apiError,
-  errorWithDetail,
   invalidRequest,
+  odometerJumpResponse,
   rejectUntrustedMutationOrigin
 } from "@/lib/server/api";
 import { currentPrincipal } from "@/lib/server/session";
@@ -44,13 +43,7 @@ export async function POST(
       { status: result.created ? 201 : 200 }
     );
   } catch (error) {
-    if (error instanceof OdometerJumpError)
-      return errorWithDetail(
-        ODOMETER_JUMP.status,
-        "odometer_jump_confirmation_required",
-        ODOMETER_JUMP.message,
-        { jump: error.jump }
-      );
+    if (error instanceof OdometerJumpError) return odometerJumpResponse(error);
     return invalidRequest(error);
   }
 }

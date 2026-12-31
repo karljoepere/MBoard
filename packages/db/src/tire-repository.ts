@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-o
 import {
   earliestDay,
   periodPlacementError,
+  switchWheels,
   tireSetName,
   type ChangeWheelsInput,
   type ExpenseRecord,
@@ -725,7 +726,13 @@ export class TireRepository implements TireRepositoryPort {
         };
       }
       if (!(await lockVehicleTires(tx, ownerId, vehicleId))) return fail("not_found");
-      if (input.wheelSetId) {
+      // New tires on the wheels that are on the car (M12i): the switch below hands them over.
+      const fitOntoCarWheels =
+        input.mount !== null &&
+        input.detachWheelsFromOtherSet &&
+        input.wheelSetId !== null &&
+        (await this.openPeriodOf(tx, ownerId, vehicleId))?.wheelSetId === input.wheelSetId;
+      if (input.wheelSetId && !fitOntoCarWheels) {
         const blocked = await this.freeWheels(
           tx,
           ownerId,
@@ -738,7 +745,12 @@ export class TireRepository implements TireRepositoryPort {
       }
       const [row] = await tx
         .insert(tireSets)
-        .values({ ownerId, vehicleId, ...tireValues(input), idempotencyKey: input.idempotencyKey })
+        .values({
+          ownerId,
+          vehicleId,
+          ...tireValues(fitOntoCarWheels ? { ...input, wheelSetId: null } : input),
+          idempotencyKey: input.idempotencyKey
+        })
         .returning();
       if (!row) throw new Error("Tire set insert did not return a row.");
       await audit(tx, {
@@ -754,6 +766,7 @@ export class TireRepository implements TireRepositoryPort {
         const switched = await this.performSwitch(tx, ownerId, vehicleId, {
           kind: "switch",
           targetTireSetId: row.id,
+          fitOntoCarWheels,
           fittingCost: null,
           point: input.mount,
           expectedOpenPeriodId: input.mount.expectedOpenPeriodId,
@@ -1103,7 +1116,8 @@ export class TireRepository implements TireRepositoryPort {
   /**
    * One swap in the caller's transaction (the vehicle's tire lock is held): checks that the state
    * the client saw is still current, closes the open period at the swap point and opens a new one.
-   * A switch mounts another set on its current wheels (optionally recording the fitting cost); a
+   * A switch mounts another set on its current wheels (optionally recording the fitting cost), or a
+   * set without wheels on the ones that are on the car, which the set taken off gives up (M12i); a
    * wheel change keeps the set on the car and moves it to other wheels, so its distance continues.
    */
   private async performSwitch(
@@ -1112,7 +1126,12 @@ export class TireRepository implements TireRepositoryPort {
     vehicleId: string,
     input: SwapCore &
       (
-        | { kind: "switch"; targetTireSetId: string; fittingCost: FittingCostInput | null }
+        | {
+            kind: "switch";
+            targetTireSetId: string;
+            fitOntoCarWheels: boolean;
+            fittingCost: FittingCostInput | null;
+          }
         | {
             kind: "change_wheels";
             tireSetId: string;
@@ -1129,13 +1148,17 @@ export class TireRepository implements TireRepositoryPort {
     const target = await this.tireSetIn(tx, ownerId, vehicleId, targetId);
     if (!target) return fail("not_found");
     let wheelSetId: string;
+    const fitted = input.kind === "switch" && input.fitOntoCarWheels;
     if (input.kind === "switch") {
       if (target.archivedAt !== null) return fail("tire_set_archived");
       if (open?.tireSetId === target.id) return fail("already_on_car");
-      if (target.wheelSetId === null) return fail("not_mounted_on_wheels");
-      const wheels = await this.wheelSetIn(tx, ownerId, vehicleId, target.wheelSetId);
+      const chosen = switchWheels(target, open);
+      if (!chosen || (chosen.carWheels && !fitted)) return fail("not_mounted_on_wheels");
+      // The set got wheels of its own since the review.
+      if (fitted && !chosen.carWheels) return fail("stale_tire_state");
+      const wheels = await this.wheelSetIn(tx, ownerId, vehicleId, chosen.wheelSetId);
       if (!wheels || wheels.archivedAt !== null) return fail("invalid_wheel_set");
-      wheelSetId = target.wheelSetId;
+      wheelSetId = chosen.wheelSetId;
     } else {
       if (!open || open.tireSetId !== target.id) return fail("not_on_car");
       if (open.wheelSetId === input.wheelSetId) return fail("same_wheels");
@@ -1177,7 +1200,12 @@ export class TireRepository implements TireRepositoryPort {
         .update(tireUsagePeriods)
         .set({ ...endValues(start), updatedAt: new Date() })
         .where(and(eq(tireUsagePeriods.ownerId, ownerId), eq(tireUsagePeriods.id, open.id)));
-    if (input.kind === "change_wheels")
+    if (fitted) {
+      // Its period is closed, so the set taken off gives up the wheels before the other gets them.
+      const blocked = await this.freeWheels(tx, ownerId, vehicleId, target.id, wheelSetId, true);
+      if (blocked) return blocked;
+    }
+    if (input.kind === "change_wheels" || fitted)
       await tx
         .update(tireSets)
         .set({ wheelSetId, updatedAt: new Date() })
@@ -1236,7 +1264,7 @@ export class TireRepository implements TireRepositoryPort {
       entityId: opened.id,
       safeSummary:
         input.kind === "switch"
-          ? `Owner ${open ? "switched tire sets" : "mounted a tire set (first mount)"}${input.point.km === null ? " with an unknown odometer" : ""}.${approximate(input.point)}`
+          ? `Owner ${open ? "switched tire sets" : "mounted a tire set (first mount)"}${fitted ? " on the same wheels" : ""}${input.point.km === null ? " with an unknown odometer" : ""}.${approximate(input.point)}`
           : `Owner moved the mounted tire set to other wheels.${approximate(input.point)}`
     });
     return {
@@ -1263,6 +1291,7 @@ export class TireRepository implements TireRepositoryPort {
       return this.performSwitch(tx, ownerId, vehicleId, {
         kind: "switch",
         targetTireSetId: input.targetTireSetId,
+        fitOntoCarWheels: input.fitOntoCarWheels ?? false,
         fittingCost: input.fittingCost,
         point: input,
         expectedOpenPeriodId: input.expectedOpenPeriodId,

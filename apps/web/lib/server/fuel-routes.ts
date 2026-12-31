@@ -31,6 +31,12 @@ const FUEL_ERRORS: Record<FuelErrorCode, { status: number; message: string }> = 
     status: 409,
     message: "This request key was already used for a different record."
   },
+  invalid_odometer: { status: 400, message: "Enter the odometer in whole kilometres (0 or more)." },
+  odometer_from_bmw: {
+    status: 409,
+    message:
+      "This car gets its kilometres from BMW now. Clear the odometer field to save the refuel."
+  },
   record_changed: RECORD_CHANGED
 };
 

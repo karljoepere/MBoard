@@ -1,9 +1,19 @@
 import type { ImportPlan } from "@mboard/domain";
 import { describe, expect, it } from "vitest";
 
-import { importAppliedMessage, optionChangeLines, plannedValueText } from "../factory-presentation";
+import {
+  IMPORT_IMAGE_TEXT,
+  importAppliedMessage,
+  optionChangeLines,
+  plannedValueText
+} from "../factory-presentation";
 
 import {
+  checkOptionList,
+  optionCountText,
+  optionListBody,
+  optionsAddedMessage,
+  sendPicture,
   factEditsBody,
   factsDraft,
   sendArchive,
@@ -189,5 +199,89 @@ describe("import preview text", () => {
     expect(plannedValueText({ value: "Long Beach Blue metallic", code: "C16" })).toBe(
       "Long Beach Blue metallic (C16)"
     );
+  });
+});
+
+describe("several option codes (M12i)", () => {
+  const options = [{ code: "0302", name: "Alarm system" }];
+  const checked = (text: string) => {
+    const result = checkOptionList(text, options);
+    if (!result.ok) throw new Error(result.message);
+    return result.value;
+  };
+
+  it("sorts the codes found into listed, known and unnamed ones", () => {
+    expect(checked("302 210 Dynamic Stability 999 0522")).toEqual({
+      listed: [{ code: "0302", name: "Alarm system" }],
+      known: [
+        { code: "0210", name: "Dynamic Stability Control (DSC)" },
+        { code: "0522", name: "Xenon lights" }
+      ],
+      unnamed: ["0999"]
+    });
+  });
+
+  it("says clearly why a text can't be used", () => {
+    const message = (text: string) => {
+      const result = checkOptionList(text, options);
+      return result.ok ? null : result.message;
+    };
+    expect(message("no codes here")).toMatch(/^No option codes found\./);
+    expect(message("x".repeat(20_001))).toMatch(/at most 20,000 characters/);
+    expect(message(Array.from({ length: 101 }, (_, i) => 1000 + i).join(" "))).toMatch(
+      /^At most 100 option codes/
+    );
+  });
+
+  it("needs a name for a code outside the catalogue unless it is left out", () => {
+    const list = checked("210 999 998");
+    expect(optionListBody(list, { "0999": " Own  name " }, new Set(), "owner")).toMatchObject({
+      ok: false,
+      code: "0998"
+    });
+    expect(
+      optionListBody(list, { "0999": " Own  name " }, new Set(["0998"]), "air_report")
+    ).toEqual({
+      ok: true,
+      value: {
+        options: [
+          { code: "0210", name: null },
+          { code: "0999", name: "Own name" }
+        ],
+        source: "air_report"
+      }
+    });
+  });
+
+  it("counts in words that fit", () => {
+    expect(optionCountText(1)).toBe("1 option");
+    expect(optionsAddedMessage(34, 0)).toBe("34 options added.");
+    expect(optionsAddedMessage(2, 1)).toBe("2 options added. 1 option was already there.");
+    expect(optionsAddedMessage(0, 3)).toBe("No options added. 3 options were already there.");
+  });
+});
+
+describe("the car picture upload (M12i)", () => {
+  it("posts the file, and refuses one over 20 MB before sending it", async () => {
+    const urls: string[] = [];
+    const send = async (url: string) => {
+      urls.push(url);
+      return Response.json({ data: { change: "added" } }, { status: 201 });
+    };
+    expect(await sendPicture("v 1", new Blob(["x"]), send)).toEqual({
+      ok: true,
+      data: { change: "added" }
+    });
+    expect(urls).toEqual(["/api/v1/vehicles/v%201/factory-specification/image"]);
+    const large = { size: 20 * 1024 * 1024 + 1 } as Blob;
+    expect(await sendPicture("v 1", large, send)).toMatchObject({
+      ok: false,
+      message: "The picture can be at most 20 MB."
+    });
+    expect(urls).toHaveLength(1);
+  });
+
+  it("says in the import preview that the own picture stays", () => {
+    expect(IMPORT_IMAGE_TEXT.kept_own).toBe("Your own picture is kept.");
   });
 });

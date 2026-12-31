@@ -14,9 +14,11 @@ import {
   SYNTHETIC_PADDED_LAYOUT,
   SYNTHETIC_SVG,
   fakePdfHeader,
+  imageMetadataPresence,
   syntheticExecutable,
   syntheticHeicHeader,
   syntheticJpegWithGps,
+  syntheticOwnCarPicture,
   syntheticPaddedContentBox,
   syntheticPaddedTransparentPng,
   syntheticPaddedVehiclePng,
@@ -183,6 +185,53 @@ describe("PDF and rejected types", () => {
       ok: false,
       error: "empty_file"
     });
+  });
+});
+
+describe("the owner's own car picture (M12i)", () => {
+  const own = (bytes: Uint8Array) =>
+    processor.process(bytes, "Car picture.png", {
+      trimTransparentEdges: true,
+      requireTransparency: true
+    });
+
+  it("accepts PNG and WebP with a transparent background, trimmed and without metadata", async () => {
+    for (const format of ["png", "webp"] as const) {
+      const input = await syntheticOwnCarPicture(format);
+      expect((await imageMetadataPresence(input)).exif).toBe(true);
+      const result = await own(input);
+      if (!result.ok) throw new Error(`Unexpected rejection ${result.error}`);
+      expect(result.value.mediaType).toBe("image/webp");
+      expect(await imageMetadataPresence(result.value.bytes)).toEqual({
+        format: "webp",
+        exif: false,
+        xmp: false,
+        icc: false,
+        iptc: false
+      });
+      const size = await sharp(result.value.bytes).metadata();
+      expect(size.hasAlpha).toBe(true);
+      expect(size.width).toBeLessThan(900);
+      expect(size.height).toBeLessThan(500);
+    }
+  });
+
+  it("refuses a picture without a transparent pixel, with or without an alpha channel", async () => {
+    const translucent = await sharp({
+      create: { width: 40, height: 30, channels: 4, background: { r: 9, g: 9, b: 9, alpha: 0.5 } }
+    })
+      .png()
+      .toBuffer();
+    for (const bytes of [
+      await syntheticPng(80, 60),
+      await syntheticWebp(80, 60),
+      new Uint8Array(translucent)
+    ])
+      expect(await own(bytes)).toEqual({ ok: false, error: "image_not_transparent" });
+  });
+
+  it("asks nothing new of other uploads", async () => {
+    expect((await processor.process(await syntheticPng(80, 60), "a.png")).ok).toBe(true);
   });
 });
 

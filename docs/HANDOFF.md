@@ -6,7 +6,7 @@ How to continue work on MBoard, for a new developer or coding agent. This file d
 
 1. Read [AGENTS.md](../AGENTS.md) (the rules), then the top of [PROGRESS.md](PROGRESS.md) with its newest session log, and the [roadmap](ROADMAP.md).
 2. Check the real state: `git status`, `git log --oneline -5`, `git branch`. Nothing from an earlier chat carries over, and documents can be behind.
-3. Work only on a task the owner has approved. Read what it touches: [UI_SPECIFICATION.md](UI_SPECIFICATION.md), [BUSINESS_LOGIC.md](BUSINESS_LOGIC.md), [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md), [API.md](API.md), [SECURITY.md](SECURITY.md) and the ADRs named there. The sections J to J21 below say where each part of the app lives.
+3. Work only on a task the owner has approved. Read what it touches: [UI_SPECIFICATION.md](UI_SPECIFICATION.md), [BUSINESS_LOGIC.md](BUSINESS_LOGIC.md), [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md), [API.md](API.md), [SECURITY.md](SECURITY.md) and the ADRs named there. The sections J to J22 below say where each part of the app lives.
 4. Set up the PC with [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md). Create a branch from `main` and keep a session log in PROGRESS.md while you work.
 5. Before you finish, run what [TESTING.md](TESTING.md) and the task ask for, and report real results, failures and what stays unverified. Commit, push, merge or deploy only when the owner said so.
 
@@ -280,6 +280,14 @@ The last fix round after the independent review, with the additive migration `00
 Map: `packages/domain/src/odometer.ts` (every odometer rule) and `record-version.ts` (edits from two places); `OdometerRepository.review` and `VehicleRepository.restore` in `packages/db/src/repositories.ts`; `apps/web/components/odometer-form.tsx` with `lib/client/odometer-submission.ts`; `lib/client/maintenance-forms.ts` (`sendJson`, which never throws); `components/error-panel.tsx` with `app/error.tsx` and `app/(dashboard)/error.tsx`; `apps/web/e2e/data-accuracy.spec.ts`.
 
 Four things to keep in mind: a new form that edits a record sends its `updatedAt`, and the repository compares it under the row's lock; a new way to enter an odometer value uses the rules in `odometer.ts`; a query of the odometer takes accepted readings only; and a form sends through `sendJson`, so a dropped connection never leaves its buttons off.
+
+## J22. Milestone 12i — Cars without BMW data
+
+For a person whose car sends no BMW data, with the additive migration `0027_m12i_vehicle_image_source`. ADR-033 has the decisions, and the amendment of ADR-018 the tires that take turns on one wheel set; the "Milestone 12i" sections of [BUSINESS_LOGIC.md](BUSINESS_LOGIC.md), [API.md](API.md) and [TESTING.md](TESTING.md) the rules and tests; [DEPLOYMENT.md](DEPLOYMENT.md) the steps for `v0.20.0`.
+
+Map: `bmwDataState` in `packages/domain/src/overview-service.ts`; `recordManualReading` in `packages/db/src/repositories.ts`, used by `addManual` and by the refuel in `fuel-repository.ts`; `components/odometer-dialog.tsx`; `components/factory/option-list.tsx` and `car-picture.tsx`; `vehicleImageMirrored` in `packages/domain/src/factory.ts`; `switchWheels` in `packages/domain/src/tires.ts`; `apps/web/e2e/manual-cars.spec.ts`.
+
+Three things to keep in mind: nothing locks the vehicle's row `FOR UPDATE` while it holds or waits for the odometer lock; a control that depends on BMW data asks `bmwDataState` on the server; and a new view of the car's picture asks `vehicleImageMirrored`.
 
 ## K. Roadmap
 

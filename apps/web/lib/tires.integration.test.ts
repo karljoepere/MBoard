@@ -1024,6 +1024,261 @@ describe("switching tires", () => {
   });
 });
 
+describe("one wheel set, two tire sets (M12i)", () => {
+  /** Summer tires on the only wheels and on the car since April; winter tires without wheels. */
+  async function oneWheelSet(name: string) {
+    const vehicle = await newVehicle(ownerA, name);
+    const shared = await addWheels(A, vehicle);
+    const summer = await addTires(A, vehicle, { wheelSetId: shared.id });
+    const winter = await addTires(A, vehicle, { type: "winter_friction" });
+    const mounted = await service.switchTires(
+      A,
+      vehicle,
+      switchInput({ targetTireSetId: summer.id, date: "2024-04-10", km: 10_000 })
+    );
+    if (!mounted.ok) throw new Error(mounted.error);
+    return { vehicle, shared, summer, winter, openId: mounted.value.openedPeriod.id };
+  }
+  const wheelsOf = async (vehicle: string) => {
+    const view = await service.view(A, vehicle);
+    return Object.fromEntries(
+      (view?.tireSets ?? []).map(({ set, status }) => [set.id, [status, set.wheelSetId]])
+    );
+  };
+  const auditCount = async (vehicle: string, action: string) =>
+    (
+      await administrative.pool.query(
+        "select 1 from audit_records where vehicle_id = $1 and action = $2",
+        [vehicle, action]
+      )
+    ).rowCount;
+
+  it("swaps back and forth twice on the same wheels, with the cost and every period kept", async () => {
+    const { vehicle, shared, summer, winter, openId } = await oneWheelSet("Synthetic One Wheels");
+    let expectedOpenPeriodId = openId;
+    const seasons = [
+      [winter, summer, "2024-10-20", 14_000],
+      [summer, winter, "2025-04-12", 18_000],
+      [winter, summer, "2025-10-19", 23_000],
+      [summer, winter, "2026-03-30", 25_000]
+    ] as const;
+    for (const [on, off, date, km] of seasons) {
+      const swapped = await service.switchTires(
+        A,
+        vehicle,
+        switchInput({
+          targetTireSetId: on.id,
+          fitOntoCarWheels: true,
+          date,
+          km,
+          expectedOpenPeriodId,
+          fittingCost: {
+            amountCents: 6_000,
+            amountPrecision: "exact",
+            performer: "Synthetic Tyres"
+          }
+        })
+      );
+      if (!swapped.ok) throw new Error(swapped.error);
+      expect(swapped.value.closedPeriodId).toBe(expectedOpenPeriodId);
+      expect(swapped.value.openedPeriod).toMatchObject({
+        tireSetId: on.id,
+        wheelSetId: shared.id,
+        start: { on: date, km },
+        end: null
+      });
+      expect(swapped.value.expense).toMatchObject({ amountCents: 6_000, tireSetId: on.id });
+      expectedOpenPeriodId = swapped.value.openedPeriod.id;
+      expect(await wheelsOf(vehicle)).toEqual({
+        [on.id]: ["on_car", shared.id],
+        [off.id]: ["stored", null]
+      });
+    }
+    const view = await service.view(A, vehicle);
+    const distance = (id: string) =>
+      view?.tireSets.find(({ set }) => set.id === id)?.breakdown.trackedKm;
+    // Summer 10,000–14,000 and 18,000–23,000; winter 14,000–18,000 and 23,000–25,000.
+    expect([distance(summer.id), distance(winter.id)]).toEqual([9_000, 6_000]);
+    expect(await auditCount(vehicle, "tire_set.wheels_released")).toBe(4);
+    const costs = await administrative.pool.query(
+      "select 1 from expenses where vehicle_id = $1 and category = 'wheels_tires'",
+      [vehicle]
+    );
+    expect(costs.rowCount).toBe(4);
+  });
+
+  it("replays without a second change, and mounts nothing the review didn't say", async () => {
+    const { vehicle, shared, summer, winter, openId } = await oneWheelSet("Synthetic One Replay");
+    const input = switchInput({
+      targetTireSetId: winter.id,
+      date: "2025-10-20",
+      km: 14_000,
+      expectedOpenPeriodId: openId
+    });
+    // Without the explicit choice, a set without wheels is refused as before.
+    expect(await service.switchTires(A, vehicle, input)).toEqual({
+      ok: false,
+      error: "not_mounted_on_wheels"
+    });
+    const fit = { ...input, fitOntoCarWheels: true };
+    const first = await service.switchTires(A, vehicle, fit);
+    const replay = await service.switchTires(A, vehicle, fit);
+    if (!first.ok || !replay.ok) throw new Error("The switch and its replay must succeed.");
+    expect([first.value.created, replay.value.created]).toEqual([true, false]);
+    expect(replay.value.openedPeriod.id).toBe(first.value.openedPeriod.id);
+    expect(await wheelsOf(vehicle)).toEqual({
+      [winter.id]: ["on_car", shared.id],
+      [summer.id]: ["stored", null]
+    });
+    expect(await auditCount(vehicle, "tire_set.wheels_released")).toBe(1);
+
+    // The other set got wheels of its own since the review: ask again instead of using them.
+    const spare = await addWheels(A, vehicle);
+    const own = { ...tireSet({ wheelSetId: spare.id }), brand: summer.brand, model: summer.model };
+    expect((await service.updateTireSet(A, vehicle, summer.id, own)).ok).toBe(true);
+    const back = switchInput({
+      targetTireSetId: summer.id,
+      date: "2026-04-12",
+      km: 18_000,
+      expectedOpenPeriodId: first.value.openedPeriod.id
+    });
+    expect(await service.switchTires(A, vehicle, { ...back, fitOntoCarWheels: true })).toEqual({
+      ok: false,
+      error: "stale_tire_state"
+    });
+    // On its own wheels the switch is what it always was: the winter tires keep theirs.
+    expect((await service.switchTires(A, vehicle, back)).ok).toBe(true);
+    expect(await wheelsOf(vehicle)).toEqual({
+      [summer.id]: ["on_car", spare.id],
+      [winter.id]: ["stored", shared.id]
+    });
+  });
+
+  it("lets one of two requests at once win, and one request sent twice counts once", async () => {
+    const { vehicle, shared, summer, winter, openId } = await oneWheelSet("Synthetic One Race");
+    const third = await addTires(A, vehicle, { type: "all_season" });
+    const fit = (targetTireSetId: string) =>
+      switchInput({
+        targetTireSetId,
+        fitOntoCarWheels: true,
+        date: "2025-10-20",
+        km: 14_000,
+        expectedOpenPeriodId: openId
+      });
+    const results = await Promise.all([
+      service.switchTires(A, vehicle, fit(winter.id)),
+      service.switchTires(A, vehicle, fit(third.id))
+    ]);
+    expect(results.filter(({ ok }) => ok)).toHaveLength(1);
+    expect(results.find(({ ok }) => !ok)).toMatchObject({ error: "stale_tire_state" });
+    const holders = Object.values(await wheelsOf(vehicle)).filter(([, id]) => id === shared.id);
+    expect(holders).toEqual([["on_car", shared.id]]);
+
+    const open = await openPeriodId(A, vehicle);
+    const again = { ...fit(summer.id), date: "2026-04-12", km: 18_000, expectedOpenPeriodId: open };
+    const twice = await Promise.all([
+      service.switchTires(A, vehicle, again),
+      service.switchTires(A, vehicle, again)
+    ]);
+    expect(twice.map((result) => result.ok && result.value.created).sort()).toEqual([false, true]);
+    expect(twice.every(({ ok }) => ok)).toBe(true);
+    const periods = await administrative.pool.query(
+      "select 1 from tire_usage_periods where vehicle_id = $1",
+      [vehicle]
+    );
+    expect(periods.rowCount).toBe(3);
+  });
+
+  it("rolls everything back when a later step fails, and keeps the odometer rules", async () => {
+    const { vehicle, shared, summer, winter, openId } = await oneWheelSet("Synthetic One Rollback");
+    const fit = switchInput({
+      targetTireSetId: winter.id,
+      fitOntoCarWheels: true,
+      date: "2025-10-20",
+      km: 14_000,
+      expectedOpenPeriodId: openId
+    });
+    expect(await service.switchTires(A, vehicle, { ...fit, km: 9_000 })).toEqual({
+      ok: false,
+      error: "km_below_open_start"
+    });
+    expect(await service.switchTires(A, vehicle, { ...fit, date: "2024-04-09" })).toEqual({
+      ok: false,
+      error: "date_before_open_start"
+    });
+    // The repository without the service's checks: the expense is refused by the database.
+    await expect(
+      tires.switchTires(ownerA, vehicle, {
+        ...fit,
+        today: "2026-12-31",
+        fittingCost: { amountCents: -1, amountPrecision: "exact", performer: null }
+      })
+    ).rejects.toThrow();
+    expect(await openPeriodId(A, vehicle)).toBe(openId);
+    expect(await wheelsOf(vehicle)).toEqual({
+      [summer.id]: ["on_car", shared.id],
+      [winter.id]: ["stored", null]
+    });
+    expect(await auditCount(vehicle, "tire_set.wheels_released")).toBe(0);
+    // A first mount has no wheels on the car to take.
+    const empty = await newVehicle(ownerA, "Synthetic One Empty");
+    const loose = await addTires(A, empty);
+    expect(
+      await service.switchTires(
+        A,
+        empty,
+        switchInput({ targetTireSetId: loose.id, fitOntoCarWheels: true })
+      )
+    ).toEqual({ ok: false, error: "not_mounted_on_wheels" });
+    // Another owner finds nothing.
+    expect(await service.switchTires(B, vehicle, fit)).toEqual({ ok: false, error: "not_found" });
+  });
+
+  it("adds a new set onto the wheels on the car, only when it is mounted now", async () => {
+    const { vehicle, shared, summer, winter, openId } = await oneWheelSet("Synthetic One Add");
+    const mount = {
+      date: "2025-10-20",
+      km: 14_000,
+      kmPrecision: "exact" as const,
+      expectedOpenPeriodId: openId,
+      confirmChronology: false
+    };
+    const onCarWheels = { wheelSetId: shared.id, detachWheelsFromOtherSet: true };
+    for (const input of [
+      tireSet(onCarWheels),
+      tireSet({ ...onCarWheels, detachWheelsFromOtherSet: false, mount })
+    ])
+      expect(await service.createTireSet(A, vehicle, input)).toMatchObject({
+        ok: false,
+        error: "wheels_on_car",
+        detail: { otherTireSet: { id: summer.id } }
+      });
+    expect(
+      await service.createTireSet(
+        A,
+        vehicle,
+        tireSet({ ...onCarWheels, mount: { ...mount, expectedOpenPeriodId: null } })
+      )
+    ).toEqual({ ok: false, error: "stale_tire_state" });
+
+    const input = tireSet({ ...onCarWheels, mount });
+    const [first, second] = await Promise.all([
+      service.createTireSet(A, vehicle, input),
+      service.createTireSet(A, vehicle, input)
+    ]);
+    if (!first.ok || !second.ok) throw new Error("Both requests must answer with the same set.");
+    expect([first.value.created, second.value.created].sort()).toEqual([false, true]);
+    expect(second.value.record.id).toBe(first.value.record.id);
+    expect(first.value.record.wheelSetId).toBe(shared.id);
+    expect(first.value.mountedPeriodId).toBe(await openPeriodId(A, vehicle));
+    expect(await wheelsOf(vehicle)).toEqual({
+      [first.value.record.id]: ["on_car", shared.id],
+      [summer.id]: ["stored", null],
+      [winter.id]: ["stored", null]
+    });
+  });
+});
+
 describe("expenses linked to tire sets", () => {
   it("accepts only this vehicle's tire set and keeps the previous-owner rules", async () => {
     const set = await addTires(A, vehicleA);

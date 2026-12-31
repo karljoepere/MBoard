@@ -135,6 +135,7 @@ try {
   await verifyMilestone12fUpgrade();
   await verifyMilestone12gUpgrade();
   await verifyMilestone12hUpgrade();
+  await verifyMilestone12iUpgrade();
 } finally {
   await administrativePool.end();
   await rm(baseline, { recursive: true, force: true });
@@ -2551,9 +2552,9 @@ async function verifyMilestone12gUpgrade(): Promise<void> {
 }
 
 /**
- * Milestone 12h upgrade (0025 → current): a review status, two empty columns, one check and one
- * column grant on `odometer_readings`. Every row keeps its values and status, and nothing else in
- * the schema changes.
+ * Milestone 12h upgrade (0025 → 0026; 0027 has its own check): a review status, two empty columns,
+ * one check and one column grant on `odometer_readings`. Every row keeps its values and status,
+ * and nothing else in the schema changes.
  */
 async function verifyMilestone12hUpgrade(): Promise<void> {
   const pool = new Pool({ connectionString: connectionString as string, max: 1 });
@@ -2625,9 +2626,22 @@ async function verifyMilestone12hUpgrade(): Promise<void> {
     const rowsBefore = await snapshot(rowsQuery);
     const structureBefore = await snapshot(structureQuery);
 
+    // Add 0026 to the same history and apply only that.
+    const through0026 = (
+      JSON.parse(await readFile(join(migrations, "meta", "_journal.json"), "utf8")) as {
+        entries: Array<{ idx: number; tag: string; when: number }>;
+      }
+    ).entries.filter(({ idx }) => idx <= 26);
+    for (const { idx, tag } of through0026)
+      if (idx === 26)
+        await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(
+      join(priorHistory, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: through0026 })
+    );
     const current = createDatabase(connectionString as string);
     try {
-      await migrate(current.db, { migrationsFolder: migrations });
+      await migrate(current.db, { migrationsFolder: priorHistory });
     } finally {
       await current.pool.end();
     }
@@ -2674,6 +2688,168 @@ async function verifyMilestone12hUpgrade(): Promise<void> {
     );
     process.stdout.write(
       "Verified guarded 0025 to 0026 upgrade: every reading and status preserved; two empty columns, one check and the web role's column grant added; nothing else changed.\n"
+    );
+  } finally {
+    await pool.end();
+    await rm(priorHistory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Milestone 12i upgrade (0026 → current): one column and one check on `factory_attachments`. Every
+ * row keeps its values, each car picture so far gets the archive as its source, a document gets
+ * none, and nothing else in the schema changes.
+ */
+async function verifyMilestone12iUpgrade(): Promise<void> {
+  const pool = new Pool({ connectionString: connectionString as string, max: 1 });
+  const priorHistory = await mkdtemp(join(tmpdir(), "mboard-0026-migrations-"));
+  try {
+    await pool.query(
+      "drop schema if exists drizzle cascade; drop schema public cascade; create schema public;"
+    );
+    const journal = JSON.parse(
+      await readFile(join(migrations, "meta", "_journal.json"), "utf8")
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 26);
+    await mkdir(join(priorHistory, "meta"));
+    for (const { tag } of journal.entries)
+      await copyFile(join(migrations, `${tag}.sql`), join(priorHistory, `${tag}.sql`));
+    await writeFile(join(priorHistory, "meta", "_journal.json"), JSON.stringify(journal));
+    const prior = createDatabase(connectionString as string);
+    try {
+      await migrate(prior.db, { migrationsFolder: priorHistory });
+    } finally {
+      await prior.pool.end();
+    }
+
+    // Two owners, each with a car picture and a document: the change must reach every owner's rows.
+    const pictures: string[] = [];
+    const documents: string[] = [];
+    for (const number of [1, 2]) {
+      const ownerId = randomUUID();
+      const vehicleId = randomUUID();
+      await pool.query(
+        "insert into users (id, name, email, email_verified, application_access_enabled) values ($1, 'Synthetic 0026 User', $2, true, true)",
+        [ownerId, `upgrade-0026-${number}@example.invalid`]
+      );
+      await pool.query("select set_config('mboard.owner_id', $1, false)", [ownerId]);
+      await pool.query(
+        "insert into vehicles (id, owner_id, model) values ($1, $2, 'Synthetic 0026 Model')",
+        [vehicleId, ownerId]
+      );
+      for (const [role, name, mediaType, kind, ids] of [
+        ["vehicle_image", "BMW vehicle image.webp", "image/webp", "image", pictures],
+        ["document", "Synthetic report.pdf", "application/pdf", "document", documents]
+      ] as const) {
+        const attachmentId = randomUUID();
+        await pool.query(
+          "insert into attachments (id, owner_id, vehicle_id, storage_key, display_name, media_type, kind, byte_size, sha256) values ($1, $2, $3, $4, $5, $6, $7, 4567, $8)",
+          [
+            attachmentId,
+            ownerId,
+            vehicleId,
+            randomUUID(),
+            name,
+            mediaType,
+            kind,
+            (role === "document" ? "d" : "e").repeat(64)
+          ]
+        );
+        await pool.query(
+          "insert into factory_attachments (owner_id, vehicle_id, attachment_id, role) values ($1, $2, $3, $4)",
+          [ownerId, vehicleId, attachmentId, role]
+        );
+        ids.push(attachmentId);
+      }
+    }
+    // As in production, no owner is set while the migration runs.
+    await pool.query("select set_config('mboard.owner_id', '', false)");
+
+    const rowsQuery = `select concat_ws('|',
+         (select string_agg((to_jsonb(f) - 'image_source')::text, ',' order by f.attachment_id) from factory_attachments f),
+         (select string_agg(to_jsonb(a)::text, ',' order by a.id) from attachments a)
+       ) as snapshot`;
+    const structureQuery = `select concat_ws('|',
+         (select string_agg(concat_ws(':', c.relname, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text), ',' order by c.relname)
+            from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'),
+         (select string_agg(concat_ws(':', table_name, column_name, data_type, is_nullable, column_default), ',' order by table_name, ordinal_position)
+            from information_schema.columns where table_schema = 'public' and column_name <> 'image_source'),
+         (select string_agg(concat_ws(':', a.attrelid::regclass, a.attname, a.attacl::text), ',' order by a.attrelid::regclass::text, a.attname)
+            from pg_attribute a join pg_class c on c.oid = a.attrelid
+           where c.relnamespace = 'public'::regnamespace and a.attacl is not null),
+         (select string_agg(concat_ws(':', conrelid::regclass, conname, pg_get_constraintdef(oid)), ',' order by conrelid::regclass::text, conname)
+            from pg_constraint where connamespace = 'public'::regnamespace
+             and conname <> 'factory_attachments_image_source_valid'),
+         (select string_agg(indexdef, ',' order by indexname) from pg_indexes where schemaname = 'public'),
+         (select string_agg(concat_ws(':', tablename, policyname, cmd, roles::text, qual, with_check), ',' order by tablename, policyname)
+            from pg_policies where schemaname = 'public'),
+         (select string_agg(concat_ws(':', p.proname, p.prosecdef, p.proconfig::text, p.proacl::text, md5(p.prosrc)), ',' order by p.proname)
+            from pg_proc p where p.pronamespace = 'public'::regnamespace)
+       ) as snapshot`;
+    const snapshot = async (query: string) => {
+      const result = await pool.query<{ snapshot: string }>(query);
+      if (!result.rows[0]?.snapshot) throw new Error("The upgrade check read nothing.");
+      return result.rows[0].snapshot;
+    };
+    const rowsBefore = await snapshot(rowsQuery);
+    const structureBefore = await snapshot(structureQuery);
+
+    const current = createDatabase(connectionString as string);
+    try {
+      await migrate(current.db, { migrationsFolder: migrations });
+    } finally {
+      await current.pool.end();
+    }
+    if ((await snapshot(rowsQuery)) !== rowsBefore)
+      throw new Error("The picture upgrade did not preserve the existing rows.");
+    if ((await snapshot(structureQuery)) !== structureBefore)
+      throw new Error("The picture upgrade must change nothing but factory_attachments.");
+    const sources = await pool.query<{ attachment_id: string; image_source: string | null }>(
+      "select attachment_id, image_source from factory_attachments"
+    );
+    if (sources.rowCount !== 4) throw new Error("The upgrade check expected four rows.");
+    for (const { attachment_id: id, image_source: source } of sources.rows)
+      if (source !== (pictures.includes(id) ? "cardata_archive" : null))
+        throw new Error("Every picture so far must come from the archive, and no document may.");
+
+    const grants = await pool.query<{ role: string; allowed: string | null }>(
+      `select r.rolname as role,
+              (select string_agg(p, ',' order by p) from unnest(array['DELETE', 'INSERT', 'SELECT', 'UPDATE']) p
+                where has_table_privilege(r.rolname, 'factory_attachments', p)
+                   or (p <> 'DELETE' and has_any_column_privilege(r.rolname, 'factory_attachments', p))) as allowed
+         from pg_roles r
+        where r.rolname in ('mboard_app', 'mboard_test_app', 'mboard_worker', 'mboard_test_worker')`
+    );
+    if (!grants.rows.some(({ role }) => role.endsWith("_app")))
+      throw new Error("The web role is missing in the test database.");
+    for (const { role, allowed } of grants.rows)
+      if (allowed !== (role.endsWith("_app") ? "DELETE,INSERT,SELECT" : null))
+        throw new Error(`Unexpected factory_attachments grant for ${role}.`);
+
+    // Only a car picture has a source, and only one of the two.
+    for (const [ids, source] of [
+      [documents, "owner"],
+      [documents, "cardata_archive"],
+      [pictures, "air_report"]
+    ] as const) {
+      const refused = await pool
+        .query("update factory_attachments set image_source = $2 where attachment_id = $1", [
+          ids[0],
+          source
+        ])
+        .then(
+          () => false,
+          (error: { constraint?: string }) =>
+            error.constraint === "factory_attachments_image_source_valid"
+        );
+      if (!refused) throw new Error(`The database must refuse the picture source ${source}.`);
+    }
+    await pool.query(
+      "update factory_attachments set image_source = 'owner' where attachment_id = $1",
+      [pictures[0]]
+    );
+    process.stdout.write(
+      "Verified guarded 0026 to 0027 upgrade: every row preserved, each picture so far marked as the archive's, one check added; row security, policies, grants and functions unchanged.\n"
     );
   } finally {
     await pool.end();

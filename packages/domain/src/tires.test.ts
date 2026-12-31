@@ -16,6 +16,7 @@ import {
   periodPlacementError,
   periodsOverlap,
   rimDiameterMismatches,
+  switchWheels,
   tireSetDistance,
   tireSetName,
   tireSetStatus,
@@ -138,6 +139,25 @@ describe("names, sizes and specs", () => {
         rear: { diameterIn: null, widthIn: 10, offsetMm: null }
       })
     ).toEqual([]);
+  });
+});
+
+describe("the wheels a switch uses (M12i)", () => {
+  it("keeps a set on its own wheels, whatever is on the car", () => {
+    const own = { wheelSetId: "own" };
+    expect(switchWheels(own, { wheelSetId: "car" })).toEqual({
+      wheelSetId: "own",
+      carWheels: false
+    });
+    expect(switchWheels(own, null)).toEqual({ wheelSetId: "own", carWheels: false });
+  });
+
+  it("puts a set without wheels onto the ones on the car, and nowhere without a car set", () => {
+    expect(switchWheels({ wheelSetId: null }, { wheelSetId: "car" })).toEqual({
+      wheelSetId: "car",
+      carWheels: true
+    });
+    expect(switchWheels({ wheelSetId: null }, null)).toBeNull();
   });
 });
 

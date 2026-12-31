@@ -9,6 +9,7 @@ import {
   type FileStorage,
   type StoredFileRemover
 } from "./attachments";
+import type { VehicleImageSource } from "./factory";
 import type { ApplicationPrincipal } from "./vehicle-service";
 
 export type VehicleDeletionErrorCode =
@@ -35,7 +36,7 @@ export type ArchivedVehicleSummary = {
   vin: string | null;
   archivedAt: Date;
   /** The factory vehicle image, if any (shown through the owner-scoped image route). */
-  imageAttachmentId: string | null;
+  image: { attachmentId: string; source: VehicleImageSource } | null;
   /** Any BMW CarData history; such a vehicle can't be deleted yet. */
   bmwLinked: boolean;
   counts: VehicleDeletionCounts;

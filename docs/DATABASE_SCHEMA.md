@@ -27,7 +27,7 @@ The implemented Milestone 2–3 subset is executable through committed Drizzle m
 | wheel_sets (M6) | vehicle_id, brand/model, per-axle rim diameter/width/offset, per-axle spacers, archived_at; see the Milestone 6 section |
 | tire_sets | vehicle_id, brand/model, type, F/R dimensions, current wheel set, distance before tracking (kind + km), archived_at; acquisition cost via expense (M6 as built below) |
 | tire_usage_periods | vehicle_id, set_id, wheel snapshot, start/end date (exact or month) and km with precision; no overlap, one open period per vehicle (partial unique index), end >= start; transactional switch |
-| refuels (M7) | vehicle_id, station_id, refuelled_at, grade, litres, total cents, expense_id (exactly one fuel expense); see the Milestone 7 section. Odometer, full tank, price and status are not stored (deferred) |
+| refuels (M7) | vehicle_id, station_id, refuelled_at, grade, litres, total cents, expense_id (exactly one fuel expense); see the Milestone 7 section. Odometer, full tank, price and status are not stored (an odometer typed with a refuel is a row of `odometer_readings`, M12i) |
 | fuel_stations (M7) | owner-level chain + location, unique per owner; see the Milestone 7 section |
 | refuel_candidates | Deferred with BMW refuel candidates (ADR-019); not created |
 | modifications (M9) | vehicle_id, name, fixed category, brand, part number, status installed/removed, fitted before ownership, installed/removed date (exact/month) and km (exact/approximate), original_part_kept nullable, http(s) URL, notes, custom_fields JSONB array [{label,value}] ≤ 10; cost only from linked expenses (`expenses.modification_id`); photos and PDFs through `modification_attachments`; see the Milestone 9 section. `replaced_by` and install/remove event links are dropped (ADR-021) |
@@ -294,5 +294,18 @@ Additive; every reading keeps its status. Reviewed on the pushed SHA before the 
 - `delete_archived_vehicle` needs no change: it deletes a vehicle's readings whatever their status. The export has the status and `rejectedAt`.
 
 The guarded upgrade check applies `0000`–`0025`, seeds readings of both statuses, applies `0026` and verifies that rows, policies and all other grants are unchanged.
+
+## Milestone 12i physical additions (migration `0027_m12i_vehicle_image_source`)
+
+Additive. Reviewed on the pushed SHA before the owner applies it to `mboard_dev` (production gets it from `scripts/deploy.sh`, after the deploy's backup). Design: ADR-033.
+
+- `factory_attachments.image_source` (`factory_source`, nullable): where a vehicle image came from. `factory_attachments_image_source_valid` allows a value only for the role `vehicle_image`, and only `cardata_archive` or `owner`.
+- Every existing vehicle image gets `cardata_archive`. New ones always have a value. An empty value on a vehicle image is read as `cardata_archive`: only a version before `0027` writes one, after a rollback.
+- Forced RLS, the owner policy and the grants of the table are unchanged: the web roles may read, add and delete rows but not update them, and the worker roles have nothing.
+- `delete_archived_vehicle` needs no change: it deletes the rows. The export has `imageSource`.
+
+The guarded upgrade check applies `0000`–`0026`, seeds the pictures and documents of two owners, applies `0027` and verifies the values, that nothing else changed, and what the CHECK refuses.
+
+Neither the odometer on a refuel nor fitting tires onto the wheels on the car needed a schema change.
 
 CI also runs `drizzle-kit generate` and fails if `schema.ts` and the migrations differ.

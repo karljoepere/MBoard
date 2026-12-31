@@ -83,23 +83,92 @@ export function MutationStatus({ id, state }: { id: string; state: MutationState
   );
 }
 
+type Confirmation = {
+  title: string;
+  description: ReactNode;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => Promise<{ ok: true } | { ok: false; message: string; code?: string }>;
+  /** Options between the description and the buttons, for example a checkbox. */
+  children?: ReactNode;
+};
+
 /**
- * A confirmation step for edits and deletes. The action runs only after the explicit confirm
- * button; pending and error states stay inside the dialog.
+ * The confirmation on its own, for an action that isn't started by its own button (a row's menu).
+ * The action runs only after the explicit confirm button; pending and error states stay inside.
  */
-export function ConfirmDialog({
-  triggerLabel,
-  triggerAccessibleName,
-  triggerVariant = "outline",
-  triggerClassName,
+export function ConfirmSheet({
+  open,
+  onOpenChange,
   title,
   description,
   confirmLabel,
   destructive = true,
   onConfirm,
+  children,
+  onCloseAutoFocus
+}: Confirmation & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  const [state, setState] = useState<MutationState>({ kind: "idle" });
+  const pending = state.kind === "pending";
+  const close = () => {
+    setState({ kind: "idle" });
+    onOpenChange(false);
+  };
+  return (
+    <Sheet open={open} onOpenChange={(next) => (pending || next ? undefined : close())}>
+      <SheetContent
+        role="alertdialog"
+        className={cn(formDialogClassName, "max-md:top-auto max-md:rounded-t-3xl")}
+        {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
+      >
+        <SheetTitle>{title}</SheetTitle>
+        <SheetDescription asChild>
+          <div className="mt-1 space-y-2 text-sm text-muted">{description}</div>
+        </SheetDescription>
+        {children ? <div className="mt-3">{children}</div> : null}
+        <div className="mt-5 space-y-3">
+          <MutationStatus id="confirm-status" state={state} />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              disabled={pending}
+              aria-busy={pending}
+              className={destructive ? "bg-danger-strong hover:bg-danger-strong/85" : undefined}
+              onClick={async () => {
+                setState({ kind: "pending" });
+                const result = await onConfirm();
+                if (!result.ok) {
+                  setState(failedState(result));
+                  return;
+                }
+                close();
+              }}
+            >
+              {pending ? "Working…" : confirmLabel}
+            </Button>
+            <Button type="button" variant="outline" disabled={pending} onClick={close}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** A confirmation step for edits and deletes, with the button that opens it. */
+export function ConfirmDialog({
+  triggerLabel,
+  triggerAccessibleName,
+  triggerVariant = "outline",
+  triggerClassName,
   onOpen,
-  children
-}: {
+  ...confirmation
+}: Confirmation & {
   triggerLabel: string;
   /**
    * A unique accessible name for the trigger when several share the visible label (for example
@@ -108,19 +177,10 @@ export function ConfirmDialog({
   triggerAccessibleName?: string;
   triggerVariant?: "outline" | "ghost" | "subtle" | "default";
   triggerClassName?: string;
-  title: string;
-  description: ReactNode;
-  confirmLabel: string;
-  destructive?: boolean;
-  onConfirm: () => Promise<{ ok: true } | { ok: false; message: string; code?: string }>;
   /** Called each time the dialog opens, for example to reset an option. */
   onOpen?: () => void;
-  /** Options between the description and the buttons, for example a checkbox. */
-  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<MutationState>({ kind: "idle" });
-  const pending = state.kind === "pending";
   return (
     <>
       <Button
@@ -130,56 +190,13 @@ export function ConfirmDialog({
         className={triggerClassName}
         aria-label={triggerAccessibleName}
         onClick={() => {
-          setState({ kind: "idle" });
           onOpen?.();
           setOpen(true);
         }}
       >
         {triggerLabel}
       </Button>
-      <Sheet open={open} onOpenChange={(next) => (pending ? undefined : setOpen(next))}>
-        <SheetContent
-          role="alertdialog"
-          className={cn(formDialogClassName, "max-md:top-auto max-md:rounded-t-3xl")}
-        >
-          <SheetTitle>{title}</SheetTitle>
-          <SheetDescription asChild>
-            <div className="mt-1 space-y-2 text-sm text-muted">{description}</div>
-          </SheetDescription>
-          {children ? <div className="mt-3">{children}</div> : null}
-          <div className="mt-5 space-y-3">
-            <MutationStatus id="confirm-status" state={state} />
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                disabled={pending}
-                aria-busy={pending}
-                className={destructive ? "bg-danger-strong hover:bg-danger-strong/85" : undefined}
-                onClick={async () => {
-                  setState({ kind: "pending" });
-                  const result = await onConfirm();
-                  if (!result.ok) {
-                    setState(failedState(result));
-                    return;
-                  }
-                  setState({ kind: "idle" });
-                  setOpen(false);
-                }}
-              >
-                {pending ? "Working…" : confirmLabel}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() => setOpen(false)}
-              >
-                Cancel
-              </Button>
-            </div>
-          </div>
-        </SheetContent>
-      </Sheet>
+      <ConfirmSheet open={open} onOpenChange={setOpen} {...confirmation} />
     </>
   );
 }

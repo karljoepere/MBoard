@@ -32,7 +32,15 @@ const TYPES: ReadonlyArray<{ type: ReminderType; label: string; explanation: str
  * Settings › Account, "Email reminders" (M12d, ADR-028). A switch saves at once and moves only
  * when the server confirmed it, so a failure leaves it where it was.
  */
-export function RemindersCard({ initial }: { initial: ReminderPreferences }) {
+export function RemindersCard({
+  initial,
+  hasBmwConnection
+}: {
+  initial: ReminderPreferences;
+  /** Without one the BMW switch has nothing to do. Its stored value stays as it is (M12i). */
+  hasBmwConnection: boolean;
+}) {
+  const types = TYPES.filter(({ type }) => type !== "bmw" || hasBmwConnection);
   const [preferences, setPreferences] = useState(initial);
   const [saving, setSaving] = useState<ReminderType | null>(null);
   const [state, setState] = useState<MutationState>({ kind: "idle" });
@@ -83,7 +91,7 @@ export function RemindersCard({ initial }: { initial: ReminderPreferences }) {
       </CardHeader>
       <CardContent>
         <ul className="divide-y divide-border rounded-xl border border-border">
-          {TYPES.map(({ type, label, explanation }) => {
+          {types.map(({ type, label, explanation }) => {
             const on = preferences[type];
             return (
               <li key={type} className="flex items-center gap-3 p-3">

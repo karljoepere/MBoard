@@ -1,4 +1,6 @@
-import { apiError } from "@/lib/server/api";
+import { OdometerJumpError } from "@mboard/domain";
+
+import { apiError, odometerJumpResponse } from "@/lib/server/api";
 import { fuelErrorResponse } from "@/lib/server/fuel-routes";
 import { parseRefuelListQuery, refuelCreateSchema } from "@/lib/server/fuel-validation";
 import { guardRoute, parseBody, privateJson } from "@/lib/server/maintenance-routes";
@@ -30,16 +32,26 @@ export async function GET(request: Request, context: Context): Promise<Response>
 /**
  * Records a refuel and its fuel expense in one transaction. A new chain + location creates the
  * station. A retry with the same idempotency key returns the original refuel (200).
+ *
+ * With `odometerKm` (M12i, only for a car without BMW data) a manual odometer reading at the same
+ * time is saved in that transaction too, and `meta.odometer` says what became of it. A far too high
+ * one is asked about first (`409 odometer_jump_confirmation_required`), and nothing is saved.
  */
 export async function POST(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
   const body = await parseBody(request, refuelCreateSchema);
   if (!body.ok) return body.response;
-  const result = await fuelService.createRefuel(guard.principal, guard.ids.vehicleId, body.data);
-  if (!result.ok) return fuelErrorResponse(result.error);
-  return privateJson(
-    { data: result.value.record, meta: { duplicate: !result.value.created } },
-    { status: result.value.created ? 201 : 200 }
-  );
+  try {
+    const result = await fuelService.createRefuel(guard.principal, guard.ids.vehicleId, body.data);
+    if (!result.ok) return fuelErrorResponse(result.error);
+    const { record, created, odometer } = result.value;
+    return privateJson(
+      { data: record, meta: { duplicate: !created, odometer } },
+      { status: created ? 201 : 200 }
+    );
+  } catch (error) {
+    if (error instanceof OdometerJumpError) return odometerJumpResponse(error);
+    throw error;
+  }
 }

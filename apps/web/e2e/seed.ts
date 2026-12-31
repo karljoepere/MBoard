@@ -777,10 +777,13 @@ const m7Accounts = (["desktop", "mobile", ...WEBKIT_PROJECTS] as const).map((pro
 /**
  * M7 (fuel.spec.ts): one owner per project with a petrol car (selected first, no refuels yet), a
  * diesel car and an electric car, plus one standalone fuel expense on the petrol car that History
- * must keep showing. Every amount and name is synthetic.
+ * must keep showing. The petrol car has a mock BMW connection, so its form has no odometer field
+ * (M12i; manual-cars.spec.ts covers the form of a car without one). Every amount and name is
+ * synthetic.
  */
 async function seedFuelFixtures() {
   const garage = new GarageRepository(database.db);
+  const connections = new BmwConnectionRepository(database.db);
   const maintenance = new MaintenanceRepository(database.db);
   for (const account of m7Accounts) {
     const ownerId = await createVerifiedUser(account.email);
@@ -815,6 +818,8 @@ async function seedFuelFixtures() {
       idempotencyKey: randomUUID()
     });
     if (!expense.ok) throw new Error("Synthetic M7 fuel expense could not be created.");
+    if (!(await connections.createMock(ownerId, petrol.id)))
+      throw new Error("Synthetic M7 mock connection could not be created.");
   }
 }
 
@@ -995,18 +1000,23 @@ const m10aAccounts = (["desktop", "mobile"] as const).map((project) => ({
 /**
  * M10a (factory-specification.spec.ts): one owner per project with an M2 Competition carrying the
  * synthetic archive VIN (`WBSYNTH0000000001`, the VIN of the generated test archive) and no
- * factory data yet; the spec imports the synthetic archive. Every value is synthetic.
+ * factory data yet; the spec imports the synthetic archive. The car had a BMW connection once, so
+ * the import has its button (M12i). Every value is synthetic.
  */
 async function seedFactoryFixtures() {
   const garage = new GarageRepository(database.db);
+  const connections = new BmwConnectionRepository(database.db);
   for (const account of m10aAccounts) {
     const ownerId = await createVerifiedUser(account.email);
-    await garage.create(ownerId, {
+    const car = await garage.create(ownerId, {
       ...syntheticVehicle,
       model: "M2 Competition",
       vin: "WBSYNTH0000000001",
       engine: "S55"
     });
+    const connection = await connections.createMock(ownerId, car.id);
+    if (!connection || !(await connections.disconnect(ownerId, connection.id)))
+      throw new Error("Synthetic M10a connection could not be made and ended.");
   }
 }
 
@@ -1467,9 +1477,11 @@ async function seedPolishFixtures() {
 
 /**
  * M12d (reminders.spec.ts): per project one owner with a car and a task whose deadline is today,
- * so a preview always has one line.
+ * so a preview always has one line. A mock connection, because the BMW switch shows only with one
+ * (M12i).
  */
 async function seedReminderFixtures() {
+  const connections = new BmwConnectionRepository(database.db);
   const garage = new GarageRepository(database.db);
   const maintenance = new MaintenanceRepository(database.db);
   for (const project of ["desktop", "mobile"] as const) {
@@ -1490,6 +1502,8 @@ async function seedReminderFixtures() {
       idempotencyKey: randomUUID()
     });
     if (!item.ok) throw new Error("Synthetic M12d task could not be created.");
+    if (!(await connections.createMock(ownerId, car.id)))
+      throw new Error("Synthetic M12d mock connection could not be created.");
   }
 }
 
@@ -1753,6 +1767,9 @@ async function main() {
     // M12b follow-up (sign-in-navigation.spec.ts): signs in and out with a delayed page.
     for (const project of ["desktop", "mobile", ...WEBKIT_PROJECTS] as const)
       await createVerifiedUser(`e2e-m12b-nav-${project}@example.invalid`);
+    // M12i (manual-cars.spec.ts): a new person with an empty garage and no BMW connection.
+    for (const project of ["desktop", "mobile", ...WEBKIT_PROJECTS] as const)
+      await createVerifiedUser(`e2e-m12i-${project}@example.invalid`);
     await seedReminderFixtures();
     await seedBmwConnectionFixtures();
     await seedAccessFixtures();

@@ -36,6 +36,7 @@ import {
   type RefuelSortKey,
   type StationRanking
 } from "./fuel";
+import { bmwDataState, type OverviewLinkRecord } from "./overview-service";
 import type { ApplicationPrincipal, GarageRepositoryPort, VehicleRecord } from "./vehicle-service";
 
 export type FuelErrorCode =
@@ -55,6 +56,10 @@ export type FuelErrorCode =
   /** Renaming would give the station the chain and location of another station. */
   | "station_exists"
   | "idempotency_conflict"
+  /** The kilometres are not a whole number from 0 to 9,999,999. */
+  | "invalid_odometer"
+  /** An odometer came with a refuel, but the car gets its kilometres from BMW (M12i). */
+  | "odometer_from_bmw"
   /** The record was saved elsewhere since the form was filled (M12h). */
   | "record_changed";
 
@@ -72,7 +77,27 @@ export type RefuelFields = {
   totalCents: number;
 };
 
-export type RefuelCreateInput = RefuelFields & { idempotencyKey: string };
+/** Typed with a refuel of a car without BMW data (M12i, ADR-033). */
+export type RefuelOdometerInput = {
+  km: number;
+  /** Save a reading far above the last one (ADR-032). */
+  confirmJump: boolean;
+};
+
+export type RefuelCreateInput = RefuelFields & {
+  idempotencyKey: string;
+  odometer?: RefuelOdometerInput | null;
+};
+
+/** What became of the reading: new, set aside for review, there already, or marked as wrong. */
+export type RefuelOdometerOutcome = "recorded" | "needs_review" | "duplicate" | "rejected";
+
+export type RefuelCreated<R> = {
+  record: R;
+  created: boolean;
+  /** `null` without an odometer and for a replay, which saves nothing. */
+  odometer: RefuelOdometerOutcome | null;
+};
 
 export type StationRenameInput = { chain: FuelChain; location: string };
 
@@ -85,15 +110,21 @@ export type RefuelWithStation = RefuelRecord & { station: FuelStationRecord };
  * same transaction.
  */
 export interface FuelRepositoryPort {
+  /** The vehicle's BMW link, enabled or not. */
+  bmwLink(ownerId: string, vehicleId: string): Promise<OverviewLinkRecord | null>;
   /** The owner's stations with their refuel counts over all vehicles. */
   listStations(ownerId: string): Promise<FuelStationUsage[]>;
   /** The vehicle's refuels with their stations, newest first. */
   listRefuels(ownerId: string, vehicleId: string): Promise<RefuelWithStation[]>;
+  /**
+   * Saves the refuel, its expense and an odometer reading together. A far too high reading that
+   * isn't confirmed throws `OdometerJumpError`, and nothing is saved.
+   */
   createRefuel(
     ownerId: string,
     vehicleId: string,
     input: RefuelCreateInput
-  ): Promise<FuelResult<{ record: RefuelWithStation; created: boolean }>>;
+  ): Promise<FuelResult<RefuelCreated<RefuelWithStation>>>;
   updateRefuel(
     ownerId: string,
     vehicleId: string,
@@ -151,7 +182,11 @@ export type RefuelFormContext = {
   chips: FuelStationRecord[];
   /** Every station of the owner, for "Other station…" suggestions. */
   stations: FuelStationRecord[];
+  /** Offer the odometer field: the car doesn't get its kilometres from BMW (M12i). */
+  asksOdometer: boolean;
 };
+
+const ODOMETER_MAX_KM = 9_999_999;
 
 /** Clock skew accepted for a refuel time "now". */
 const FUTURE_TOLERANCE_MS = 5 * 60_000;
@@ -276,13 +311,17 @@ export class FuelService {
   ): Promise<RefuelFormContext | null> {
     const vehicle = await this.ownedVehicle(principal, vehicleId, false);
     if (!vehicle) return null;
-    const usages = await this.repository.listStations(principal.userId);
+    const [usages, link] = await Promise.all([
+      this.repository.listStations(principal.userId),
+      this.repository.bmwLink(principal.userId, vehicle.id)
+    ]);
     return {
       vehicleId: vehicle.id,
       options: refuelGradeOptions(vehicle.fuelType, vehicle.preferredFuelGrade),
       now: zonedDateTimeInputValue(this.clock()),
       chips: stationChips(usages),
-      stations: usages.map((usage) => usage.station)
+      stations: usages.map((usage) => usage.station),
+      asksOdometer: !bmwDataState(link).receivesData
     };
   }
 
@@ -294,17 +333,20 @@ export class FuelService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     input: RefuelCreateInput
-  ): Promise<FuelResult<{ record: RefuelEntryView; created: boolean }>> {
+  ): Promise<FuelResult<RefuelCreated<RefuelEntryView>>> {
     const vehicle = await this.ownedVehicle(principal, vehicleId, true);
     if (!vehicle) return notFound;
     const fields = normalizedFields(input);
     const invalid = this.validate(vehicle, fields);
     if (invalid) return { ok: false, error: invalid };
+    const km = fields.odometer?.km ?? 0;
+    if (!Number.isInteger(km) || km < 0 || km > ODOMETER_MAX_KM)
+      return { ok: false, error: "invalid_odometer" };
     const result = await this.repository.createRefuel(principal.userId, vehicle.id, fields);
     if (!result.ok) return result;
     return {
       ok: true,
-      value: { record: entryView(result.value.record), created: result.value.created }
+      value: { ...result.value, record: entryView(result.value.record) }
     };
   }
 

@@ -10,9 +10,9 @@ A person with a car without BMW CarData depends on what is typed. One wrong odom
 
 ### Marking a reading as wrong
 
-- My Garage › Odometer history offers "Wrong reading" for every reading, entered or from BMW. It gets the review status `rejected` with who and when, stays in the list, and is used nowhere: every query of the current odometer already takes accepted readings only.
+- My Garage › Odometer history offers "Mark as wrong" for every reading, entered or from BMW, in the row's three-dot menu (a "Wrong reading" button in `v0.19.0`, which read as if every reading were wrong; changed in M12i). It gets the review status `rejected` with who and when, stays in the list, and is used nowhere: every query of the current odometer already takes accepted readings only.
 - In the same transaction, under the vehicle's odometer lock, the readings that were set aside are checked again, oldest first, each accepted one counting for the next. A set-aside value beyond the daily limit below stays set aside, so a second typing error isn't accepted by the correction of the first.
-- "Restore" works the same way. A restored reading is accepted when it fits the accepted readings in time order and is set aside otherwise. The daily limit isn't applied, because the owner has just decided about this value.
+- "Restore", in the same menu of a marked reading, works the same way. A restored reading is accepted when it fits the accepted readings in time order and is set aside otherwise. The daily limit isn't applied, because the owner has just decided about this value.
 - Both write an audit record. Not possible for an archived vehicle.
 
 **A column grant, not a function.** Migration `0026` grants the web role UPDATE on `review_status`, `rejected_at` and `rejected_by_user_id` only; the forced owner policy applies. A `SECURITY DEFINER` function would have needed the time-order rule a second time, in SQL, next to the one in TypeScript that manual entry and the worker use. With the grant there is one rule, and the web process still can't change a reading's kilometres, time, source or owner, and can't delete it. The worker gets no UPDATE.
@@ -29,9 +29,9 @@ The server answers `409 odometer_jump_confirmation_required` and has saved nothi
 | Entry | Rule |
 | --- | --- |
 | Quick actions and My Garage | Asked |
-| Service events, new and edited | Asked, by calendar day; an edit only when its km or date changed |
+| Service events, new and edited | Asked, by calendar day; an edit only when its km changed |
 | Tire switch, change of wheels, first mount of a set | Asked, by calendar day, with the existing confirmation |
-| Refuels | No odometer is stored (ADR-019), so there is nothing to ask |
+| Refuels | Asked when an odometer is entered with a new refuel (since M12i, ADR-033); it is saved as an ordinary reading |
 | Past tire periods, corrections of a period, the history import | Not asked: they describe the past or are checked in a dry run |
 
 ### Values from BMW

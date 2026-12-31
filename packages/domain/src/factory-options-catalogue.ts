@@ -3,7 +3,8 @@
  * the code → name list of the BMW AIR report "Optional equipment ex works". Names follow BMW's
  * wording; obvious typos and abbreviations are tidied (owner decision of 6 Dec 2026), and BMW's
  * verbatim wording is kept as `bmwName` so it stays searchable. A code missing from the catalogue
- * is shown as "Name not known" in "Other options" until the user names it.
+ * is shown as "Name not known" in "Other options" until the user names it. M12i added 24 names for
+ * older cars after the existing entries of their group.
  */
 
 export const FACTORY_OPTION_GROUPS = [
@@ -61,6 +62,9 @@ export const FACTORY_OPTION_CATALOGUE: readonly FactoryOptionCatalogueEntry[] = 
   { code: "07M9", name: "Individual option high-gloss Shadow-Line", group: "exterior_wheels" },
   { code: "02PA", name: "Locking wheel bolt", group: "exterior_wheels" },
   { code: "02VB", name: "Tyre pressure display", group: "exterior_wheels" },
+  { code: "0338", name: "M Sport package II", group: "exterior_wheels" },
+  { code: "0716", name: "M Aerodynamics package II", group: "exterior_wheels" },
+  { code: "0788", name: "M light-alloy wheels", group: "exterior_wheels" },
   // Interior and seats
   { code: "0712", name: "M Sports seat", group: "interior_seats" },
   { code: "LEDE", name: "Leather equipment", group: "interior_seats" },
@@ -87,6 +91,13 @@ export const FACTORY_OPTION_CATALOGUE: readonly FactoryOptionCatalogueEntry[] = 
     bmwName: "Floor mats velours",
     group: "interior_seats"
   },
+  { code: "0438", name: "Wood trim", group: "interior_seats" },
+  { code: "0441", name: "Smoker's package", group: "interior_seats" },
+  { code: "0464", name: "Ski bag", group: "interior_seats" },
+  { code: "0473", name: "Front armrest", group: "interior_seats" },
+  { code: "0481", name: "Sport seats for driver and front passenger", group: "interior_seats" },
+  { code: "0710", name: "M leather steering wheel", group: "interior_seats" },
+  { code: "0775", name: "Individual headliner, anthracite", group: "interior_seats" },
   // Drivetrain
   {
     code: "02MK",
@@ -107,6 +118,7 @@ export const FACTORY_OPTION_CATALOGUE: readonly FactoryOptionCatalogueEntry[] = 
   { code: "0521", name: "Rain sensor", group: "comfort" },
   { code: "0575", name: "Additional 12V power socket", group: "comfort" },
   { code: "0302", name: "Alarm system", group: "comfort" },
+  { code: "0415", name: "Sunblind for rear window", group: "comfort" },
   // Lights and visibility
   { code: "0552", name: "Adaptive LED headlight", group: "lights_visibility" },
   { code: "0563", name: "Light package", group: "lights_visibility" },
@@ -118,6 +130,11 @@ export const FACTORY_OPTION_CATALOGUE: readonly FactoryOptionCatalogueEntry[] = 
     bmwName: "Interior mirror with automatic-dip",
     group: "lights_visibility"
   },
+  { code: "0502", name: "Headlight washer system", group: "lights_visibility" },
+  { code: "0520", name: "Fog lights", group: "lights_visibility" },
+  { code: "0522", name: "Xenon lights", group: "lights_visibility" },
+  { code: "0785", name: "White direction indicator lights", group: "lights_visibility" },
+  { code: "0896", name: "Daytime driving lights function", group: "lights_visibility" },
   // Assistance and safety
   { code: "05AS", name: "Driving Assistant", group: "assistance_safety" },
   { code: "0508", name: "Park Distance Control (PDC)", group: "assistance_safety" },
@@ -125,6 +142,8 @@ export const FACTORY_OPTION_CATALOGUE: readonly FactoryOptionCatalogueEntry[] = 
   { code: "08TH", name: "Road sign detection", group: "assistance_safety" },
   { code: "05DA", name: "Passenger airbag deactivation", group: "assistance_safety" },
   { code: "0428", name: "Warning triangle and first aid kit", group: "assistance_safety" },
+  { code: "0210", name: "Dynamic Stability Control (DSC)", group: "assistance_safety" },
+  { code: "0470", name: "ISOFIX child seat attachment", group: "assistance_safety" },
   // Infotainment and connectivity
   { code: "0609", name: "Navigation system Professional", group: "infotainment_connectivity" },
   { code: "0674", name: "Hi-Fi system Harman Kardon", group: "infotainment_connectivity" },
@@ -136,6 +155,8 @@ export const FACTORY_OPTION_CATALOGUE: readonly FactoryOptionCatalogueEntry[] = 
   { code: "06AM", name: "Real-Time Traffic Information", group: "infotainment_connectivity" },
   { code: "06AN", name: "Concierge Services", group: "infotainment_connectivity" },
   { code: "06AP", name: "Remote Services", group: "infotainment_connectivity" },
+  { code: "0550", name: "On-board computer", group: "infotainment_connectivity" },
+  { code: "0672", name: "CD changer for 6 CDs", group: "infotainment_connectivity" },
   // Technical and market
   {
     code: "08KA",
@@ -163,7 +184,11 @@ export const FACTORY_OPTION_CATALOGUE: readonly FactoryOptionCatalogueEntry[] = 
   { code: "0698", name: "Area-Code 2 for DVD", group: "technical_market" },
   { code: "0801", name: "German version", group: "technical_market" },
   { code: "0851", name: "Language version German", group: "technical_market" },
-  { code: "0879", name: "On-board literature, German", group: "technical_market" }
+  { code: "0879", name: "On-board literature, German", group: "technical_market" },
+  { code: "0832", name: "Battery in luggage compartment", group: "technical_market" },
+  { code: "0842", name: "Cold-climate version", group: "technical_market" },
+  { code: "0863", name: "Europe dealer directory", group: "technical_market" },
+  { code: "0885", name: "On-board literature, Swedish", group: "technical_market" }
 ];
 
 const CATALOGUE_INDEX = new Map(

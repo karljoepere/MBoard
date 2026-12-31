@@ -95,6 +95,17 @@ export function odometerJumpOnDay(
   return { differenceKm, lastKm: last.km, lastMeasuredAt: last.measuredAt };
 }
 
+/** A car whose readings are typed is asked for a new one after this many Tallinn days (M12i). */
+export const ODOMETER_OLD_AFTER_DAYS = 30;
+
+export function odometerIsOld(newestMeasuredAt: Date | null, now: Date): boolean {
+  if (!newestMeasuredAt) return false;
+  return (
+    daysBetween(localCalendarDate(newestMeasuredAt), localCalendarDate(now)) >
+    ODOMETER_OLD_AFTER_DAYS
+  );
+}
+
 /** The neighbours of a moment among readings that are already accepted. */
 export function odometerNeighbours(
   accepted: readonly OdometerPoint[],

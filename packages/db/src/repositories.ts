@@ -674,6 +674,68 @@ export async function acceptedNeighbours(
   };
 }
 
+/**
+ * Saves a manual reading, or finds the same one saved already (ADR-032). A reading that conflicts
+ * with the accepted ones is set aside; one far above the last throws `OdometerJumpError` unless it
+ * is confirmed. The caller has set the owner context and holds the odometer lock and then a share
+ * lock on the active vehicle.
+ *
+ * The lock order of every path that writes readings (M12i, ADR-033): the request's idempotency
+ * key, the odometer lock, the vehicle row FOR SHARE. Never FOR UPDATE: the worker holds the key
+ * share lock of its telemetry rows when it asks for the odometer lock, and a refuel share-locks
+ * the vehicle, so a stronger lock here would deadlock with either.
+ */
+export async function recordManualReading(
+  tx: MBoardTransaction,
+  input: OdometerScope & { km: number; measuredAt: Date; confirmJump?: boolean }
+) {
+  const [duplicate] = await tx
+    .select()
+    .from(odometerReadings)
+    .where(
+      and(
+        eq(odometerReadings.ownerId, input.ownerId),
+        eq(odometerReadings.vehicleId, input.vehicleId),
+        eq(odometerReadings.provenance, "manual"),
+        eq(odometerReadings.measuredAt, input.measuredAt),
+        eq(odometerReadings.km, input.km)
+      )
+    )
+    .limit(1);
+  if (duplicate) return { reading: duplicate, created: false };
+
+  const neighbours = await acceptedNeighbours(tx, input);
+  const inconsistent = !fitsChronology(input.km, neighbours);
+  // Asked before anything is written (M12h). A reading that will be set aside anyway isn't.
+  const jump = inconsistent ? null : odometerJump(input, neighbours);
+  if (jump && !input.confirmJump) throw new OdometerJumpError(jump);
+  const [reading] = await tx
+    .insert(odometerReadings)
+    .values({
+      ownerId: input.ownerId,
+      vehicleId: input.vehicleId,
+      km: input.km,
+      measuredAt: input.measuredAt,
+      provenance: "manual",
+      reviewStatus: inconsistent ? "needs_review" : "accepted",
+      createdByUserId: input.ownerId
+    })
+    .returning();
+  if (!reading) throw new Error("Odometer insert did not return a row.");
+  await tx.insert(auditRecords).values({
+    ownerId: input.ownerId,
+    actorUserId: input.ownerId,
+    vehicleId: input.vehicleId,
+    action: "odometer.created",
+    entityType: "odometer_reading",
+    entityId: reading.id,
+    safeSummary: inconsistent
+      ? "Manual reading recorded for chronological review."
+      : "Manual reading recorded."
+  });
+  return { reading, created: true };
+}
+
 export class OdometerRepository {
   constructor(private readonly db: MBoardDatabase) {}
 
@@ -702,54 +764,10 @@ export class OdometerRepository {
             isNull(vehicles.archivedAt)
           )
         )
-        .for("update")
+        .for("share")
         .limit(1);
       if (!owned) return null;
-      const [duplicate] = await tx
-        .select()
-        .from(odometerReadings)
-        .where(
-          and(
-            eq(odometerReadings.ownerId, input.ownerId),
-            eq(odometerReadings.vehicleId, input.vehicleId),
-            eq(odometerReadings.provenance, "manual"),
-            eq(odometerReadings.measuredAt, input.measuredAt),
-            eq(odometerReadings.km, input.km)
-          )
-        )
-        .limit(1);
-      if (duplicate) return { reading: duplicate, created: false };
-
-      const neighbours = await acceptedNeighbours(tx, input);
-      const inconsistent = !fitsChronology(input.km, neighbours);
-      // Asked before anything is written (M12h). A reading that will be set aside anyway isn't.
-      const jump = inconsistent ? null : odometerJump(input, neighbours);
-      if (jump && !input.confirmJump) throw new OdometerJumpError(jump);
-      const [reading] = await tx
-        .insert(odometerReadings)
-        .values({
-          ownerId: input.ownerId,
-          vehicleId: input.vehicleId,
-          km: input.km,
-          measuredAt: input.measuredAt,
-          provenance: "manual",
-          reviewStatus: inconsistent ? "needs_review" : "accepted",
-          createdByUserId: input.ownerId
-        })
-        .returning();
-      if (!reading) throw new Error("Odometer insert did not return a row.");
-      await tx.insert(auditRecords).values({
-        ownerId: input.ownerId,
-        actorUserId: input.ownerId,
-        vehicleId: input.vehicleId,
-        action: "odometer.created",
-        entityType: "odometer_reading",
-        entityId: reading.id,
-        safeSummary: inconsistent
-          ? "Manual reading recorded for chronological review."
-          : "Manual reading recorded."
-      });
-      return { reading, created: true };
+      return recordManualReading(tx, input);
     });
   }
 
@@ -780,7 +798,7 @@ export class OdometerRepository {
             isNull(vehicles.archivedAt)
           )
         )
-        .for("update")
+        .for("share")
         .limit(1);
       if (!vehicle) return null;
       const ofVehicle = and(

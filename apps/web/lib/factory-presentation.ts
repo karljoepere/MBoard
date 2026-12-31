@@ -5,6 +5,9 @@ import type { ImportImageChange, ImportPlan, PlannedFactValue } from "@mboard/do
 
 export const FACTORY_EMPTY_LINE =
   "Import your BMW CarData archive (MyBMW portal → BMW CarData) or enter the details yourself.";
+/** For a car that never had a BMW link (M12i). */
+export const FACTORY_EMPTY_LINE_MANUAL =
+  "Enter the details with Edit, and the option codes from the build sheet below.";
 
 export function plannedValueText(value: PlannedFactValue): string {
   return value.code ? `${value.value} (${value.code})` : value.value;
@@ -14,7 +17,8 @@ export const IMPORT_IMAGE_TEXT: Record<ImportImageChange, string> = {
   new: "The BMW image will be added.",
   replaced: "The BMW image will be replaced with the archive's image.",
   unchanged: "The BMW image is unchanged.",
-  not_in_archive: "The archive has no image; the current image is kept."
+  not_in_archive: "The archive has no image; the current image is kept.",
+  kept_own: "Your own picture is kept."
 };
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;

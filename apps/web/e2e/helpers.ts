@@ -32,6 +32,7 @@ export function accountEmail(
     | "m12f"
     | "m12h"
     | "m12h-long"
+    | "m12i"
     | "m12g-admin"
     | "m11a"
     | "m11a-admin"

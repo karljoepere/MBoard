@@ -29,6 +29,15 @@ Milestone 6 adds wheels and tires. The original specification ("no separate whee
 - **"Used by"** (`WheelSetView.referencedBy`) lists every set whose current wheels these are, archived ones included; `usedBy` (the non-archived user) still gates archiving the wheels.
 - **Tire-set photos** accept images only (`targetAcceptsKind`, `image_required`), on upload and when linking an existing file; the M5b targets still accept PDFs.
 
+## Amendment — M12i (31 Dec 2026): one wheel set with two tire sets
+
+A car with one wheel set and summer and winter tires that are swapped on it couldn't record the change: a set without wheels couldn't be mounted, and wheels on the car couldn't be given to another set.
+
+- **A stored set without wheels can be fitted onto the wheels that are on the car**, in Switch tires and in Add tire set with "On the car now: Yes". In one transaction under the vehicle's tire lock: the open period closes, the wheels are released from the old set (which becomes "Not mounted on wheels"), the new set gets them, and the new period opens on the same wheels.
+- **The client says so explicitly** (`fitOntoCarWheels` on a switch; `detachWheelsFromOtherSet` with `mount` on a new set), because the person confirmed it in the review. If the set got its own wheels meanwhile, the answer is `409 stale_tire_state`; without the flag a set without wheels is still refused with `409 not_mounted_on_wheels`.
+- **Unchanged:** a wheel set belongs to at most one stored or mounted set, the rim size warning, the fitting cost, the odometer questions, idempotency, the stale-state check, and switching to a set with its own wheels. Change wheels still refuses the wheels under another set on the car.
+- Releasing the wheels writes the audit record `tire_set.wheels_released`. No migration: past periods keep their own snapshot of the wheels, so the distance of both sets stays right however often they are swapped.
+
 ## Consequences
 
 - The model can hold staggered setups, tires moved between wheels, imprecise history and second-hand tires without inventing values; past periods keep the wheels they were on.

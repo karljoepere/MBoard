@@ -18,12 +18,14 @@ export function AccountPanel({
   email,
   role,
   twoFactor,
-  reminders
+  reminders,
+  hasBmwConnection
 }: {
   email: string;
   role: string;
   twoFactor: TwoFactorCardStatus;
   reminders: ReminderPreferences;
+  hasBmwConnection: boolean;
 }) {
   const router = useRouter();
   // Remounting the list after a password or two-factor change reloads it with the new current
@@ -67,7 +69,7 @@ export function AccountPanel({
         status={twoFactor}
         onSessionsChanged={() => setSessionListVersion((version) => version + 1)}
       />
-      <RemindersCard initial={reminders} />
+      <RemindersCard initial={reminders} hasBmwConnection={hasBmwConnection} />
       <Card aria-labelledby="sessions-heading">
         <CardHeader className="pb-3">
           <h2 id="sessions-heading" className="text-lg font-semibold">

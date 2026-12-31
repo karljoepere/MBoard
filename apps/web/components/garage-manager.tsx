@@ -6,13 +6,17 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import {
-  ConfirmDialog,
+  ConfirmSheet,
   MutationStatus,
   failedState,
   type MutationState
 } from "@/components/maintenance/form-dialog";
 import { OdometerForm } from "@/components/odometer-form";
-import { VehicleImageStrip } from "@/components/settings/vehicle-image-strip";
+import { RowMenu, focusRowMenu } from "@/components/row-menu";
+import {
+  VehicleImageStrip,
+  type VehicleStripImage
+} from "@/components/settings/vehicle-image-strip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -20,6 +24,7 @@ import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
 import { useHydrated } from "@/lib/client/use-hydrated";
 import { vehicleUpdateOutcome } from "@/lib/client/vehicle-update";
+import { cn } from "@/lib/utils";
 
 type Vehicle = {
   id: string;
@@ -39,14 +44,11 @@ type Vehicle = {
   /** BMW-verified VIN (any personal link row); shown read-only. The server lock stays authoritative. */
   vinLocked: boolean;
   /** The factory vehicle image, or null. */
-  imageSrc: string | null;
+  image: VehicleStripImage | null;
   updatedAt: string;
 };
 
-type VehicleFieldValues = Omit<
-  Vehicle,
-  "id" | "archivedAt" | "vinLocked" | "imageSrc" | "updatedAt"
->;
+type VehicleFieldValues = Omit<Vehicle, "id" | "archivedAt" | "vinLocked" | "image" | "updatedAt">;
 
 type Reading = {
   id: string;
@@ -389,8 +391,8 @@ function reviewMessage(action: "reject" | "restore", status: string, accepted: n
   return `${first} ${accepted} set-aside ${accepted === 1 ? "reading is" : "readings are"} used now.`;
 }
 
-/** "Wrong reading" or "Restore" for one reading, with the question first. */
-function ReadingReviewButton({
+/** The row's menu, "Mark as wrong" or "Restore", with the question first. Nothing is deleted. */
+function ReadingMenu({
   vehicleId,
   reading,
   onDone
@@ -401,40 +403,54 @@ function ReadingReviewButton({
 }) {
   const rejected = reading.reviewStatus === "rejected";
   const action = rejected ? "restore" : "reject";
-  const label = rejected ? "Restore" : "Wrong reading";
+  const menuKey = `reading-${reading.id}`;
+  const [asking, setAsking] = useState(false);
   const km = `${new Intl.NumberFormat("en-GB").format(reading.km)} km`;
   const time = readingTimeFormatter.format(new Date(reading.measuredAt));
   return (
-    <ConfirmDialog
-      triggerLabel={label}
-      triggerAccessibleName={`${label}: ${km}, ${time}`}
-      triggerVariant="ghost"
-      title={rejected ? "Restore this reading?" : "Mark this reading as wrong?"}
-      description={
-        rejected ? (
-          <p>
-            {km} of {time} is used again if it fits the other readings.
-          </p>
-        ) : (
-          <p>
-            {km} of {time} stays in the history but isn&apos;t used any more. Readings that were set
-            aside because of it are checked again. You can restore it later.
-          </p>
-        )
-      }
-      confirmLabel={rejected ? "Restore reading" : "Mark as wrong"}
-      destructive={!rejected}
-      onConfirm={async () => {
-        const result = await sendJson<{ reviewStatus: string }>(
-          vehicleApiPath(vehicleId, "odometer-readings", reading.id),
-          "PATCH",
-          { action }
-        );
-        if (!result.ok) return result;
-        onDone(reviewMessage(action, result.data.reviewStatus, Number(result.meta.accepted ?? 0)));
-        return { ok: true };
-      }}
-    />
+    <>
+      <RowMenu
+        menuKey={menuKey}
+        accessibleName={`Actions for ${km}, ${time}`}
+        menuLabel={`${km}, ${time}`}
+        items={[{ label: rejected ? "Restore" : "Mark as wrong", onSelect: () => setAsking(true) }]}
+      />
+      <ConfirmSheet
+        open={asking}
+        onOpenChange={setAsking}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          focusRowMenu(menuKey);
+        }}
+        title={rejected ? "Restore this reading?" : "Mark this reading as wrong?"}
+        description={
+          rejected ? (
+            <p>
+              {km} of {time} is used again if it fits the other readings.
+            </p>
+          ) : (
+            <p>
+              {km} of {time} stays in the history but isn&apos;t used any more. Readings that were
+              set aside because of it are checked again. You can restore it later.
+            </p>
+          )
+        }
+        confirmLabel={rejected ? "Restore reading" : "Mark as wrong"}
+        destructive={!rejected}
+        onConfirm={async () => {
+          const result = await sendJson<{ reviewStatus: string }>(
+            vehicleApiPath(vehicleId, "odometer-readings", reading.id),
+            "PATCH",
+            { action }
+          );
+          if (!result.ok) return result;
+          onDone(
+            reviewMessage(action, result.data.reviewStatus, Number(result.meta.accepted ?? 0))
+          );
+          return { ok: true };
+        }}
+      />
+    </>
   );
 }
 
@@ -471,31 +487,35 @@ function OdometerHistory({
             key={reading.id}
             tabIndex={index === ODOMETER_HISTORY_SHOWN ? -1 : undefined}
             data-first-revealed={index === ODOMETER_HISTORY_SHOWN ? "true" : undefined}
-            className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className={cn(
+              "flex min-w-0 items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              editable ? "py-1 pl-3 pr-1" : "p-3"
+            )}
           >
-            <span className={reading.reviewStatus === "rejected" ? "text-muted line-through" : ""}>
-              {new Intl.NumberFormat("en-GB").format(reading.km)} km
-            </span>
-            <span className="text-muted">
-              {readingTimeFormatter.format(new Date(reading.measuredAt))}
-            </span>
-            <span className="text-muted">{odometerProvenanceLabel(reading.provenance)}</span>
-            {reading.reviewStatus === "needs_review" ? (
-              <span className="text-warning">Needs chronological review</span>
-            ) : null}
-            {reading.reviewStatus === "rejected" ? (
+            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1">
+              <span
+                className={reading.reviewStatus === "rejected" ? "text-muted line-through" : ""}
+              >
+                {new Intl.NumberFormat("en-GB").format(reading.km)} km
+              </span>
               <span className="text-muted">
-                Marked as wrong
-                {reading.rejectedAt
-                  ? ` on ${readingDateFormatter.format(new Date(reading.rejectedAt))}`
-                  : ""}
+                {readingTimeFormatter.format(new Date(reading.measuredAt))}
               </span>
-            ) : null}
+              <span className="text-muted">{odometerProvenanceLabel(reading.provenance)}</span>
+              {reading.reviewStatus === "needs_review" ? (
+                <span className="text-warning">Needs chronological review</span>
+              ) : null}
+              {reading.reviewStatus === "rejected" ? (
+                <span className="text-muted">
+                  Marked as wrong
+                  {reading.rejectedAt
+                    ? ` on ${readingDateFormatter.format(new Date(reading.rejectedAt))}`
+                    : ""}
+                </span>
+              ) : null}
+            </div>
             {editable ? (
-              // On a phone the button has a row of its own and stays at the right edge.
-              <span className="max-sm:ml-auto">
-                <ReadingReviewButton vehicleId={vehicleId} reading={reading} onDone={onReviewed} />
-              </span>
+              <ReadingMenu vehicleId={vehicleId} reading={reading} onDone={onReviewed} />
             ) : null}
           </li>
         ))}
@@ -622,9 +642,9 @@ export function GarageManager({
       <Card key={vehicle.id}>
         <CardHeader>
           <div className="min-w-0">
-            {vehicle.imageSrc ? (
+            {vehicle.image ? (
               <div className="mb-3">
-                <VehicleImageStrip src={vehicle.imageSrc} />
+                <VehicleImageStrip image={vehicle.image} />
               </div>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">

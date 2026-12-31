@@ -106,7 +106,9 @@ test("a reading far above the last one is asked about, and a wrong one can be ma
   await expect(page.getByTestId("overview-maintenance")).toContainText(/overdue/i);
 
   await openPage(page, "/settings/garage");
-  await wrong.getByRole("button", { name: /^Wrong reading: 842,100 km/ }).click();
+  const actions = wrong.getByRole("button", { name: /^Actions for 842,100 km, / });
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Mark as wrong" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Mark this reading as wrong?" });
   await expect(confirm).toContainText("stays in the history");
   await confirm.getByRole("button", { name: "Mark as wrong" }).click();
@@ -115,7 +117,9 @@ test("a reading far above the last one is asked about, and a wrong one can be ma
     "Reading marked as wrong. It isn't used any more. 1 set-aside reading is used now."
   );
   await expect(wrong).toContainText(/Marked as wrong on/);
-  await expect(wrong.getByRole("button", { name: /^Restore: 842,100 km/ })).toBeVisible();
+  await actions.click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Restore"]);
+  await page.keyboard.press("Escape");
   await reviewScreenshot(page, `m12h-wrong-reading-${testInfo.project.name}`);
 
   await openPage(page, "/");

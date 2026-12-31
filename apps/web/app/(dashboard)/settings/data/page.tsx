@@ -106,8 +106,11 @@ export default async function DataSettingsPage() {
                 model: vehicle.model,
                 vin: vehicle.vin,
                 archivedOn: formatCalendarDay(vehicle.archivedAt),
-                imageSrc: vehicle.imageAttachmentId
-                  ? vehicleImageUrl(vehicle.id, vehicle.imageAttachmentId)
+                image: vehicle.image
+                  ? {
+                      src: vehicleImageUrl(vehicle.id, vehicle.image.attachmentId),
+                      source: vehicle.image.source
+                    }
                   : null,
                 bmwLinked: vehicle.bmwLinked,
                 counts: vehicle.counts

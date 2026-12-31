@@ -161,7 +161,9 @@ const ATTACHMENT_ERRORS: Record<
   image_dimensions_too_large: {
     status: 413,
     message: "The image has too many pixels (at most 80 megapixels)."
-  }
+  },
+  // Only the car picture asks for transparency, and it answers with its own code.
+  image_not_transparent: { status: 415, message: "The image has no transparent background." }
 };
 
 export function attachmentErrorResponse(code: AttachmentErrorCode | UploadRejectionCode): Response {

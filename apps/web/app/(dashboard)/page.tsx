@@ -1,6 +1,11 @@
 import { BatteryMedium, Fuel, Gauge, Settings2, Zap } from "lucide-react";
 import Link from "next/link";
-import type { OverviewVehicleModel } from "@mboard/domain";
+import {
+  odometerIsOld,
+  vehicleImageAlt,
+  vehicleImageMirrored,
+  type OverviewVehicleModel
+} from "@mboard/domain";
 
 import {
   OverviewActionItemsCard,
@@ -8,6 +13,7 @@ import {
   OverviewMaintenanceCard
 } from "@/components/maintenance/overview-sections";
 import { MetricCard } from "@/components/metric-card";
+import { UpdateOdometerButton } from "@/components/odometer-dialog";
 import { OverviewAutoRefresh } from "@/components/overview-auto-refresh";
 import { OverviewHero } from "@/components/overview-hero";
 import { PageHeader } from "@/components/page-header";
@@ -37,12 +43,18 @@ import {
 
 function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }) {
   const reading = model.odometer;
+  // Typed readings: the card offers the next one, and says when the last is old (M12i).
+  const typed = !model.bmwData.receivesData;
+  const corner = typed ? (
+    <UpdateOdometerButton vehicleId={model.vehicle.id} hasReading={reading !== null} />
+  ) : null;
   if (!reading)
     return (
       <MetricCard
         icon={Gauge}
         label="Odometer"
         value="Unknown"
+        corner={corner}
         lines={[{ text: "No reading recorded" }]}
       />
     );
@@ -57,8 +69,14 @@ function OdometerCard({ model, now }: { model: OverviewVehicleModel; now: Date }
       icon={Gauge}
       label="Odometer"
       value={formatQuantity(reading.km, "km", 0)}
+      corner={corner}
       lines={detail.lines}
       accessibleDetail={detail.accessibleDetail}
+      note={
+        typed && odometerIsOld(reading.measuredAt, now)
+          ? "Over 30 days old. Schedules by distance need a current reading."
+          : null
+      }
     />
   );
 }
@@ -128,7 +146,7 @@ export default async function OverviewPage() {
 
   const now = new Date();
   const connected = model.health !== "none";
-  const [maintenance, tireSetup, factory] = await Promise.all([
+  const [maintenance, tireSetup, { image }] = await Promise.all([
     maintenanceService.overview(principal, model.vehicle.id),
     tireService.currentSetup(principal, model.vehicle.id),
     factorySpecificationService.overviewExtras(principal, model.vehicle.id)
@@ -167,10 +185,11 @@ export default async function OverviewPage() {
         vehicle={model.vehicle}
         mockLabel={heroModeLabel(model.mode)}
         image={
-          factory.imageAttachmentId
+          image
             ? {
-                src: vehicleImageUrl(model.vehicle.id, factory.imageAttachmentId),
-                alt: `BMW image of your ${model.vehicle.model}`
+                src: vehicleImageUrl(model.vehicle.id, image.attachmentId),
+                alt: vehicleImageAlt(image.source, "overview", model.vehicle.model),
+                mirrored: vehicleImageMirrored(image.source, "overview")
               }
             : null
         }

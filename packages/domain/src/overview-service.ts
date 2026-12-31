@@ -82,6 +82,8 @@ export type OverviewReadSnapshot = {
 };
 
 export interface OverviewReadPort {
+  /** The vehicle's link alone, enabled or not. */
+  link(ownerId: string, vehicleId: string): Promise<OverviewLinkRecord | null>;
   /** Reads the vehicle's link and the telemetry partition of that link's provider mode. */
   read(
     ownerId: string,
@@ -120,6 +122,16 @@ export type FuelPercentage =
 export type ConnectionHealth =
   "none" | "live" | "connected_not_streaming" | "action_needed" | "disconnected";
 
+export type BmwDataState = {
+  /**
+   * The car has a BMW link that is neither missing nor disconnected. A connection that needs
+   * attention counts, because it is meant to come back, and so does the mock.
+   */
+  receivesData: boolean;
+  /** The car has a link row, also a disabled one. */
+  hadLink: boolean;
+};
+
 /**
  * `connection_disconnected`: the owner disconnected the connection. `link_inactive`: the vehicle
  * link was disabled while the connection itself was not disconnected (for example after a VIN
@@ -132,6 +144,8 @@ export type OverviewVehicleModel = {
   vehicle: Pick<VehicleRecord, "id" | "model" | "chassis" | "modelYear" | "engine">;
   mode: "manual" | ProviderMode;
   health: ConnectionHealth;
+  /** The shared rule of M12i (ADR-033): what a car without BMW data sees differently. */
+  bmwData: BmwDataState;
   odometer: { km: number; measuredAt: Date; provenance: "manual" | "bmw" } | null;
   connection: {
     providerMode: ProviderMode;
@@ -165,6 +179,15 @@ export function classifyConnectionHealth(link: OverviewLinkRecord | null): Conne
   return link.streamStatus === "subscribed" && link.leaseActive && link.streamed
     ? "live"
     : "connected_not_streaming";
+}
+
+/**
+ * Whether a car gets its data from BMW (M12i, ADR-033): the one definition behind everything that
+ * a car without BMW data sees differently. No component decides this for itself.
+ */
+export function bmwDataState(link: OverviewLinkRecord | null): BmwDataState {
+  const health = classifyConnectionHealth(link);
+  return { receivesData: health !== "none" && health !== "disconnected", hadLink: link !== null };
 }
 
 export function classifyInactiveReason(link: OverviewLinkRecord | null): InactiveReason | null {
@@ -299,6 +322,7 @@ export function buildOverviewModel(input: {
       vehicle,
       mode: "manual",
       health,
+      bmwData: bmwDataState(link),
       odometer: input.odometer,
       connection: null,
       telemetry: {
@@ -321,6 +345,7 @@ export function buildOverviewModel(input: {
     vehicle,
     mode,
     health,
+    bmwData: bmwDataState(link),
     odometer: input.odometer,
     connection: {
       providerMode: mode,
@@ -359,6 +384,13 @@ export class OverviewService {
     const vehicle = await this.garage.selected(principal.userId);
     if (!vehicle) return { kind: "empty" };
     return (await this.forVehicle(principal, vehicle.id)) ?? { kind: "empty" };
+  }
+
+  /** Whether an owned vehicle gets BMW data; foreign and unknown vehicles return `null`. */
+  async bmwData(principal: ApplicationPrincipal, vehicleId: string): Promise<BmwDataState | null> {
+    const vehicle = await this.garage.find(principal.userId, vehicleId);
+    if (!vehicle || vehicle.ownerId !== principal.userId) return null;
+    return bmwDataState(await this.overview.link(principal.userId, vehicle.id));
   }
 
   /** Owner-scoped Overview; foreign, unknown or archived vehicles return `null`. */

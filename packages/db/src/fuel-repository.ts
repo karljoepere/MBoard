@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { and, asc, count, desc, eq, isNull, ne, sql, type SQL } from "drizzle-orm";
 import {
+  bmwDataState,
   gradeAllowed,
   localCalendarDate,
   recordChanged,
@@ -13,14 +14,19 @@ import {
   type FuelResult,
   type FuelStationRecord,
   type FuelStationUsage,
+  type OverviewLinkRecord,
   type RefuelCreateInput,
+  type RefuelCreated,
   type RefuelFields,
+  type RefuelOdometerOutcome,
   type RefuelStationInput,
   type RefuelWithStation,
   type StationRenameInput
 } from "@mboard/domain";
 
 import type { MBoardDatabase } from "./client";
+import { readBmwLink } from "./overview-repository";
+import { lockOdometer, recordManualReading } from "./repositories";
 import { auditRecords, expenses, fuelStations, refuels, vehicles } from "./schema";
 
 type Transaction = Parameters<Parameters<MBoardDatabase["transaction"]>[0]>[0];
@@ -102,6 +108,15 @@ function toRefuel(row: RefuelRow, station: StationRow): RefuelWithStation {
     updatedAt: row.updatedAt,
     station: toStation(station)
   };
+}
+
+function odometerOutcome({
+  reading,
+  created
+}: Awaited<ReturnType<typeof recordManualReading>>): RefuelOdometerOutcome {
+  if (reading.reviewStatus === "rejected") return "rejected";
+  if (!created) return "duplicate";
+  return reading.reviewStatus === "needs_review" ? "needs_review" : "recorded";
 }
 
 /** The locking key of a station name, shared by implicit creation and renaming. */
@@ -229,6 +244,13 @@ export class FuelRepository implements FuelRepositoryPort {
     return row ? toRefuel(row.refuel, row.station) : null;
   }
 
+  async bmwLink(ownerId: string, vehicleId: string): Promise<OverviewLinkRecord | null> {
+    return this.db.transaction(async (tx) => {
+      await ownerContext(tx, ownerId);
+      return readBmwLink(tx, ownerId, vehicleId);
+    });
+  }
+
   async listStations(ownerId: string): Promise<FuelStationUsage[]> {
     return this.db.transaction(async (tx) => {
       await ownerContext(tx, ownerId);
@@ -272,74 +294,95 @@ export class FuelRepository implements FuelRepositoryPort {
     });
   }
 
+  /**
+   * One transaction for the refuel, its expense and the odometer reading (M12i). The locks are
+   * taken in the order of `recordManualReading`: idempotency key, odometer (only with a reading),
+   * vehicle, station.
+   */
   async createRefuel(
     ownerId: string,
     vehicleId: string,
     input: RefuelCreateInput
-  ): Promise<FuelResult<{ record: RefuelWithStation; created: boolean }>> {
-    return this.inTransaction<{ record: RefuelWithStation; created: boolean }>(
-      ownerId,
-      async (tx) => {
-        await advisoryLock(tx, `${ownerId}:idempotency:${input.idempotencyKey}`);
-        const [replay] = await tx
-          .select({ id: refuels.id, vehicleId: refuels.vehicleId })
-          .from(refuels)
-          .where(
-            and(eq(refuels.ownerId, ownerId), eq(refuels.idempotencyKey, input.idempotencyKey))
-          )
-          .limit(1);
-        if (replay) {
-          if (replay.vehicleId !== vehicleId) return fail("idempotency_conflict");
-          const record = await this.refuelWithStation(tx, ownerId, eq(refuels.id, replay.id));
-          if (!record) throw new Error("Replayed refuel disappeared inside its transaction.");
-          return { ok: true, value: { record, created: false } };
-        }
-        const gradeFailure = await this.lockVehicleForGrade(tx, ownerId, vehicleId, input.grade);
-        if (gradeFailure) return gradeFailure;
-        const station = await this.resolveStation(tx, ownerId, input.station);
-        if ("ok" in station) return station;
-        const [expense] = await tx
-          .insert(expenses)
-          .values({
-            ownerId,
-            vehicleId,
-            occurredOn: localCalendarDate(input.refuelledAt),
-            category: "fuel",
-            amountCents: input.totalCents,
-            amountPrecision: "exact",
-            description: refuelExpenseDescription(station, input.grade, input.litres),
-            source: "app",
-            // The expense's own key; replays are recognised by the refuel's key.
-            idempotencyKey: randomUUID()
-          })
-          .returning({ id: expenses.id });
-        if (!expense) throw new Error("Refuel expense insert did not return a row.");
-        const [row] = await tx
-          .insert(refuels)
-          .values({
-            ownerId,
-            vehicleId,
-            stationId: station.id,
-            refuelledAt: input.refuelledAt,
-            grade: input.grade,
-            litres: input.litres.toFixed(2),
-            totalCents: input.totalCents,
-            expenseId: expense.id,
-            idempotencyKey: input.idempotencyKey
-          })
-          .returning();
-        if (!row) throw new Error("Refuel insert did not return a row.");
-        await audit(tx, {
+  ): Promise<FuelResult<RefuelCreated<RefuelWithStation>>> {
+    return this.inTransaction<RefuelCreated<RefuelWithStation>>(ownerId, async (tx) => {
+      await advisoryLock(tx, `${ownerId}:idempotency:${input.idempotencyKey}`);
+      const [replay] = await tx
+        .select({ id: refuels.id, vehicleId: refuels.vehicleId })
+        .from(refuels)
+        .where(and(eq(refuels.ownerId, ownerId), eq(refuels.idempotencyKey, input.idempotencyKey)))
+        .limit(1);
+      if (replay) {
+        if (replay.vehicleId !== vehicleId) return fail("idempotency_conflict");
+        const record = await this.refuelWithStation(tx, ownerId, eq(refuels.id, replay.id));
+        if (!record) throw new Error("Replayed refuel disappeared inside its transaction.");
+        return { ok: true, value: { record, created: false, odometer: null } };
+      }
+      const { odometer } = input;
+      if (odometer) await lockOdometer(tx, { ownerId, vehicleId });
+      const gradeFailure = await this.lockVehicleForGrade(tx, ownerId, vehicleId, input.grade);
+      if (gradeFailure) return gradeFailure;
+      // The car may have been connected while the form was open.
+      if (odometer && bmwDataState(await readBmwLink(tx, ownerId, vehicleId)).receivesData)
+        return fail("odometer_from_bmw");
+      const station = await this.resolveStation(tx, ownerId, input.station);
+      if ("ok" in station) return station;
+      const [expense] = await tx
+        .insert(expenses)
+        .values({
           ownerId,
           vehicleId,
-          action: "refuel.created",
-          entityType: "refuel",
-          entityId: row.id,
-          safeSummary: `Owner recorded a ${input.grade === "diesel" ? "diesel" : input.grade} refuel at a ${station.chain.replaceAll("_", " ")} station with its fuel expense.`
-        });
-        return { ok: true, value: { record: toRefuel(row, station), created: true } };
-      }
-    );
+          occurredOn: localCalendarDate(input.refuelledAt),
+          category: "fuel",
+          amountCents: input.totalCents,
+          amountPrecision: "exact",
+          description: refuelExpenseDescription(station, input.grade, input.litres),
+          source: "app",
+          // The expense's own key; replays are recognised by the refuel's key.
+          idempotencyKey: randomUUID()
+        })
+        .returning({ id: expenses.id });
+      if (!expense) throw new Error("Refuel expense insert did not return a row.");
+      const [row] = await tx
+        .insert(refuels)
+        .values({
+          ownerId,
+          vehicleId,
+          stationId: station.id,
+          refuelledAt: input.refuelledAt,
+          grade: input.grade,
+          litres: input.litres.toFixed(2),
+          totalCents: input.totalCents,
+          expenseId: expense.id,
+          idempotencyKey: input.idempotencyKey
+        })
+        .returning();
+      if (!row) throw new Error("Refuel insert did not return a row.");
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "refuel.created",
+        entityType: "refuel",
+        entityId: row.id,
+        safeSummary: `Owner recorded a ${input.grade === "diesel" ? "diesel" : input.grade} refuel at a ${station.chain.replaceAll("_", " ")} station with its fuel expense.`
+      });
+      const reading = odometer
+        ? await recordManualReading(tx, {
+            ownerId,
+            vehicleId,
+            km: odometer.km,
+            measuredAt: input.refuelledAt,
+            confirmJump: odometer.confirmJump
+          })
+        : null;
+      return {
+        ok: true,
+        value: {
+          record: toRefuel(row, station),
+          created: true,
+          odometer: reading ? odometerOutcome(reading) : null
+        }
+      };
+    });
   }
 
   async updateRefuel(

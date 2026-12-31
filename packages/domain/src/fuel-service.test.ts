@@ -8,6 +8,7 @@ import {
   type RefuelWithStation
 } from "./fuel-service";
 import type { ApplicationPrincipal, GarageRepositoryPort, VehicleRecord } from "./vehicle-service";
+import type { OverviewLinkRecord } from "./overview-service";
 
 // Synthetic values only.
 
@@ -70,16 +71,21 @@ function stored(overrides: Partial<RefuelWithStation> = {}): RefuelWithStation {
   };
 }
 
-function setup(found: VehicleRecord | null, refuels: RefuelWithStation[] = []) {
+function setup(
+  found: VehicleRecord | null,
+  refuels: RefuelWithStation[] = [],
+  link: OverviewLinkRecord | null = null
+) {
   const garage = { find: vi.fn(async () => found) } as unknown as GarageRepositoryPort;
   const repository = {
+    bmwLink: vi.fn(async () => link),
     listStations: vi.fn(async () => [
       { station, refuelCount: refuels.length, lastRefuelledAt: refuels[0]?.refuelledAt ?? null }
     ]),
     listRefuels: vi.fn(async () => refuels),
     createRefuel: vi.fn(async () => ({
       ok: true as const,
-      value: { record: stored(), created: true }
+      value: { record: stored(), created: true, odometer: null }
     })),
     updateRefuel: vi.fn(async () => ({ ok: true as const, value: stored() })),
     deleteRefuel: vi.fn(async () => ({ ok: true as const, value: true as const })),
@@ -127,7 +133,10 @@ describe("FuelService validation", () => {
       [{ totalCents: 0 }, "invalid_total"],
       [{ totalCents: 100_001 }, "invalid_total"],
       [{ station: { kind: "new", chain: "neste", location: "   " } }, "invalid_location"],
-      [{ grade: "diesel" }, "invalid_grade"]
+      [{ grade: "diesel" }, "invalid_grade"],
+      [{ odometer: { km: 1.5, confirmJump: false } }, "invalid_odometer"],
+      [{ odometer: { km: -1, confirmJump: true } }, "invalid_odometer"],
+      [{ odometer: { km: 10_000_000, confirmJump: true } }, "invalid_odometer"]
     ];
     for (const [overrides, error] of cases)
       expect(await service.createRefuel(principal, "vehicle-a", input(overrides))).toEqual({
@@ -242,7 +251,31 @@ describe("FuelService views", () => {
       options: { supported: true, grades: ["diesel"], defaultGrade: "diesel" },
       now: "2026-06-15T12:00",
       chips: [station],
-      stations: [station]
+      stations: [station],
+      asksOdometer: true
     });
+  });
+
+  it("asks for the odometer only when the car gets no BMW data (M12i)", async () => {
+    const link: OverviewLinkRecord = {
+      providerMode: "personal",
+      linkEnabled: true,
+      connectionStatus: "ready",
+      streamStatus: "subscribed",
+      leaseActive: true,
+      streamed: true,
+      lastDataReceivedAt: null,
+      historicalSince: null
+    };
+    for (const [state, asks] of [
+      [null, true],
+      [link, false],
+      [{ ...link, connectionStatus: "reauthorization_required" }, false],
+      [{ ...link, connectionStatus: "disconnected" }, true],
+      [{ ...link, linkEnabled: false }, true]
+    ] as Array<[OverviewLinkRecord | null, boolean]>) {
+      const { service } = setup(vehicle(), [], state);
+      expect((await service.formContext(principal, "vehicle-a"))?.asksOdometer).toBe(asks);
+    }
   });
 });

@@ -536,7 +536,7 @@ test.describe("with an own account", () => {
       )
     ).toBeVisible();
     const main = page.getByRole("main");
-    await expect(main).toContainText("0026_m12h_odometer_review");
+    await expect(main).toContainText("0027_m12i_vehicle_image_source");
     await expect(main).toContainText("Reachable");
     await expect(main).toContainText("Development capture");
     // M12a: the E2E run has no backup job and no worker heartbeat.

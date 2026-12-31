@@ -1,9 +1,10 @@
 import { ChevronRight, FlaskConical } from "lucide-react";
 import Link from "next/link";
 
-import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
+import { HeroImageRow, MIRRORED_CLASS, heroImageClassName } from "@/components/hero-image-row";
 import { Card } from "@/components/ui/card";
 import { vehicleMetaLine } from "@/lib/overview-presentation";
+import { cn } from "@/lib/utils";
 
 /** The accent link style of Overview (as "Manage vehicle"). */
 const accentLinkClassName =
@@ -36,8 +37,11 @@ export function OverviewHero({
    * states the connection).
    */
   mockLabel?: string | null;
-  /** M10a: the BMW vehicle image, shown mirrored (CSS only; the stored file is unchanged). */
-  image?: { src: string; alt: string } | null;
+  /**
+   * M10a: the car's picture. BMW's is mirrored (CSS only; the stored file is unchanged), an own
+   * one never is (M12i).
+   */
+  image?: { src: string; alt: string; mirrored: boolean } | null;
 }) {
   // M6 follow-up: the known model metadata on one dense line, "F87 · 2020 · S55".
   const meta = vehicleMetaLine(vehicle);
@@ -104,13 +108,16 @@ export function OverviewHero({
           // the card's height, since the row inside is positioned absolutely.
           <div className="order-first @[40rem]:relative @[40rem]:order-none @[40rem]:-my-5 @[40rem]:mr-28 @[40rem]:min-w-0 @[40rem]:flex-1 @[40rem]:self-stretch">
             <HeroImageRow>
-              {/* Mirrored so the nose points left (owner decision). Sized by the trimmed image's
-                  own aspect ratio, never by fixed dimensions. */}
+              {/* Sized by the trimmed image's own aspect ratio, never by fixed dimensions. */}
               {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
               <img
                 src={image.src}
                 alt={image.alt}
-                className={`[transform:scaleX(-1)] @[40rem]:h-[min(100%,11rem)] ${heroImageClassName}`}
+                className={cn(
+                  image.mirrored && MIRRORED_CLASS,
+                  "@[40rem]:h-[min(100%,11rem)]",
+                  heroImageClassName
+                )}
                 data-testid="hero-image"
               />
             </HeroImageRow>

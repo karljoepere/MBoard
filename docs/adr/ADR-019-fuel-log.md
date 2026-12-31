@@ -30,6 +30,10 @@ The original Milestone 7 scope combined a manual refuel log with BMW refuel cand
 - BMW refuel candidates, if revived, must attach evidence to these refuels without creating second expenses.
 - Milestone 8 cost totals must include refuel expenses explicitly, because the maintenance listing hides them.
 
+## Amendment — M12i (31 Dec 2026, ADR-033)
+
+"Add refuel" offers an optional odometer for a car that receives no BMW data. It is saved as a manual odometer reading in the refuel's transaction, not on the refuel: `refuels` has no new column, and consumption, €/km and full-tank tracking stay deferred. The vehicle's fuel type and grade rules are unchanged.
+
 ## Alternatives considered
 
 - **Refuel without an expense, with fuel costs computed from refuels.** Rejected: all financial totals derive from canonical expense rows.

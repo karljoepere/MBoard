@@ -126,6 +126,12 @@ export type SwitchInput = SwapPoint & {
   /** The open period the dialog saw (`null` = nothing on the car); a mismatch is stale. */
   expectedOpenPeriodId: string | null;
   fittingCost: FittingCostInput | null;
+  /**
+   * The set has no wheels and is fitted onto the wheels that are on the car; the set taken off
+   * becomes "Not mounted on wheels" (M12i). Said explicitly, so that a set whose wheels changed
+   * since the review is never mounted differently than the review said.
+   */
+  fitOntoCarWheels?: boolean;
   idempotencyKey: string;
   confirmChronology: boolean;
 };
@@ -145,6 +151,7 @@ export type MountInput = SwapPoint & {
 
 export type TireSetCreateInput = TireSetFields & {
   idempotencyKey: string;
+  /** With `mount`, also the wheels that are on the car: the new tires go onto them (M12i). */
   detachWheelsFromOtherSet: boolean;
   /** "On the car now?": a first mount or a switch to the new set, in the same transaction. */
   mount: MountInput | null;

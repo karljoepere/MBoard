@@ -87,7 +87,8 @@ describe("refuel form context (M7)", () => {
     options: { supported: true, grades: ["98", "95"], defaultGrade: "95" },
     now: "2026-06-05T10:30",
     chips: [{ ...station, ownerId: "o", createdAt: new Date(), updatedAt: new Date() }],
-    stations: []
+    stations: [],
+    asksOdometer: true
   });
 
   it("starts a new refuel at the first chip, the default grade and now", () => {

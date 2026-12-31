@@ -247,13 +247,26 @@ When `https://mboard.ee` has worked for a few days (including a certificate rene
 3. On the server: `cd /opt/mboard && scripts/deploy.sh <new version>`. Read the release's notes first, also for a migration.
 4. Note the last lines: the snapshot and the rollback command. They stay in `.env.rollback` on the server too, until the next deploy.
 
+### Before deploying `v0.20.0` (once)
+
+Nothing to add to `.env.production`, Healthchecks or Resend. Deploy as above. The release has a migration (`0027`, one column), so going back means `scripts/rollback.sh` with the command the deploy prints. After going back, an own car picture is still shown, but mirrored.
+
+**After the deploy, with your connected car almost nothing looks different:**
+
+- Overview: the same picture as before, and no "Update" in the odometer card.
+- Add refuel has no odometer field. Close it again.
+- My Garage › Odometer history: a three-dot button per reading instead of "Wrong reading". Open one and close it again.
+- Factory Specification still has "Import BMW archive (XML)" and now also "Add several" at the option codes.
+- Settings › BMW CarData says "Connected. Live updates are on." You don't sign in to BMW again.
+- `scripts/mboard-compose.sh logs --since 10m web worker` has no `error` line.
+
 ### Before deploying `v0.19.0` (once)
 
 Nothing to add to `.env.production`, Healthchecks or Resend. Deploy as above. The release has a migration (`0026`), so going back means `scripts/rollback.sh` with the command the deploy prints. Open pages from before the deploy can't save an edit: reload them once.
 
 **After the deploy:**
 
-- My Garage › Odometer history has "Wrong reading" beside each reading. Look for one that is wrong or says "Needs chronological review". Marking one also accepts the later readings that fit again.
+- My Garage › Odometer history: look for a reading that is wrong or says "Needs chronological review". A wrong one can be marked there (from `v0.20.0` with "Mark as wrong" in the reading's three-dot menu). Marking one also accepts the later readings that fit again.
 - The Overview shows the same odometer as before the deploy.
 - Settings › BMW CarData says "Connected. Live updates are on." You don't sign in to BMW again.
 - On your iPhone: sign in, open Add refuel and close it, open a gallery photo and close it.

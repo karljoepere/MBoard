@@ -37,7 +37,7 @@ const e2eServer = process.env.MBOARD_E2E_SERVER ?? (process.env.CI ? "production
 if (e2eServer !== "production" && e2eServer !== "development")
   throw new Error("MBOARD_E2E_SERVER must be production or development.");
 
-const WEBKIT_SPECS = /(sign-in-navigation|fuel|gallery)\.spec\.ts$/;
+const WEBKIT_SPECS = /(sign-in-navigation|fuel|gallery|manual-cars)\.spec\.ts$/;
 
 export default defineConfig({
   // The CI runner is slower than a development machine, so expectations may take twice as long
@@ -105,8 +105,9 @@ export default defineConfig({
       }
     },
     // M12h: the engine of Safari, which every browser on an iPhone uses, for signing in, refuels
-    // (date and number fields, dialogs) and the gallery (touch, sticky and viewport-height layout).
-    // It isn't Safari itself: iOS adds its own keyboard, toolbars and file picker.
+    // (date and number fields, dialogs), the gallery (touch, sticky and viewport-height layout) and
+    // the whole path of a car without BMW data (M12i). It isn't Safari itself: iOS adds its own
+    // keyboard, toolbars and file picker.
     {
       name: "desktop-webkit",
       testMatch: WEBKIT_SPECS,

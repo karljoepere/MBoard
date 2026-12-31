@@ -70,6 +70,7 @@ function vehicleModel(
     },
     mode: "personal",
     health: "live",
+    bmwData: { receivesData: true, hadLink: true },
     odometer: null,
     connection:
       connection === null
