@@ -74,6 +74,8 @@ M12c:
 
 - **Learn how MBoard works:** Settings → Help → open one of ten guides (logging a service, schedules versus issues and tasks, expenses, refuels, wheels and tires, modifications, factory specification, gallery and sharing, BMW connection, sign-in and two-factor).
 - **A long odometer history:** My Garage shows the 10 newest readings; "Show all (n)" reveals the rest.
+- **A wrong odometer reading (M12h):** My Garage → Odometer history → "Wrong reading" → confirm. Later readings that were set aside because of it are used again; "Restore" undoes it.
+- **An archived vehicle (M12h):** My Garage → "Restore vehicle". A BMW connection needs a new sign-in.
 - **Many albums:** the Gallery shows 6; "Show all albums (n)" reveals the rest.
 - **BMW in production:** only the real BMW connection can be started; a synthetic mock connection is offered in development and tests only, and an existing one can still be disconnected.
 

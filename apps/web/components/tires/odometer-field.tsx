@@ -5,8 +5,10 @@ import { useEffect, useId, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
-import { tireApiPath, type TireErrorDetailJson } from "@/lib/client/tire-forms";
+import type { ErrorDetailJson } from "@/lib/client/maintenance-forms";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
+import { odometerJumpQuestion } from "@/lib/client/odometer-submission";
+import { tireApiPath } from "@/lib/client/tire-forms";
 import { formatKm } from "@/lib/maintenance-presentation";
 import {
   latestReadingHint,
@@ -133,14 +135,17 @@ export function OdometerField({
   );
 }
 
-/** The odometer chronology review returned by the server, with "Save anyway". */
+/**
+ * The odometer review returned by the server, with "Save anyway": readings that disagree, or
+ * (M12h) a value far above the last one.
+ */
 export function ChronologyReview({
   detail,
   pending,
   onConfirm,
   onBack
 }: {
-  detail: TireErrorDetailJson;
+  detail: ErrorDetailJson;
   pending: boolean;
   onConfirm: () => void;
   onBack: () => void;
@@ -162,12 +167,19 @@ export function ChronologyReview({
       role="alert"
       className="space-y-2 rounded-xl border border-warning/50 bg-warning/10 p-3 text-sm"
     >
-      <p className="font-medium">This odometer value conflicts with other readings.</p>
-      <ul className="list-disc pl-5">
-        {lines.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
+      {lines.length > 0 ? (
+        <>
+          <p className="font-medium">This odometer value conflicts with other readings.</p>
+          <ul className="list-disc pl-5">
+            {lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {detail.review?.jump ? (
+        <p className="font-medium">{odometerJumpQuestion(detail.review.jump)}</p>
+      ) : null}
       <p className="text-xs text-muted">
         Check the value. The swap does not add an odometer reading; the km is stored on the usage
         period only.

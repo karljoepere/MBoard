@@ -296,7 +296,7 @@ async function expire(id: string): Promise<void> {
     await client.query("begin");
     await client.query("select set_config('mboard.owner_id', $1, true)", [A.userId]);
     await client.query(
-      "update guest_links set created_at = now() - interval '2 days', expires_at = now() - interval '1 second' where id = $1",
+      "update guest_links set created_at = now() - interval '2 days', expires_at = now() - interval '1 hour' where id = $1",
       [id]
     );
     await client.query("commit");

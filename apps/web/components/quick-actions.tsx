@@ -4,9 +4,9 @@ import { Camera, CircleDollarSign, Fuel, Gauge, ListTodo, Repeat2, Wrench } from
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
-import { fieldClassName } from "@/components/auth-shell";
 import { QuickRefuelDialog } from "@/components/fuel/launchers";
 import { QuickRecordDialog, type QuickRecordKind } from "@/components/maintenance/quick-record";
+import { OdometerForm } from "@/components/odometer-form";
 import { QuickTireSwitchDialog } from "@/components/tires/quick-switch";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,12 +16,6 @@ import {
   SheetTitle,
   SheetTrigger
 } from "@/components/ui/sheet";
-import {
-  localDateTimeInputValue,
-  odometerOutcomeMessage,
-  odometerRequestBody,
-  submitOdometerReading
-} from "@/lib/client/odometer-submission";
 
 const recordActions = [
   {
@@ -42,84 +36,6 @@ const recordActions = [
 /** Bottom sheet on phones; centred dialog from the `md` breakpoint. */
 const dialogClassName =
   "md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-[min(32rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:pb-5";
-
-type SubmissionState =
-  | { kind: "idle" }
-  | { kind: "pending" }
-  | { kind: "success"; message: string }
-  | { kind: "error"; message: string };
-
-function RecordOdometerForm({ vehicleId }: { vehicleId: string }) {
-  const router = useRouter();
-  const [state, setState] = useState<SubmissionState>({ kind: "idle" });
-  const [defaultMeasuredAt] = useState(() => localDateTimeInputValue(new Date()));
-  const pending = state.kind === "pending";
-
-  return (
-    <form
-      className="mt-5 space-y-4"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (pending) return;
-        const formElement = event.currentTarget;
-        const form = new FormData(formElement);
-        const body = odometerRequestBody(
-          String(form.get("km") ?? ""),
-          String(form.get("measuredAt") ?? "")
-        );
-        if (!body) {
-          setState({ kind: "error", message: "Enter the kilometres and the measurement time." });
-          return;
-        }
-        setState({ kind: "pending" });
-        const result = await submitOdometerReading(vehicleId, body);
-        if (!result.ok) {
-          setState({ kind: "error", message: result.message });
-          return;
-        }
-        setState({ kind: "success", message: odometerOutcomeMessage(result.outcome) });
-        const kmInput = formElement.elements.namedItem("km");
-        if (kmInput instanceof HTMLInputElement) kmInput.value = "";
-        router.refresh();
-      }}
-    >
-      <label className="block text-sm font-medium">
-        Kilometres
-        <input
-          className={fieldClassName}
-          name="km"
-          type="number"
-          inputMode="numeric"
-          min="0"
-          step="1"
-          required
-          aria-describedby="record-odometer-status"
-        />
-      </label>
-      <label className="block min-w-0 text-sm font-medium">
-        Measured at
-        <input
-          className={fieldClassName}
-          name="measuredAt"
-          type="datetime-local"
-          defaultValue={defaultMeasuredAt}
-          required
-        />
-      </label>
-      <div id="record-odometer-status" aria-live="polite" className="min-h-5 text-sm">
-        {state.kind === "success" ? <p className="text-accent">{state.message}</p> : null}
-        {state.kind === "error" ? (
-          <p role="alert" className="text-danger">
-            {state.message}
-          </p>
-        ) : null}
-      </div>
-      <Button type="submit" disabled={pending} aria-busy={pending}>
-        {pending ? "Saving…" : "Save reading"}
-      </Button>
-    </form>
-  );
-}
 
 export function QuickActionsMenu({
   vehicleId,
@@ -302,7 +218,7 @@ export function QuickActionsMenu({
             <SheetDescription>
               Adds a manual reading with its own time. Existing readings are never overwritten.
             </SheetDescription>
-            <RecordOdometerForm key={odometerSession} vehicleId={vehicleId} />
+            <OdometerForm key={odometerSession} vehicleId={vehicleId} />
           </SheetContent>
         </Sheet>
       ) : null}

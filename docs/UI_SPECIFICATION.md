@@ -17,6 +17,19 @@ Shell (M5d): the MBoard logo in the desktop sidebar and the phone header is a li
 - **Track Days:** not in the navigation; `/track-days` is a 404 until its own milestone (the placeholder page was removed).
 - **Settings › Help** (`/settings/help`, Lucide `CircleHelp`, phone subtitle "How MBoard works", between Sharing and Administration): ten collapsible guides (Logging a service; Schedules vs issues and tasks; Expenses; Refuels; Wheels and tires; Modifications; Factory specification; Gallery and sharing; BMW connection; Sign-in and two-factor), static English text of at most about 120 words each, native disclosure rows (keyboard: Enter/Space toggles), all closed at first.
 
+**M12h amendments (30 Dec 2026, ADR-032; these win over older lines below):**
+
+- **My Garage › Odometer history:** every reading has "Wrong reading" with a confirmation. A marked one is struck through with "Marked as wrong on 31 Dec 2026" and has "Restore". Below 640 px the button stands at the right edge of its own row.
+- **Odometer forms:** Quick actions and My Garage share one form with the note "Tallinn time." and the same answers (saved, needs review, already exists). A value far above the last reading asks "That's 758,000 km more than the last reading. Save anyway?" with the last reading below it and the buttons "Save anyway" and "Back to edit".
+- **Archived vehicles:** "Restore vehicle" with one line on what happens. The archive question is "Archive this vehicle? It disappears from the dashboard until you restore it. History is kept." The card isn't dimmed any more; the badge says "Archived".
+- **An edit made elsewhere:** the form stays open with "This record was changed elsewhere. Reload it." and "Reload".
+- **No connection:** every form says to check the connection and try again, enables its buttons again and keeps what was typed.
+- **Log maintenance:** another day clears the prefilled kilometres; the review names the schedules that will be reset and those that were also done later. Editing an event's date offers "Move its linked expense to this date too".
+- **Expenses:** unknown amounts are named beside the comparison, Cost per km and Cost of ownership.
+- **Errors:** a page that fails keeps the navigation and shows "This page couldn't be loaded" with "Try again". When the server has a problem, sign-in says "MBoard can't be reached right now. Try again in a moment."
+- **Long names** wrap everywhere, down to 320 px.
+- **Help** has one more guide, "Your car and its odometer".
+
 Approved visual layouts: `design/mockups/01-overview.png` through `11-settings.png`. Every mockup can contain invented dates, amounts, specs, stock photos or extra features. The text below wins. Do not reproduce sample values or out-of-scope controls. Global nav excludes Diagnostics on every screen. Only render supported actions; don't use misleading connected/live health indicators. Desktop and mobile both responsive.
 
 ## 01 Overview

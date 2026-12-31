@@ -18,9 +18,25 @@ export type MaintenanceViewLike = {
   vehicle: { id: string };
   today: string;
   odometer: { km: number; measuredAt: Date | string; provenance: "manual" | "bmw" } | null;
-  active: Array<{ name: string; schedule: { id: string } }>;
-  inactive: Array<{ name: string; schedule: { id: string } }>;
+  active: ScheduleLike[];
+  inactive: ScheduleLike[];
 };
+
+type ScheduleLike = {
+  name: string;
+  schedule: { id: string };
+  evaluation: { lastPerformed: { date: string | null; eventId: string | null } | null };
+};
+
+function scheduleChoice({ name, schedule, evaluation }: ScheduleLike, active: boolean) {
+  const last = evaluation.lastPerformed;
+  return {
+    id: schedule.id,
+    name,
+    active,
+    lastDone: last?.date ? { on: last.date, eventId: last.eventId } : null
+  };
+}
 
 export function logContextFromView(view: MaintenanceViewLike) {
   return {
@@ -37,8 +53,8 @@ export function logContextFromView(view: MaintenanceViewLike) {
         }
       : null,
     schedules: [
-      ...view.active.map((item) => ({ id: item.schedule.id, name: item.name, active: true })),
-      ...view.inactive.map((item) => ({ id: item.schedule.id, name: item.name, active: false }))
+      ...view.active.map((item) => scheduleChoice(item, true)),
+      ...view.inactive.map((item) => scheduleChoice(item, false))
     ]
   };
 }
@@ -75,7 +91,8 @@ export function eventDraft(event: ServiceEventRecord): ServiceEventDraft {
         scheduleId: item.scheduleId ?? "",
         performed: item.performed
       };
-    })
+    }),
+    updatedAt: event.updatedAt.toISOString()
   };
 }
 
@@ -94,7 +111,8 @@ export function expenseDraft(expense: ExpenseRecord): ExpenseDraft {
     description: expense.description ?? "",
     eventId: expense.eventId ?? "",
     tireSetId: expense.tireSetId ?? "",
-    modificationId: expense.modificationId ?? ""
+    modificationId: expense.modificationId ?? "",
+    updatedAt: expense.updatedAt.toISOString()
   };
 }
 
@@ -107,7 +125,8 @@ export function actionItemDraft(item: ActionItemRecord): ActionItemDraft {
     deadlineOn: item.deadlineOn ?? "",
     estimatedCost: centsText(item.estimatedCostCents),
     notes: item.notes ?? "",
-    resolvedByEventId: item.resolvedByEventId ?? ""
+    resolvedByEventId: item.resolvedByEventId ?? "",
+    updatedAt: item.updatedAt.toISOString()
   };
 }
 
@@ -117,6 +136,7 @@ export function scheduleDraft(schedule: MaintenanceScheduleRecord): ScheduleDraf
     intervalMonths: schedule.intervalMonths === null ? "" : String(schedule.intervalMonths),
     notes: schedule.notes ?? "",
     baselineOn: schedule.baselineOn ?? "",
-    baselineKm: schedule.baselineKm === null ? "" : String(schedule.baselineKm)
+    baselineKm: schedule.baselineKm === null ? "" : String(schedule.baselineKm),
+    updatedAt: schedule.updatedAt.toISOString()
   };
 }

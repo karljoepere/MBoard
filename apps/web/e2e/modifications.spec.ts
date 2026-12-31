@@ -396,7 +396,7 @@ test("refuses forged and cross-tenant modification identifiers through the API",
     (
       await page.request.patch(`/api/v1/vehicles/${vehicleId}/modifications/${otherId}`, {
         headers,
-        data: body
+        data: { ...body, updatedAt: "2026-01-01T00:00:00Z" }
       })
     ).status()
   ).toBe(404);

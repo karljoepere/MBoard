@@ -42,7 +42,7 @@ describe("what the sign-in, reset and registration forms say (M12g)", () => {
       registrationFailure
     ]) {
       expect(say({ status: 429, code: undefined })).toMatch(/too many attempts/i);
-      expect(say({ status: 500, code: undefined })).toMatch(/something went wrong/i);
+      expect(say({ status: 500, code: undefined })).toMatch(/can't be reached right now/i);
       expect(say(null)).toMatch(/couldn't be reached/i);
     }
   });

@@ -183,12 +183,15 @@ export function EditEventLauncher({
   context,
   eventId,
   initial,
-  linkedExpenseCount
+  linkedExpenseCount,
+  expensesOnSameDate
 }: {
   context: LogMaintenanceContext;
   eventId: string;
   initial: ServiceEventDraft;
   linkedExpenseCount: number;
+  /** Linked expenses with the event's own date: an edit of the date can move them too (M12h). */
+  expensesOnSameDate: number;
 }) {
   return (
     <Launcher
@@ -201,7 +204,7 @@ export function EditEventLauncher({
       {(onSaved) => (
         <LogMaintenanceForm
           context={context}
-          mode={{ kind: "edit", eventId, initial, linkedExpenseCount }}
+          mode={{ kind: "edit", eventId, initial, linkedExpenseCount, expensesOnSameDate }}
           onSaved={(message) => onSaved(message)}
         />
       )}

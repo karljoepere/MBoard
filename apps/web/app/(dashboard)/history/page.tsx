@@ -95,7 +95,11 @@ function EventDetail({
   const previousOwner = event.ownershipScope === "previous_owner";
   const covered = coverageLabel(event.coverage);
   return (
-    <article aria-labelledby="history-detail-heading" data-testid="history-detail">
+    <article
+      aria-labelledby="history-detail-heading"
+      data-testid="history-detail"
+      className="break-words"
+    >
       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
         {previousOwner ? "Service event · previous owner" : "Service event"}
       </p>
@@ -109,7 +113,7 @@ function EventDetail({
       ) : null}
       <section className="mt-4">
         <h3 className="text-sm font-semibold">Details</h3>
-        <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[9rem_1fr]">
+        <dl className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 text-sm sm:grid-cols-[9rem_minmax(0,1fr)]">
           <dt className="text-muted">Odometer</dt>
           <dd>{event.odometerKm === null ? "Not recorded" : `${eventKm(event)} (event only)`}</dd>
           <dt className="text-muted">Workshop</dt>
@@ -180,7 +184,7 @@ function EventDetail({
                   <DeleteExpenseButton
                     vehicleId={vehicleId}
                     expenseId={expense.id}
-                    amountCents={expense.amountCents}
+                    amount={expense}
                     deletedFileCount={filesDeletedWith(files, [
                       { kind: "expense", id: expense.id }
                     ])}
@@ -242,11 +246,21 @@ function EventDetail({
           eventId={event.id}
           initial={eventDraft(event)}
           linkedExpenseCount={event.expenses.length}
+          expensesOnSameDate={
+            event.expenses.filter(
+              (expense) =>
+                expense.occurredOn === event.occurredOn &&
+                expense.occurredOnLatest === event.occurredOnLatest
+            ).length
+          }
         />
         <DeleteEventButton
           vehicleId={vehicleId}
           eventId={event.id}
-          linkedExpenseAmounts={event.expenses.map((expense) => expense.amountCents)}
+          linkedExpenses={event.expenses.map(({ amountCents, amountPrecision }) => ({
+            amountCents,
+            amountPrecision
+          }))}
           deletedFileCount={filesDeletedWith(files, [
             { kind: "service_event", id: event.id },
             ...event.expenses.map((expense) => ({ kind: "expense" as const, id: expense.id }))
@@ -491,14 +505,18 @@ export default async function HistoryPage({
                       files={files}
                     />
                   ) : (
-                    <article aria-labelledby="history-detail-heading" data-testid="history-detail">
+                    <article
+                      aria-labelledby="history-detail-heading"
+                      data-testid="history-detail"
+                      className="break-words"
+                    >
                       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
                         Expense
                       </p>
                       <h2 id="history-detail-heading" className="mt-1 text-xl font-semibold">
                         {expenseAmount(selected.expense)}
                       </h2>
-                      <dl className="mt-4 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[9rem_1fr]">
+                      <dl className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 text-sm sm:grid-cols-[9rem_minmax(0,1fr)]">
                         <dt className="text-muted">Date</dt>
                         <dd>
                           {formatDateRange(
@@ -540,7 +558,10 @@ export default async function HistoryPage({
                         <DeleteExpenseButton
                           vehicleId={vehicle.id}
                           expenseId={selected.expense.id}
-                          amountCents={selected.expense.amountCents}
+                          amount={{
+                            amountCents: selected.expense.amountCents,
+                            amountPrecision: selected.expense.amountPrecision
+                          }}
                           deletedFileCount={filesDeletedWith(files, [
                             { kind: "expense", id: selected.expense.id }
                           ])}

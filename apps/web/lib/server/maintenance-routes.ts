@@ -1,9 +1,17 @@
 import "server-only";
 
-import type { ApplicationPrincipal, MaintenanceErrorCode } from "@mboard/domain";
+import type { ApplicationPrincipal, MaintenanceErrorCode, OdometerJump } from "@mboard/domain";
 import { z } from "zod";
 
-import { apiError, invalidRequest, privateJson, rejectUntrustedMutationOrigin } from "./api";
+import {
+  ODOMETER_JUMP,
+  RECORD_CHANGED,
+  apiError,
+  errorWithDetail,
+  invalidRequest,
+  privateJson,
+  rejectUntrustedMutationOrigin
+} from "./api";
 import { currentPrincipal } from "./session";
 
 const MAINTENANCE_ERRORS: Record<MaintenanceErrorCode, { status: number; message: string }> = {
@@ -66,12 +74,18 @@ const MAINTENANCE_ERRORS: Record<MaintenanceErrorCode, { status: number; message
   refuel_owned: {
     status: 409,
     message: "This expense belongs to a refuel. Edit or delete the refuel on the Fuel page."
-  }
+  },
+  record_changed: RECORD_CHANGED,
+  odometer_jump_confirmation_required: ODOMETER_JUMP
 };
 
-export function maintenanceErrorResponse(code: MaintenanceErrorCode): Response {
+/** The documented error body plus a safe detail (how far the odometer is above the last reading). */
+export function maintenanceErrorResponse(
+  code: MaintenanceErrorCode,
+  detail?: { jump: OdometerJump }
+): Response {
   const { status, message } = MAINTENANCE_ERRORS[code];
-  return apiError(status, code, message);
+  return errorWithDetail(status, code, message, detail);
 }
 
 type Context<K extends string> = { params: Promise<Record<K, string>> };
@@ -120,6 +134,39 @@ export async function parseBody<T>(
     response.headers.set("cache-control", "private, no-store");
     return { ok: false, response };
   }
+}
+
+/** The version an edit was made from: the record's `updatedAt` (M12h, ADR-032). */
+export const recordVersion = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
+
+/**
+ * Parses the body of an edit: the fields of `schema` and the required `updatedAt` of the record
+ * the form was filled from. The repository compares it under the row lock.
+ */
+export async function parseEditBody<T>(
+  request: Request,
+  schema: z.ZodType<T>
+): Promise<{ ok: true; data: T; updatedAt: Date } | { ok: false; response: Response }> {
+  let updatedAt: Date | undefined;
+  const body = await parseBody(
+    request,
+    z.preprocess((value, context) => {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+      const { updatedAt: version, ...fields } = value as Record<string, unknown>;
+      const parsed = recordVersion.safeParse(version);
+      if (parsed.success) updatedAt = parsed.data;
+      else
+        context.addIssue({
+          code: "custom",
+          path: ["updatedAt"],
+          message: "Send the record's updatedAt."
+        });
+      return fields;
+    }, schema)
+  );
+  if (!body.ok) return body;
+  if (!updatedAt) throw new Error("An edit without a version passed the validation.");
+  return { ok: true, data: body.data, updatedAt };
 }
 
 export { privateJson };

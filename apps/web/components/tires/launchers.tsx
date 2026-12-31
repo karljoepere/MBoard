@@ -6,15 +6,15 @@ import { useId, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "@/components/maintenance/form-dialog";
 import { AddLabel, Launcher } from "@/components/maintenance/launchers";
-import { PeriodForm, TireSetForm, WheelSetForm } from "@/components/tires/record-forms";
-import { ChangeWheelsForm, SwitchTiresForm } from "@/components/tires/switch-forms";
 import {
-  sendTireRequest,
-  tireApiPath,
-  type BoundaryDraft,
-  type TireSetDraft,
-  type WheelSetDraft
-} from "@/lib/client/tire-forms";
+  PeriodForm,
+  TireSetForm,
+  WheelSetForm,
+  type PeriodDraft
+} from "@/components/tires/record-forms";
+import { ChangeWheelsForm, SwitchTiresForm } from "@/components/tires/switch-forms";
+import { sendJson } from "@/lib/client/maintenance-forms";
+import { tireApiPath, type TireSetDraft, type WheelSetDraft } from "@/lib/client/tire-forms";
 import type { TireContext } from "@/lib/tire-context";
 
 type ButtonVariant = "default" | "outline" | "subtle" | "ghost";
@@ -130,7 +130,7 @@ export function PeriodLauncher({
   context: TireContext;
   tireSetId: string;
   defaultWheelSetId: string | null;
-  initial?: { id: string; wheelSetId: string; start: BoundaryDraft; end: BoundaryDraft | null };
+  initial?: PeriodDraft;
   label: string;
 }) {
   return (
@@ -216,7 +216,7 @@ export function TireActionButton({
       confirmLabel={confirmLabel}
       destructive={destructive}
       onConfirm={async () => {
-        const result = await sendTireRequest(url, method);
+        const result = await sendJson(url, method);
         if (!result.ok) return { ok: false, message: result.message };
         if (redirectTo) router.push(redirectTo);
         router.refresh();
@@ -258,7 +258,7 @@ export function ArchiveTireSetButton({
       destructive={false}
       onOpen={() => setAlsoWheels(false)}
       onConfirm={async () => {
-        const result = await sendTireRequest(
+        const result = await sendJson(
           tireApiPath(vehicleId, "tire-sets", tireSetId, "archive"),
           "POST",
           wheelsName && alsoWheels ? { alsoArchiveWheels: true } : undefined

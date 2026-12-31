@@ -26,7 +26,12 @@ const utcTimestamp = (name: string) => timestamp(name, { mode: "date", withTimez
 export const appRole = pgEnum("app_role", ["member", "administrator"]);
 export const fuelType = pgEnum("fuel_type", ["gasoline", "diesel", "electric", "hybrid", "other"]);
 export const odometerProvenance = pgEnum("odometer_provenance", ["manual", "bmw"]);
-export const odometerReviewStatus = pgEnum("odometer_review_status", ["accepted", "needs_review"]);
+export const odometerReviewStatus = pgEnum("odometer_review_status", [
+  "accepted",
+  "needs_review",
+  /** Marked as wrong by the owner (M12h): kept, and used nowhere. */
+  "rejected"
+]);
 export const bmwProviderMode = pgEnum("bmw_provider_mode", ["mock", "personal"]);
 export const bmwConnectionStatus = pgEnum("bmw_connection_status", [
   "disabled",
@@ -313,7 +318,11 @@ export const odometerReadings = pgTable(
     createdByUserId: uuid("created_by_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
-    createdAt: utcTimestamp("created_at").defaultNow().notNull()
+    createdAt: utcTimestamp("created_at").defaultNow().notNull(),
+    rejectedAt: utcTimestamp("rejected_at"),
+    rejectedByUserId: uuid("rejected_by_user_id").references(() => users.id, {
+      onDelete: "restrict"
+    })
   },
   (table) => [
     foreignKey({
@@ -333,7 +342,12 @@ export const odometerReadings = pgTable(
       table.measuredAt,
       table.km
     ),
-    check("odometer_km_nonnegative", sql`${table.km} >= 0`)
+    check("odometer_km_nonnegative", sql`${table.km} >= 0`),
+    // Compared as text: a new enum value can't be used in the transaction that adds it (0026).
+    check(
+      "odometer_rejected_consistent",
+      sql`(${table.reviewStatus}::text = 'rejected') = (${table.rejectedAt} is not null) and (${table.rejectedAt} is null) = (${table.rejectedByUserId} is null)`
+    )
   ]
 );
 

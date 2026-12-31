@@ -69,6 +69,8 @@ export type RefuelDraft = {
   total: string;
   /** Europe/Tallinn wall time, "YYYY-MM-DDTHH:mm". */
   refuelledAt: string;
+  /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
+  updatedAt?: string;
 };
 
 export type RefuelBody = {

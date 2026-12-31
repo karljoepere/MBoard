@@ -41,7 +41,9 @@ export const odometerWriteSchema = z
       // The repository applies the same rule and would answer a server error.
       .refine((value) => value.getTime() <= Date.now() + MAX_MANUAL_ODOMETER_FUTURE_SKEW_MS, {
         message: "The time cannot be in the future."
-      })
+      }),
+    /** Save a reading far above the last one (M12h). */
+    confirmJump: z.boolean().optional().default(false)
   })
   .strict();
 
@@ -71,14 +73,16 @@ export const invitationRegistrationSchema = z
   .strict();
 
 /**
- * Vehicle PATCH body: the vehicle fields plus an optional `confirmVinCorrection`, which must be
+ * Vehicle PATCH body: the vehicle fields, the `updatedAt` they were edited from (M12h) and an
+ * optional `confirmVinCorrection`, which must be
  * `true` to change an existing unverified VIN (the server enforces the VIN policy).
  */
 export function parseVehicleUpdate(body: unknown) {
-  const { confirmVinCorrection, ...vehicle } =
+  const { confirmVinCorrection, updatedAt, ...vehicle } =
     body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
   return {
     input: vehicleWriteSchema.parse(vehicle),
+    updatedAt: new Date(z.iso.datetime({ offset: true }).parse(updatedAt)),
     confirmVinCorrection: z.boolean().optional().parse(confirmVinCorrection) === true
   };
 }

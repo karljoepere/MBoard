@@ -15,6 +15,7 @@ import {
   type SwitchOutcome,
   type TireCreated,
   type TireErrorCode,
+  recordChanged,
   type TireErrorDetail,
   type TireRepositoryPort,
   type TireResult,
@@ -482,10 +483,15 @@ export class TireRepository implements TireRepositoryPort {
     ownerId: string,
     vehicleId: string,
     wheelSetId: string,
-    input: WheelSetFields
+    input: WheelSetFields,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<WheelSetRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockVehicleTires(tx, ownerId, vehicleId))) return fail("not_found");
+      // Every tire edit of the vehicle waits at the lock above, so this read is the stored version.
+      const existing = await this.wheelSetIn(tx, ownerId, vehicleId, wheelSetId);
+      if (!existing) return fail("not_found");
+      if (recordChanged(existing, expectedUpdatedAt)) return fail("record_changed");
       const [row] = await tx
         .update(wheelSets)
         .set({ ...wheelValues(input), updatedAt: new Date() })
@@ -790,12 +796,14 @@ export class TireRepository implements TireRepositoryPort {
     ownerId: string,
     vehicleId: string,
     tireSetId: string,
-    input: TireSetUpdateInput
+    input: TireSetUpdateInput,
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<TireSetRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockVehicleTires(tx, ownerId, vehicleId))) return fail("not_found");
       const existing = await this.tireSetIn(tx, ownerId, vehicleId, tireSetId);
       if (!existing) return fail("not_found");
+      if (recordChanged(existing, expectedUpdatedAt)) return fail("record_changed");
       const wheelsChanged = existing.wheelSetId !== input.wheelSetId;
       if (wheelsChanged) {
         const open = await this.openPeriodOf(tx, ownerId, vehicleId);
@@ -1349,13 +1357,15 @@ export class TireRepository implements TireRepositoryPort {
     ownerId: string,
     vehicleId: string,
     periodId: string,
-    input: PeriodFields & { today: string }
+    input: PeriodFields & { today: string },
+    expectedUpdatedAt?: Date
   ): Promise<TireResult<TireUsagePeriodRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockVehicleTires(tx, ownerId, vehicleId))) return fail("not_found");
       const periods = await this.periodsIn(tx, ownerId, vehicleId);
       const existing = periods.find((period) => period.id === periodId);
       if (!existing) return fail("not_found");
+      if (recordChanged(existing, expectedUpdatedAt)) return fail("record_changed");
       // A switch closes the open period; an edit never opens or closes one.
       if ((existing.end === null) !== (input.end === null)) return fail("period_end_change");
       if (existing.end === null && existing.wheelSetId !== input.wheelSetId)

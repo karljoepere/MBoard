@@ -1,24 +1,14 @@
 "use client";
 
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { useHydrated } from "@/lib/client/use-hydrated";
 import { historyFiltersLabel } from "@/lib/maintenance-presentation";
 import { cn } from "@/lib/utils";
 
 /** Matches Tailwind's `lg` breakpoint, where the filter row is always shown. */
 const DESKTOP_QUERY = "(min-width: 1024px)";
-
-const noSubscription = () => () => {};
-
-/** False during server rendering and hydration, true once the client has taken over. */
-function useHydrated(): boolean {
-  return useSyncExternalStore(
-    noSubscription,
-    () => true,
-    () => false
-  );
-}
 
 /**
  * The History filter form. From the desktop breakpoint (1024 px) it is the unchanged, always

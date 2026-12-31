@@ -1,6 +1,6 @@
 # ADR-031 — Sign-in limits, verification, withdrawn access and error logging
 
-Status: implemented on `feat/m12g-auth-security` (Milestone 12g), pending review. Owner decisions of 27–28 Dec 2026. Amends ADR-011 (identity), ADR-025 (guest links), ADR-026 (operations) and ADR-027 (two-factor sign-in).
+Status: accepted (Milestone 12g, merged through PR #27, `v0.18.0`). Owner decisions of 27–28 Dec 2026. Amends ADR-011 (identity), ADR-025 (guest links), ADR-026 (operations) and ADR-027 (two-factor sign-in).
 
 ## Context
 

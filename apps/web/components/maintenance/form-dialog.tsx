@@ -43,7 +43,21 @@ export type MutationState =
   | { kind: "idle" }
   | { kind: "pending" }
   | { kind: "success"; message: string }
-  | { kind: "error"; message: string };
+  | {
+      kind: "error";
+      message: string;
+      /** The record was saved elsewhere meanwhile: only a reload shows what is stored (M12h). */
+      reload?: boolean;
+    };
+
+/** A refused or failed request, as the form shows it; every typed value stays. */
+export function failedState(failure: { message: string; code?: string }): MutationState {
+  return {
+    kind: "error",
+    message: failure.message,
+    ...(failure.code === "record_changed" ? { reload: true } : {})
+  };
+}
 
 export function MutationStatus({ id, state }: { id: string; state: MutationState }) {
   return (
@@ -53,6 +67,17 @@ export function MutationStatus({ id, state }: { id: string; state: MutationState
         <p role="alert" className="text-danger">
           {state.message}
         </p>
+      ) : null}
+      {state.kind === "error" && state.reload ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="mt-2"
+          onClick={() => window.location.reload()}
+        >
+          Reload
+        </Button>
       ) : null}
     </div>
   );
@@ -87,7 +112,7 @@ export function ConfirmDialog({
   description: ReactNode;
   confirmLabel: string;
   destructive?: boolean;
-  onConfirm: () => Promise<{ ok: true } | { ok: false; message: string }>;
+  onConfirm: () => Promise<{ ok: true } | { ok: false; message: string; code?: string }>;
   /** Called each time the dialog opens, for example to reset an option. */
   onOpen?: () => void;
   /** Options between the description and the buttons, for example a checkbox. */
@@ -134,7 +159,7 @@ export function ConfirmDialog({
                   setState({ kind: "pending" });
                   const result = await onConfirm();
                   if (!result.ok) {
-                    setState({ kind: "error", message: result.message });
+                    setState(failedState(result));
                     return;
                   }
                   setState({ kind: "idle" });

@@ -28,6 +28,7 @@ export type RefuelRow = {
   litres: number;
   totalCents: number;
   priceMilli: number;
+  updatedAt: string;
 };
 
 type PageResponse = {
@@ -45,7 +46,8 @@ function plainRow(row: RefuelRow): RefuelRow {
     grade: row.grade,
     litres: row.litres,
     totalCents: row.totalCents,
-    priceMilli: row.priceMilli
+    priceMilli: row.priceMilli,
+    updatedAt: row.updatedAt
   };
 }
 

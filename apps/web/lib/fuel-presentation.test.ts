@@ -107,7 +107,8 @@ describe("refuel form context (M7)", () => {
         station,
         grade: "98",
         litres: 45.3,
-        totalCents: 8108
+        totalCents: 8108,
+        updatedAt: "2026-06-05T07:31:00.123Z"
       })
     ).toEqual({
       draft: {
@@ -117,7 +118,8 @@ describe("refuel form context (M7)", () => {
         grade: "98",
         litres: "45.30",
         total: "81.08",
-        refuelledAt: "2026-06-05T10:30"
+        refuelledAt: "2026-06-05T10:30",
+        updatedAt: "2026-06-05T07:31:00.123Z"
       },
       station
     });

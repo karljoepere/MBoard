@@ -53,7 +53,7 @@ ROADMAP item 11b. The owner wants to give a potential buyer, and occasionally fr
 ### Owner UI
 
 - Settings → Sharing, between Data & storage and Administration. The link is shown once after creation with a copy button and a selectable field. Revoke (active or paused links) and Remove (expired or revoked).
-- **Paused:** a link of an archived vehicle doesn't open ("Not working · the vehicle is archived"). Unarchiving brings it back if it hasn't expired; it can be revoked at any time.
+- **Paused:** a link of an archived vehicle doesn't open ("Not working · the vehicle is archived"). "Restore vehicle" in My Garage (since M12h, ADR-032; before that an archived vehicle could not come back) opens it again if it hasn't expired or been revoked; it can be revoked at any time.
 
 ### Also in this milestone
 

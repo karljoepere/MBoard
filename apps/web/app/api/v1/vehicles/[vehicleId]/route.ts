@@ -1,6 +1,7 @@
-import { VinPolicyError, type VehicleDeletionErrorCode } from "@mboard/domain";
+import { RecordChangedError, VinPolicyError, type VehicleDeletionErrorCode } from "@mboard/domain";
 import { z } from "zod";
 import {
+  RECORD_CHANGED,
   apiError,
   duplicateVin,
   invalidRequest,
@@ -28,13 +29,16 @@ export async function PATCH(
   const id = await vehicleId(context);
   if (!id.success) return apiError(400, "invalid_request", "Invalid vehicle identifier.");
   try {
-    const { input, confirmVinCorrection } = parseVehicleUpdate(await request.json());
+    const { input, confirmVinCorrection, updatedAt } = parseVehicleUpdate(await request.json());
     const updated = await vehicleService.update(principal, id.data, input, {
-      confirmVinCorrection
+      confirmVinCorrection,
+      expectedUpdatedAt: updatedAt
     });
     if (!updated) return apiError(404, "not_found", "Vehicle not found.");
     return Response.json({ data: updated });
   } catch (error) {
+    if (error instanceof RecordChangedError)
+      return apiError(RECORD_CHANGED.status, "record_changed", RECORD_CHANGED.message);
     if (error instanceof VinPolicyError)
       return error.decision === "locked"
         ? apiError(409, "vin_locked", error.message)

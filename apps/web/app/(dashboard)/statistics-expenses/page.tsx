@@ -81,7 +81,7 @@ function Summary({ view }: { view: ExpensesPageView }) {
           icon={Gauge}
           label="Cost per km"
           value={perKm.value}
-          sublines={[perKm.subline]}
+          sublines={perKm.sublines}
           testId="expenses-cost-per-km"
         />
       ) : null}

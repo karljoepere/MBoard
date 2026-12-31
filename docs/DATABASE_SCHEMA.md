@@ -15,7 +15,7 @@ The implemented Milestone 2–3 subset is executable through committed Drizzle m
 | telemetry_latest | vehicle_id+descriptor unique, sample_id, monotonic timestamp; older samples do not overwrite |
 | telemetry_availability | owner_id+vehicle+descriptor, latest availability/reason timestamp; null/unavailable never erases last valid sample |
 | sync_runs | owner/connection/vehicle, kind/status, requested/started/completed time, bounded attempts/next attempt/error; 90-day retention |
-| odometer_readings | vehicle_id, km, measured_at/date, source, precision, manual correction/superseded id; chronological sanity review, no silent rewrites |
+| odometer_readings | vehicle_id, km, measured_at, source, precision, review status (accepted, needs_review, rejected) with who and when; no silent rewrites |
 | events | vehicle_id, event_type, title, occurred_on, occurred_at optional, odometer optional, precision, shop, notes, source, ownership_scope, status (draft/completed/quote), external source ref, idempotency key |
 | event_work_items | event_id, description, maintenance_type_id optional, performed flag, part info, quantity, notes; multi-work visit |
 | expenses | vehicle_id, event_id optional, occurred_on, category, amount_minor, currency, estimated flag, payer_scope, status (confirmed/quote/refunded), invoice_id optional; unique import id; signed adjustments explicit |
@@ -176,7 +176,7 @@ Forward migration `0017_m10b_gallery` adds three owner-scoped tables without alt
 |---|---|
 | `gallery_photos` | `(owner_id, vehicle_id)` → vehicles (`gallery_photos_owner_vehicle_fk`, RESTRICT); `storage_key` and `thumbnail_storage_key`, random UUIDs, different, each unique (`gallery_photos_storage_keys_valid`, `gallery_photos_storage_key_unique`, `gallery_photos_thumbnail_storage_key_unique`); `byte_size` and `thumbnail_byte_size` 1–20 971 520 (`gallery_photos_byte_sizes_valid`); `sha256` of the full image, 64 lower-case hex (`gallery_photos_sha256_valid`); `width`, `height`, `thumbnail_width`, `thumbnail_height` > 0 (`gallery_photos_dimensions_valid`); `caption` null or 1–200, trimmed, no control characters (`gallery_photos_caption_valid`); `taken_local` `timestamp without time zone`, null or ≥ 1990-01-01 (`gallery_photos_taken_local_plausible`); timestamps; unique `(owner_id, vehicle_id, id)`; indexes `gallery_photos_owner_idx (owner_id)` and `gallery_photos_owner_vehicle_idx (owner_id, vehicle_id)` |
 | `gallery_albums` | `(owner_id, vehicle_id)` → vehicles (`gallery_albums_owner_vehicle_fk`, RESTRICT); `name` 1–60, trimmed, no control characters (`gallery_albums_name_valid`); unique index `gallery_albums_owner_vehicle_name_unique (owner_id, vehicle_id, lower(name))`; `cover_photo_id` null or a photo linked to this album: `(owner_id, vehicle_id, id, cover_photo_id)` → `gallery_album_photos (owner_id, vehicle_id, album_id, photo_id)` (`gallery_albums_cover_in_album_fk`, NO ACTION, so the cover must be cleared before its link goes); timestamps; unique `(owner_id, vehicle_id, id)` |
-| `gallery_album_photos` | primary key `(album_id, photo_id)` (`gallery_album_photos_pk`); `(owner_id, vehicle_id, album_id)` → albums (`gallery_album_photos_album_fk`) and `(owner_id, vehicle_id, photo_id)` → photos (`gallery_album_photos_photo_fk`), both ON DELETE CASCADE (link rows only), so a photo and its album always belong to the same vehicle; unique `(owner_id, vehicle_id, album_id, photo_id)` (the cover FK's target); index `gallery_album_photos_photo_idx (owner_id, vehicle_id, photo_id)`; `created_at` |
+| `gallery_album_photos` | primary key `(album_id, photo_id)` (`gallery_album_photos_pk`); `(owner_id, vehicle_id, album_id)` → albums (`gallery_album_photos_album_fk`) and `(owner_id, vehicle_id, photo_id)` → photos (`gallery_album_photos_photo_fk`), both ON DELETE CASCADE (link rows only), so a photo and its album always belong to the same vehicle; unique `(owner_id, vehicle_id, album_id, photo_id)` (the cover FK's target); index `gallery_album_photos_photo_idx (owner_id, vehicle_id, photo_id)`; `added_at` |
 
 `taken_local` is the camera's wall-clock time from EXIF, stored without a time zone because EXIF gives none reliably; it is never converted. Ordering compares it with `created_at at time zone 'Europe/Tallinn'`.
 
@@ -283,3 +283,16 @@ Additive: no table, row, policy or existing grant changes. Reviewed on the pushe
 Both have the `0019` hardening: `SECURITY DEFINER`, owned by the migration owner, a fixed `search_path`, qualified names, nothing for PUBLIC. The guarded upgrade check applies `0000`–`0024`, seeds an owner with a guest link and rate-limit rows, applies `0025` and verifies both functions, their rights and that nothing else changed.
 
 `endpoint_rate_limits` keeps its columns. Since M12g a window is stored as up to thirteen rows of one twelfth each (`window_started_at`), and a request counts the rows of the last window.
+
+## Milestone 12h physical additions (migration `0026_m12h_odometer_review`)
+
+Additive; every reading keeps its status. Reviewed on the pushed SHA before the owner applies it to `mboard_dev` (production gets it from `scripts/deploy.sh`, after the deploy's backup). Design: ADR-032.
+
+- `odometer_review_status` has the new value `rejected`.
+- `odometer_readings`: `rejected_at` (UTC) and `rejected_by_user_id` → `users` (RESTRICT), both null for every other status (`odometer_rejected_consistent`). The CHECK compares the status as text, because PostgreSQL can't use a new enum value in the transaction that adds it.
+- **Grant:** the web roles may update `review_status`, `rejected_at` and `rejected_by_user_id` and no other column. Forced RLS with the owner policy is unchanged. The worker roles have no UPDATE; nobody but the migration owner has DELETE.
+- `delete_archived_vehicle` needs no change: it deletes a vehicle's readings whatever their status. The export has the status and `rejectedAt`.
+
+The guarded upgrade check applies `0000`–`0025`, seeds readings of both statuses, applies `0026` and verifies that rows, policies and all other grants are unchanged.
+
+CI also runs `drizzle-kit generate` and fails if `schema.ts` and the migrations differ.

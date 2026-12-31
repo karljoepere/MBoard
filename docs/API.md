@@ -1,4 +1,4 @@
-# Internal HTTP API — through Milestone 12g
+# Internal HTTP API — through Milestone 12h
 
 Base path: `/api/v1`. This is a same-origin internal API for the web application, not a public consumer API. JSON requests use `Content-Type: application/json`; successful payloads use `{ "data": ... }`; failures use `{ "error": { "code", "message", "issues?" } }`. Every custom mutation requires an `Origin` exactly matching the configured application origin in addition to the session/invitation credential. Missing, opaque, malformed, and cross-origin values receive `403 invalid_origin`.
 
@@ -57,7 +57,7 @@ Unknown values remain `null`; zero is valid where the domain permits it. Selecti
 - `GET /api/v1/vehicles/{vehicleId}/odometer-readings`
 - `POST /api/v1/vehicles/{vehicleId}/odometer-readings` — body `{ km, measuredAt }`, where `km` is a non-negative integer and `measuredAt` is an offset-bearing ISO timestamp.
 
-Every reading is append-only with `manual` provenance and its own timestamp. Measurements more than five minutes ahead of server time are rejected. The first successfully stored accepted value at a timestamp is authoritative; a different mileage at that exact timestamp is stored as `needs_review`. Exact repeated submissions are idempotent: the existing row is returned with HTTP `200` and `meta.duplicate=true` instead of adding history. A new row returns `201` and `meta.duplicate=false`. Legitimate historical values between accepted neighbors remain accepted; chronology conflicts are preserved as `needs_review` and excluded from the latest applicable reading.
+Every reading is append-only with `manual` provenance and its own timestamp. Measurements more than five minutes ahead of server time are rejected. The first successfully stored accepted value at a timestamp is authoritative; a different mileage at that exact timestamp is stored as `needs_review`. Exact repeated submissions are idempotent: the existing row is returned with HTTP `200` and `meta.duplicate=true` instead of adding history. A new row returns `201` and `meta.duplicate=false`. Legitimate historical values between accepted neighbors remain accepted; chronology conflicts are preserved as `needs_review` and excluded from the latest applicable reading. Since M12h a wrong reading can be marked and a jump is asked about; see "Data accuracy (Milestone 12h)".
 
 ## BMW CarData and telemetry
 
@@ -281,3 +281,14 @@ ADR-031.
 - `GET /api/v1/admin/overview`: a user's `status` is `Admitted`, `Access withdrawn` or `Pending` (a registration that was never finished).
 - `POST` and `PATCH` of a vehicle: `409 duplicate_vin` when the owner already has a vehicle with this VIN.
 - Attachment and gallery uploads: `429 too_many_uploads` above 2 at a time per owner or 4 in total.
+
+## Data accuracy (Milestone 12h)
+
+ADR-032. All routes are owner-scoped like the other vehicle routes (session, exact Origin on mutations, UUID path IDs).
+
+- `PATCH /api/v1/vehicles/{vehicleId}/odometer-readings/{readingId}` — `{ action: "reject" | "restore" }` and nothing else. Marks a reading as wrong or restores it and checks the set-aside readings again. Returns `{ data: reading, meta: { accepted } }`, where `accepted` is the number of set-aside readings that fit now. Repeating it changes nothing. `404` for an unknown or foreign reading and for an archived vehicle.
+- `POST …/odometer-readings` — optional `confirmJump`. `409 odometer_jump_confirmation_required` with `error.detail.jump` (`{ differenceKm, lastKm, lastMeasuredAt }`) for a value far above the last accepted reading; nothing is saved. `POST` and `PATCH …/service-events` take `confirmJump` too; tire switches, changes of wheels and first mounts use their `confirmChronology`.
+- `GET …/odometer-readings` — `reviewStatus` is `accepted`, `needs_review` or `rejected`; `rejectedAt` is set for the last one.
+- `POST /api/v1/vehicles/{vehicleId}/restore` (no body) — brings an archived vehicle back: `{ data: { restored: true } }`; `404` when there is no such archived vehicle.
+- **`updatedAt` is required** in `PATCH` of a vehicle, refuel, service event, action item, expense, maintenance schedule, modification, tire set, wheel set and tire period: the value of the record the edit was made from. `409 record_changed` ("This record was changed elsewhere. Reload it.") when the record has another one; nothing is written.
+- `PATCH …/service-events/{eventId}` — optional `moveExpenseDates`: linked expenses that have the event's old date get the new one in the same transaction.

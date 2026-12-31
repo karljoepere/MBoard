@@ -6,6 +6,7 @@ import type {
   CreatedResult,
   CustomTypeRecord,
   EventDeletion,
+  EventUpdateOptions,
   ExpenseCreateInput,
   ExpenseFields,
   ExpenseRecord,
@@ -24,7 +25,7 @@ import type {
   WorkItemInput,
   MaintenanceErrorCode
 } from "@mboard/domain";
-import { expenseLinkError } from "@mboard/domain";
+import { expenseLinkError, recordChanged } from "@mboard/domain";
 
 import { attachmentAuditSuffix, detachRecordsInTransaction } from "./attachment-repository";
 
@@ -485,7 +486,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     scheduleId: string,
-    input: ScheduleUpdateInput
+    input: ScheduleUpdateInput,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<MaintenanceScheduleRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
@@ -493,6 +495,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       await advisoryLock(tx, `${ownerId}:${vehicleId}:maintenance-schedules`);
       const existing = await this.scheduleIn(tx, ownerId, vehicleId, scheduleId, true);
       if (!existing) return { ok: false, error: "not_found" };
+      if (recordChanged(existing, expectedUpdatedAt)) return { ok: false, error: "record_changed" };
       const type =
         existing.type.kind === "catalogue"
           ? { catalogueKey: existing.type.key, customTypeId: null }
@@ -728,9 +731,13 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     eventId: string
-  ): Promise<boolean> {
+  ): Promise<{ updatedAt: Date; occurredOn: string; occurredOnLatest: string | null } | null> {
     const [row] = await tx
-      .select({ id: serviceEvents.id })
+      .select({
+        updatedAt: serviceEvents.updatedAt,
+        occurredOn: serviceEvents.occurredOn,
+        occurredOnLatest: serviceEvents.occurredOnLatest
+      })
       .from(serviceEvents)
       .where(
         and(
@@ -741,7 +748,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
       )
       .for("update")
       .limit(1);
-    return Boolean(row);
+    return row ?? null;
   }
 
   async createEvent(
@@ -855,18 +862,40 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     eventId: string,
-    input: ServiceEventFields
+    input: ServiceEventFields,
+    options: EventUpdateOptions = {}
   ): Promise<MaintenanceResult<ServiceEventRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
         return { ok: false, error: "not_found" };
-      if (!(await this.lockEvent(tx, ownerId, vehicleId, eventId)))
-        return { ok: false, error: "not_found" };
+      // An expense edit locks its expense and then the event, so the expenses come first here too.
+      const linked = options.moveExpenseDates
+        ? await tx
+            .select({
+              id: expenses.id,
+              occurredOn: expenses.occurredOn,
+              occurredOnLatest: expenses.occurredOnLatest
+            })
+            .from(expenses)
+            .where(
+              and(
+                eq(expenses.ownerId, ownerId),
+                eq(expenses.vehicleId, vehicleId),
+                eq(expenses.eventId, eventId)
+              )
+            )
+            .orderBy(asc(expenses.id))
+            .for("update")
+        : [];
+      const existing = await this.lockEvent(tx, ownerId, vehicleId, eventId);
+      if (!existing) return { ok: false, error: "not_found" };
+      if (recordChanged(existing, options.expectedUpdatedAt))
+        return { ok: false, error: "record_changed" };
       if (!(await this.schedulesBelong(tx, ownerId, vehicleId, input.workItems)))
         return { ok: false, error: "invalid_schedule" };
       if (input.ownershipScope === "previous_owner") {
         // Expenses lock their event row through the scope FK; the event row is locked above.
-        const [linked] = await tx
+        const [expense] = await tx
           .select({ id: expenses.id })
           .from(expenses)
           .where(
@@ -877,7 +906,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
             )
           )
           .limit(1);
-        if (linked) return { ok: false, error: "previous_owner_costs" };
+        if (expense) return { ok: false, error: "previous_owner_costs" };
       }
       await tx
         .update(serviceEvents)
@@ -909,13 +938,37 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
           )
         );
       await this.insertWorkItems(tx, ownerId, vehicleId, eventId, input.workItems);
+      // Only the expenses that had the event's date: one paid on another day keeps its own.
+      const moved = linked.filter(
+        (expense) =>
+          expense.occurredOn === existing.occurredOn &&
+          expense.occurredOnLatest === existing.occurredOnLatest
+      );
+      if (moved.length > 0)
+        await tx
+          .update(expenses)
+          .set({
+            occurredOn: input.occurredOn,
+            occurredOnLatest: input.occurredOnLatest,
+            updatedAt: new Date()
+          })
+          .where(
+            and(
+              eq(expenses.ownerId, ownerId),
+              eq(expenses.vehicleId, vehicleId),
+              inArray(
+                expenses.id,
+                moved.map(({ id }) => id)
+              )
+            )
+          );
       await audit(tx, {
         ownerId,
         vehicleId,
         action: "service_event.updated",
         entityType: "service_event",
         entityId: eventId,
-        safeSummary: `Owner edited a service event (${plural(input.workItems.length, "work item")}).${provenanceAuditSuffix(
+        safeSummary: `Owner edited a service event (${plural(input.workItems.length, "work item")}${moved.length > 0 ? `; ${plural(moved.length, "linked expense")} moved to its date` : ""}).${provenanceAuditSuffix(
           { source: "app", ownershipScope: input.ownershipScope }
         )}`
       });
@@ -1217,7 +1270,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     expenseId: string,
-    input: ExpenseFields
+    input: ExpenseFields,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<ExpenseRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
@@ -1235,6 +1289,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         .for("update")
         .limit(1);
       if (!existing) return { ok: false, error: "not_found" };
+      if (recordChanged(existing, expectedUpdatedAt)) return { ok: false, error: "record_changed" };
       if (await isRefuelOwned(tx, ownerId, expenseId)) return { ok: false, error: "refuel_owned" };
       const eventError = await this.expenseEventError(tx, ownerId, vehicleId, input.eventId);
       if (eventError) return { ok: false, error: eventError };
@@ -1426,7 +1481,8 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
     ownerId: string,
     vehicleId: string,
     itemId: string,
-    input: ActionItemFields
+    input: ActionItemFields,
+    expectedUpdatedAt?: Date
   ): Promise<MaintenanceResult<ActionItemRecord>> {
     return this.inTransaction(ownerId, async (tx) => {
       if (!(await lockActiveVehicle(tx, ownerId, vehicleId)))
@@ -1444,6 +1500,7 @@ export class MaintenanceRepository implements MaintenanceRepositoryPort {
         .for("update")
         .limit(1);
       if (!existing) return { ok: false, error: "not_found" };
+      if (recordChanged(existing, expectedUpdatedAt)) return { ok: false, error: "record_changed" };
       if (input.resolvedByEventId !== null && input.status !== "completed")
         return { ok: false, error: "invalid_event" };
       if (!(await this.eventBelongs(tx, ownerId, vehicleId, input.resolvedByEventId)))

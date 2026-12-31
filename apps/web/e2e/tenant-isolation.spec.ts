@@ -35,7 +35,7 @@ test("guessed cross-tenant IDs are denied by the versioned API", async ({ page }
   expect(await ownResponse.json()).toEqual({ data: [] });
 
   const update = await page.request.patch(`/api/v1/vehicles/${foreignVehicleId}`, {
-    data: validVehicleWrite,
+    data: { ...validVehicleWrite, updatedAt: "2026-01-01T00:00:00Z" },
     headers: { origin }
   });
   expect(update.status()).toBe(404);

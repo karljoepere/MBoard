@@ -478,18 +478,32 @@ describe("runtime database privileges", () => {
       audit_delete: boolean;
       odometer_insert: boolean;
       odometer_update: boolean;
+      odometer_delete: boolean;
+      odometer_columns: string;
+      worker_odometer_columns: string | null;
       users_delete: boolean;
     }>(sql`select
       has_table_privilege(current_user, 'audit_records', 'INSERT') as audit_insert,
       has_table_privilege(current_user, 'audit_records', 'DELETE') as audit_delete,
       has_table_privilege(current_user, 'odometer_readings', 'INSERT') as odometer_insert,
       has_table_privilege(current_user, 'odometer_readings', 'UPDATE') as odometer_update,
+      has_table_privilege(current_user, 'odometer_readings', 'DELETE') as odometer_delete,
+      (select string_agg(attname, ',' order by attname) from pg_attribute
+        where attrelid = 'odometer_readings'::regclass and attnum > 0 and not attisdropped
+          and has_column_privilege(current_user, attrelid, attnum, 'UPDATE')) as odometer_columns,
+      (select string_agg(attname, ',' order by attname) from pg_attribute
+        where attrelid = 'odometer_readings'::regclass and attnum > 0 and not attisdropped
+          and has_column_privilege('mboard_test_worker', attrelid, attnum, 'UPDATE')) as worker_odometer_columns,
       has_table_privilege(current_user, 'users', 'DELETE') as users_delete`);
     expect(privileges.rows[0]).toEqual({
       audit_insert: true,
       audit_delete: false,
       odometer_insert: true,
       odometer_update: false,
+      odometer_delete: false,
+      // M12h: only the review of a reading.
+      odometer_columns: "rejected_at,rejected_by_user_id,review_status",
+      worker_odometer_columns: null,
       users_delete: true
     });
   });

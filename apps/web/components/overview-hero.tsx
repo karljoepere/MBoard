@@ -68,11 +68,11 @@ export function OverviewHero({
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
             Selected vehicle
           </p>
-          <h2 className="mt-2 max-w-[85%] text-2xl font-bold tracking-tight sm:text-3xl @[40rem]:max-w-none">
+          <h2 className="mt-2 max-w-[85%] break-words text-2xl font-bold tracking-tight sm:text-3xl @[40rem]:max-w-none">
             {vehicle.model}
           </h2>
           {meta ? (
-            <p className="mt-1.5 text-sm text-muted" data-testid="vehicle-identity">
+            <p className="mt-1.5 break-words text-sm text-muted" data-testid="vehicle-identity">
               {meta}
             </p>
           ) : (

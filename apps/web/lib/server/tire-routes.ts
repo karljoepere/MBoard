@@ -2,6 +2,8 @@ import "server-only";
 
 import type { TireErrorCode, TireErrorDetail } from "@mboard/domain";
 
+import { RECORD_CHANGED, errorWithDetail } from "./api";
+
 const TIRE_ERRORS: Record<TireErrorCode, { status: number; message: string }> = {
   not_found: { status: 404, message: "Not found." },
   future_date: { status: 400, message: "Dates cannot be in the future." },
@@ -82,19 +84,17 @@ const TIRE_ERRORS: Record<TireErrorCode, { status: number; message: string }> = 
   chronology_review_required: {
     status: 409,
     message:
-      "This odometer value conflicts with other readings. Check it or confirm to save anyway."
+      "This odometer value doesn't fit the other readings. Check it or confirm to save anyway."
   },
   period_end_change: {
     status: 400,
     message: "A current period is ended by a tire switch; a past period must keep its end."
-  }
+  },
+  record_changed: RECORD_CHANGED
 };
 
 /** The documented error body plus a safe detail (another set's name, the conflicting readings). */
 export function tireErrorResponse(error: TireErrorCode, detail?: TireErrorDetail): Response {
   const { status, message } = TIRE_ERRORS[error];
-  return Response.json(
-    { error: { code: error, message, ...(detail ? { detail } : {}) } },
-    { status, headers: { "cache-control": "private, no-store" } }
-  );
+  return errorWithDetail(status, error, message, detail);
 }

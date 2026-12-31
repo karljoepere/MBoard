@@ -1,27 +1,37 @@
 "use client";
 
-import { COVERAGES, coverageLabel, type Coverage } from "@mboard/domain";
+import { COVERAGES, coverageLabel, localCalendarDate, type Coverage } from "@mboard/domain";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
-import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
+import {
+  MutationStatus,
+  failedState,
+  type MutationState
+} from "@/components/maintenance/form-dialog";
 import { DetailCheckbox, MoreDetails } from "@/components/maintenance/more-details";
+import { OdometerJumpQuestion } from "@/components/odometer-form";
 import { Button } from "@/components/ui/button";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import {
   eventCreateBody,
   eventDetailsSet,
   newIdempotencyKey,
-  schedulesToReset,
+  odometerForDate,
+  scheduleResets,
   sendJson,
   serviceEventBody,
   vehicleApiPath,
+  type ErrorDetailJson,
   type EventCostDraft,
+  type OdometerJumpJson,
+  type ScheduleOption,
   type ServiceEventDraft,
   type WorkItemDraft
 } from "@/lib/client/maintenance-forms";
 import {
+  formatCalendarDate,
   formatDateRange,
   formatEuroCentsWithPrecision,
   formatKm,
@@ -29,7 +39,7 @@ import {
 } from "@/lib/maintenance-presentation";
 import { formatAbsoluteTime } from "@/lib/time-format";
 
-export type ScheduleChoice = { id: string; name: string; active: boolean };
+export type ScheduleChoice = ScheduleOption & { active: boolean };
 export type OdometerHint = { km: number; measuredAt: string; provenance: "manual" | "bmw" } | null;
 
 export type LogMaintenanceContext = {
@@ -47,6 +57,8 @@ type Mode =
       initial: ServiceEventDraft;
       /** Expenses linked to the event; while any exist it cannot become a previous owner's. */
       linkedExpenseCount: number;
+      /** Linked expenses with the event's own date; they can move with it (M12h). */
+      expensesOnSameDate: number;
     };
 
 const COVERAGE_OPTIONS: Record<Coverage, string> = {
@@ -110,13 +122,21 @@ export function LogMaintenanceForm({
   const previousOwnerLocked = mode.kind === "edit" && mode.linkedExpenseCount > 0;
   const [step, setStep] = useState<"edit" | "review">("edit");
   const [state, setState] = useState<MutationState>({ kind: "idle" });
+  const [jump, setJump] = useState<OdometerJumpJson | null>(null);
+  const [odometerCleared, setOdometerCleared] = useState(false);
+  const [moveExpenseDates, setMoveExpenseDates] = useState(true);
   const [idempotencyKey] = useState(newIdempotencyKey);
   const pending = state.kind === "pending";
   const linkedIds = new Set(draft.workItems.map((item) => item.scheduleId).filter(Boolean));
   const scheduleOptions = context.schedules.filter(
     (schedule) => schedule.active || linkedIds.has(schedule.id)
   );
-  const resetNames = schedulesToReset(draft.workItems, context.schedules);
+  const dateChanged =
+    mode.kind === "edit" &&
+    (draft.occurredOn !== mode.initial.occurredOn ||
+      draft.dateApproximate !== mode.initial.dateApproximate ||
+      (draft.dateApproximate && draft.occurredOnLatest !== mode.initial.occurredOnLatest));
+  const movableExpenses = mode.kind === "edit" && dateChanged ? mode.expensesOnSameDate : 0;
   const statusId = editing ? "edit-maintenance-status" : "log-maintenance-status";
 
   function updateItem(key: string, change: Partial<WorkItemDraft>) {
@@ -126,30 +146,64 @@ export function LogMaintenanceForm({
     }));
   }
 
-  async function save() {
+  /** The prefilled kilometres follow the chosen day only when they can belong to it. */
+  function changeDate(occurredOn: string) {
+    if (editing) {
+      setDraft({ ...draft, occurredOn });
+      return;
+    }
+    const latest = context.odometer;
+    const next = odometerForDate(
+      { km: draft.odometerKm, cleared: odometerCleared },
+      latest ? { km: latest.km, day: localCalendarDate(new Date(latest.measuredAt)) } : null,
+      context.today,
+      occurredOn
+    );
+    setOdometerCleared(next.cleared);
+    setDraft({ ...draft, occurredOn, odometerKm: next.km });
+  }
+
+  async function save(confirmJump: boolean) {
     setState({ kind: "pending" });
+    const invalid = (message: string) => ({
+      ok: false as const,
+      message,
+      detail: {} as ErrorDetailJson
+    });
     const result =
       mode.kind === "edit"
         ? await (async () => {
             const body = serviceEventBody(draft);
-            if (!body.ok) return { ok: false as const, message: body.message };
+            if (!body.ok) return invalid(body.message);
             return sendJson(
               vehicleApiPath(context.vehicleId, "service-events", mode.eventId),
               "PATCH",
-              body.value
+              {
+                ...body.value,
+                updatedAt: draft.updatedAt,
+                confirmJump,
+                moveExpenseDates: movableExpenses > 0 && moveExpenseDates
+              }
             );
           })()
         : await (async () => {
             const body = eventCreateBody(draft, cost, idempotencyKey);
-            if (!body.ok) return { ok: false as const, message: body.message };
+            if (!body.ok) return invalid(body.message);
             return sendJson<{ id: string }>(
               vehicleApiPath(context.vehicleId, "service-events"),
               "POST",
-              body.value
+              { ...body.value, confirmJump }
             );
           })();
     if (!result.ok) {
-      setState({ kind: "error", message: result.message });
+      const question = result.detail.jump;
+      if (question) {
+        setJump(question);
+        setState({ kind: "idle" });
+        return;
+      }
+      setJump(null);
+      setState(failedState(result));
       setStep("edit");
       return;
     }
@@ -184,12 +238,17 @@ export function LogMaintenanceForm({
       );
     const created = editing ? null : eventCreateBody(draft, cost, idempotencyKey);
     const expense = created?.ok ? created.value.expense : null;
+    const { reset, doneLater } = scheduleResets(
+      body.value,
+      context.schedules,
+      mode.kind === "edit" ? mode.eventId : null
+    );
     return (
       <section aria-labelledby="maintenance-review-heading" className="mt-5 space-y-4">
         <h3 id="maintenance-review-heading" className="font-semibold">
           Review before saving
         </h3>
-        <dl className="grid gap-2 text-sm sm:grid-cols-[10rem_1fr]">
+        <dl className="grid grid-cols-[minmax(0,1fr)] gap-2 break-words text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
           <dt className="text-muted">Date</dt>
           <dd>{formatDateRange(body.value.occurredOn, body.value.occurredOnLatest)}</dd>
           <dt className="text-muted">Odometer</dt>
@@ -238,11 +297,11 @@ export function LogMaintenanceForm({
           ) : null}
         </dl>
         <div data-testid="reset-summary" className="rounded-xl border border-border p-3 text-sm">
-          {resetNames.length > 0 ? (
+          {reset.length > 0 ? (
             <>
               <p className="font-medium">These schedules will be reset:</p>
               <ul className="mt-1 list-disc pl-5">
-                {resetNames.map((name) => (
+                {reset.map((name) => (
                   <li key={name}>{name}</li>
                 ))}
               </ul>
@@ -250,21 +309,53 @@ export function LogMaintenanceForm({
           ) : (
             <p>No schedule will be reset. Only performed work linked to a schedule resets it.</p>
           )}
+          {doneLater.map(({ name, on }) => (
+            <p key={name} className="mt-2 text-muted">
+              {name} was also done later, on {formatCalendarDate(on)}, and keeps counting from
+              there.
+            </p>
+          ))}
         </div>
-        <MutationStatus id={statusId} state={state} />
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={save} disabled={pending} aria-busy={pending}>
-            {pending ? "Saving…" : editing ? "Save changes" : "Save maintenance"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            onClick={() => setStep("edit")}
-          >
-            Back to edit
-          </Button>
-        </div>
+        {movableExpenses > 0 && moveExpenseDates ? (
+          <p className="text-sm">
+            {movableExpenses === 1
+              ? "Its linked expense moves to the new date too."
+              : `Its ${movableExpenses} linked expenses move to the new date too.`}
+          </p>
+        ) : null}
+        {jump ? (
+          <OdometerJumpQuestion
+            jump={jump}
+            pending={pending}
+            onConfirm={() => void save(true)}
+            onBack={() => {
+              setJump(null);
+              setStep("edit");
+            }}
+          />
+        ) : (
+          <>
+            <MutationStatus id={statusId} state={state} />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                onClick={() => void save(false)}
+                disabled={pending}
+                aria-busy={pending}
+              >
+                {pending ? "Saving…" : editing ? "Save changes" : "Save maintenance"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setStep("edit")}
+              >
+                Back to edit
+              </Button>
+            </div>
+          </>
+        )}
       </section>
     );
   }
@@ -296,7 +387,7 @@ export function LogMaintenanceForm({
             max={context.today}
             required
             value={draft.occurredOn}
-            onChange={(event) => setDraft({ ...draft, occurredOn: event.target.value })}
+            onChange={(event) => changeDate(event.target.value)}
           />
         </label>
         <label className="block text-sm font-medium">
@@ -310,14 +401,19 @@ export function LogMaintenanceForm({
             name="odometerKm"
             aria-describedby="odometer-hint"
             value={draft.odometerKm}
-            onChange={(event) => setDraft({ ...draft, odometerKm: event.target.value })}
+            onChange={(event) => {
+              setOdometerCleared(false);
+              setDraft({ ...draft, odometerKm: event.target.value });
+            }}
           />
           <span id="odometer-hint" className="mt-1 block text-xs font-normal text-muted">
-            {context.odometer
-              ? `Prefilled from the latest reading: ${formatKm(context.odometer.km)} · ${odometerProvenanceLabel(
-                  context.odometer.provenance
-                )} · ${formatAbsoluteTime(context.odometer.measuredAt)}. Stored on this event only.`
-              : "No odometer reading is recorded. Leave empty if unknown."}
+            {odometerCleared
+              ? "Enter the kilometres of that day, or leave it empty if unknown."
+              : context.odometer
+                ? `Prefilled from the latest reading: ${formatKm(context.odometer.km)} · ${odometerProvenanceLabel(
+                    context.odometer.provenance
+                  )} · ${formatAbsoluteTime(context.odometer.measuredAt)}. Stored on this event only.`
+                : "No odometer reading is recorded. Leave empty if unknown."}
           </span>
         </label>
         <label className="block text-sm font-medium">
@@ -341,6 +437,19 @@ export function LogMaintenanceForm({
           />
         </label>
       </div>
+
+      {movableExpenses > 0 ? (
+        <DetailCheckbox
+          label={
+            movableExpenses === 1
+              ? "Move its linked expense to this date too"
+              : `Move its ${movableExpenses} linked expenses to this date too`
+          }
+          hint="They have the event's old date. Clear this if the payment was really made then."
+          checked={moveExpenseDates}
+          onChange={setMoveExpenseDates}
+        />
+      ) : null}
 
       <MoreDetails initiallyOpen={detailsInitiallyOpen} summary={detailsSummary(draft)}>
         <DetailCheckbox

@@ -55,19 +55,59 @@ export type WorkItemDraft = {
   performed: boolean;
 };
 
-export type ScheduleOption = { id: string; name: string };
+export type ScheduleOption = {
+  id: string;
+  name: string;
+  /** What the schedule counts from now; `null` without a dated service or baseline. */
+  lastDone?: { on: string; eventId: string | null } | null;
+};
 
-/** Names of the schedules this visit will reset: only performed work items linked to one. */
-export function schedulesToReset(
-  workItems: readonly WorkItemDraft[],
-  schedules: readonly ScheduleOption[]
-): string[] {
-  const names = new Map(schedules.map((schedule) => [schedule.id, schedule.name]));
-  const reset = new Set<string>();
-  for (const item of workItems)
-    if (item.performed && item.scheduleId && names.has(item.scheduleId))
-      reset.add(names.get(item.scheduleId) as string);
-  return [...reset];
+/**
+ * The schedules whose work this visit sends as performed: `reset` count from it afterwards, and
+ * `doneLater` keep counting from a newer service or baseline (M12h).
+ */
+export function scheduleResets(
+  event: Pick<ServiceEventBody, "occurredOn" | "workItems">,
+  schedules: readonly ScheduleOption[],
+  /** The event being edited: its own earlier date doesn't count as a newer service. */
+  editedEventId: string | null = null
+): { reset: string[]; doneLater: Array<{ name: string; on: string }> } {
+  const performed = new Set(
+    event.workItems.filter((item) => item.performed).map((item) => item.scheduleId)
+  );
+  const reset: string[] = [];
+  const doneLater: Array<{ name: string; on: string }> = [];
+  for (const { id, name, lastDone } of schedules) {
+    if (!performed.has(id)) continue;
+    const newer =
+      lastDone &&
+      lastDone.on > event.occurredOn &&
+      (lastDone.eventId === null || lastDone.eventId !== editedEventId);
+    if (newer) doneLater.push({ name, on: lastDone.on });
+    else reset.push(name);
+  }
+  return { reset, doneLater };
+}
+
+export type OdometerPrefill = { km: string; cleared: boolean };
+
+/**
+ * The prefilled latest reading belongs to today and to its own day. Choosing another day clears it
+ * (M12h): today's kilometres on an old service would move its next service by thousands. A value
+ * the person typed stays, and choosing a fitting day again brings the prefilled one back.
+ */
+export function odometerForDate(
+  current: OdometerPrefill,
+  latest: { km: number; day: string } | null,
+  today: string,
+  date: string
+): OdometerPrefill {
+  if (!latest) return current;
+  const fits = date === today || date === latest.day;
+  if (!fits && current.km === String(latest.km)) return { km: "", cleared: true };
+  if (fits && current.cleared && current.km === "")
+    return { km: String(latest.km), cleared: false };
+  return current;
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -106,6 +146,8 @@ export type ServiceEventDraft = {
   notes: string;
   coverage: Coverage;
   workItems: WorkItemDraft[];
+  /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
+  updatedAt?: string;
 };
 
 /** The M5c "More details" fields are open in the form only when one of them is set. */
@@ -146,6 +188,11 @@ export function serviceEventBody(draft: ServiceEventDraft): Parsed<ServiceEventB
     return {
       ok: false,
       message: "Enter the approximate odometer reading, or clear Approximate odometer."
+    };
+  if (draft.workItems.some((item) => item.scheduleId !== "" && item.description.trim() === ""))
+    return {
+      ok: false,
+      message: "Describe the work of every item that is linked to a schedule, or remove the item."
     };
   const workItems = draft.workItems
     .map((item) => ({
@@ -249,6 +296,8 @@ export type ExpenseDraft = {
   tireSetId: string;
   /** M9: `""` = no modification. An expense belongs to a tire set or a modification, not both. */
   modificationId: string;
+  /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
+  updatedAt?: string;
 };
 
 export function expenseDetailsSet(draft: ExpenseDraft): boolean {
@@ -305,6 +354,8 @@ export type ScheduleDraft = {
   notes: string;
   baselineOn: string;
   baselineKm: string;
+  /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
+  updatedAt?: string;
 };
 
 export type ScheduleTypeDraft =
@@ -366,6 +417,8 @@ export type ActionItemDraft = {
   notes: string;
   /** `""` = no resolving event. */
   resolvedByEventId: string;
+  /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
+  updatedAt?: string;
 };
 
 export function actionItemBody(draft: ActionItemDraft): Parsed<{
@@ -400,9 +453,38 @@ export function actionItemBody(draft: ActionItemDraft): Parsed<{
   };
 }
 
+/** An odometer far above the last reading, as the API answers it (M12h). */
+export type OdometerJumpJson = { differenceKm: number; lastKm: number; lastMeasuredAt: string };
+
+export type ReviewReadingJson = { km: number; measuredAt: string; provenance: "manual" | "bmw" };
+
+/** What a refusal adds for the form's question. */
+export type ErrorDetailJson = {
+  jump?: OdometerJumpJson;
+  /** The other tire set using the chosen wheels. */
+  otherTireSet?: { id: string; name: string };
+  review?: {
+    before: ReviewReadingJson | null;
+    after: ReviewReadingJson | null;
+    jump?: OdometerJumpJson;
+  };
+};
+
+export type SendFailure = {
+  ok: false;
+  status: number;
+  code: string;
+  message: string;
+  detail: ErrorDetailJson;
+};
+
 export type SendResult<T> =
-  | { ok: true; status: number; data: T; duplicate: boolean }
-  | { ok: false; status: number; code: string; message: string };
+  | { ok: true; status: number; data: T; duplicate: boolean; meta: Record<string, unknown> }
+  | SendFailure;
+
+export const CONNECTION_FAILED =
+  "The request could not be sent. Check your connection and try again.";
+export const INVALID_VALUES = "Some of the values can't be saved. Check them and try again.";
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -426,13 +508,14 @@ export async function sendJson<T>(
       ok: false,
       status: 0,
       code: "network",
-      message: "The request could not be sent. Check your connection and try again."
+      message: CONNECTION_FAILED,
+      detail: {}
     };
   }
   const payload = (await response.json().catch(() => null)) as {
     data?: T;
-    meta?: { duplicate?: boolean };
-    error?: { code?: string; message?: string };
+    meta?: Record<string, unknown>;
+    error?: { code?: string; message?: string; detail?: ErrorDetailJson };
   } | null;
   if (!response.ok) {
     const code = payload?.error?.code ?? "error";
@@ -442,15 +525,22 @@ export async function sendJson<T>(
         : response.status === 404
           ? "This record or vehicle is no longer available."
           : code === "invalid_request"
-            ? "Check the highlighted fields and try again."
+            ? INVALID_VALUES
             : (payload?.error?.message ?? "The change could not be saved. Try again.");
-    return { ok: false, status: response.status, code, message };
+    return {
+      ok: false,
+      status: response.status,
+      code,
+      message,
+      detail: payload?.error?.detail ?? {}
+    };
   }
   return {
     ok: true,
     status: response.status,
     data: payload?.data as T,
-    duplicate: payload?.meta?.duplicate === true
+    duplicate: payload?.meta?.duplicate === true,
+    meta: payload?.meta ?? {}
   };
 }
 

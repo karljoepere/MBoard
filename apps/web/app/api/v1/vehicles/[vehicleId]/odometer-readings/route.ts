@@ -1,5 +1,12 @@
+import { OdometerJumpError } from "@mboard/domain";
 import { z } from "zod";
-import { apiError, invalidRequest, rejectUntrustedMutationOrigin } from "@/lib/server/api";
+import {
+  ODOMETER_JUMP,
+  apiError,
+  errorWithDetail,
+  invalidRequest,
+  rejectUntrustedMutationOrigin
+} from "@/lib/server/api";
 import { currentPrincipal } from "@/lib/server/session";
 import { vehicleService } from "@/lib/server/services";
 import { odometerWriteSchema } from "@/lib/server/validation";
@@ -37,6 +44,13 @@ export async function POST(
       { status: result.created ? 201 : 200 }
     );
   } catch (error) {
+    if (error instanceof OdometerJumpError)
+      return errorWithDetail(
+        ODOMETER_JUMP.status,
+        "odometer_jump_confirmation_required",
+        ODOMETER_JUMP.message,
+        { jump: error.jump }
+      );
     return invalidRequest(error);
   }
 }

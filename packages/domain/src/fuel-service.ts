@@ -54,7 +54,9 @@ export type FuelErrorCode =
   | "invalid_location"
   /** Renaming would give the station the chain and location of another station. */
   | "station_exists"
-  | "idempotency_conflict";
+  | "idempotency_conflict"
+  /** The record was saved elsewhere since the form was filled (M12h). */
+  | "record_changed";
 
 export type FuelResult<T> = { ok: true; value: T } | { ok: false; error: FuelErrorCode };
 
@@ -96,7 +98,8 @@ export interface FuelRepositoryPort {
     ownerId: string,
     vehicleId: string,
     refuelId: string,
-    input: RefuelFields
+    input: RefuelFields,
+    expectedUpdatedAt?: Date
   ): Promise<FuelResult<RefuelWithStation>>;
   /** Deletes the refuel and its expense together. */
   deleteRefuel(ownerId: string, vehicleId: string, refuelId: string): Promise<FuelResult<true>>;
@@ -309,7 +312,8 @@ export class FuelService {
     principal: ApplicationPrincipal,
     vehicleId: string,
     refuelId: string,
-    input: RefuelFields
+    input: RefuelFields,
+    expectedUpdatedAt?: Date
   ): Promise<FuelResult<RefuelEntryView>> {
     const vehicle = await this.ownedVehicle(principal, vehicleId, true);
     if (!vehicle) return notFound;
@@ -320,7 +324,8 @@ export class FuelService {
       principal.userId,
       vehicle.id,
       refuelId,
-      fields
+      fields,
+      expectedUpdatedAt
     );
     return result.ok ? { ok: true, value: entryView(result.value) } : result;
   }

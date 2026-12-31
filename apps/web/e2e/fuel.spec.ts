@@ -3,7 +3,14 @@ import { join } from "node:path";
 
 import { expect, test, type Locator, type Page, type TestInfo } from "./fixtures";
 
-import { accountEmail, expectSingleAddAction, openPage, reviewScreenshot, signIn } from "./helpers";
+import {
+  accountEmail,
+  expectSingleAddAction,
+  openPage,
+  reviewScreenshot,
+  signIn,
+  layoutOf
+} from "./helpers";
 
 // Milestone 7: the Fuel page, the Add refuel quick action and the History exclusion. One synthetic
 // account per project (`e2e-m7-<project>`, desktop and mobile) owns a petrol car (selected, no
@@ -18,7 +25,7 @@ const storageState = join(
 test.use({ storageState });
 
 test.beforeAll(async ({ browser }, testInfo) => {
-  if (testInfo.project.name === "tablet") return;
+  if (layoutOf(testInfo) === "tablet") return;
   const baseURL = testInfo.project.use.baseURL;
   if (!baseURL) throw new Error("The Playwright baseURL is not configured.");
   const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
@@ -29,7 +36,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
 });
 
 test.beforeEach(({}, testInfo) => {
-  test.skip(testInfo.project.name === "tablet", "M7 fuel flows run on desktop and mobile.");
+  test.skip(layoutOf(testInfo) === "tablet", "M7 fuel flows run on desktop and mobile.");
 });
 
 /** A cold `next dev` server compiles each new route on its first request. */
@@ -48,7 +55,7 @@ async function checkWidths(page: Page, testInfo: TestInfo, label: string) {
   await expectNoHorizontalOverflow(page, `${testInfo.project.name} ${label}`);
   await reviewScreenshot(page, `m7-${label}-${testInfo.project.name}`);
   const original = page.viewportSize();
-  const extra = testInfo.project.name === "desktop" ? 1024 : 320;
+  const extra = layoutOf(testInfo) === "desktop" ? 1024 : 320;
   if (original) {
     await page.setViewportSize({ width: extra, height: original.height });
     await expectNoHorizontalOverflow(page, `${extra}px ${label}`);
@@ -103,7 +110,7 @@ async function saveRefuel(page: Page, form: Locator, name = "Save refuel") {
 async function openQuickActions(page: Page, testInfo: TestInfo): Promise<Locator> {
   await openPage(page, "/");
   const trigger =
-    testInfo.project.name === "mobile"
+    layoutOf(testInfo) === "mobile"
       ? page.getByRole("button", { name: "Open quick actions" })
       : page.getByRole("button", { name: "Quick actions", exact: true });
   await trigger.click();
@@ -144,7 +151,7 @@ test("the empty Fuel page offers Add refuel without charts or statistics", async
   await expect(page.getByTestId("fuel-charts")).toHaveCount(0);
   await expect(page.getByTestId("fuel-year-filter")).toHaveCount(0);
   // M7: the navigation label is "Fuel" (the sidebar exists from 768 px; phones use "More").
-  if (testInfo.project.name === "desktop")
+  if (layoutOf(testInfo) === "desktop")
     await expect(page.getByRole("link", { name: "Fuel", exact: true })).toHaveAttribute(
       "href",
       "/fuel-consumption"
@@ -254,7 +261,7 @@ test("chips, statistics, top stations, charts and the year filter follow the ref
   await expect(chart).toContainText("Apr 26");
   await expect(monthly.locator(".recharts-bar-rectangle")).toHaveCount(3);
   await monthly.getByText("Show as table").click();
-  if (testInfo.project.name === "desktop") {
+  if (layoutOf(testInfo) === "desktop") {
     // Side by side, the two plot areas and their "Show as table" links line up.
     const top = async (locator: Locator) => Math.round((await locator.boundingBox())?.y ?? -1);
     const monthlyPlot = await top(monthly.locator("svg.recharts-surface"));

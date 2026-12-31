@@ -115,6 +115,7 @@ export class DataExportRepository implements DataExportRepositoryPort {
             provenance: odometerReadings.provenance,
             precision: odometerReadings.precision,
             reviewStatus: odometerReadings.reviewStatus,
+            rejectedAt: odometerReadings.rejectedAt,
             createdAt: odometerReadings.createdAt
           })
           .from(odometerReadings)

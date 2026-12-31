@@ -20,7 +20,8 @@ export const REGISTERED_WITHOUT_EMAIL =
 function commonFailure(failure: AuthFailure): string | null {
   if (!failure) return "MBoard couldn't be reached. Check your connection and try again.";
   if (failure.status === 429) return "Too many attempts. Wait a few minutes and try again.";
-  if (failure.status >= 500) return "Something went wrong. Try again.";
+  // Better Auth answers 500 when the database is down (M12h).
+  if (failure.status >= 500) return "MBoard can't be reached right now. Try again in a moment.";
   return null;
 }
 

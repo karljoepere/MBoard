@@ -1,4 +1,6 @@
 export * from "./vehicle-service";
+export * from "./odometer";
+export * from "./record-version";
 export * from "./bmw-service";
 export * from "./overview-service";
 export * from "./maintenance";

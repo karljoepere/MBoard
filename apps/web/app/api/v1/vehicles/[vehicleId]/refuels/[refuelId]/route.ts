@@ -1,6 +1,6 @@
 import { fuelErrorResponse } from "@/lib/server/fuel-routes";
 import { refuelUpdateSchema } from "@/lib/server/fuel-validation";
-import { guardRoute, parseBody, privateJson } from "@/lib/server/maintenance-routes";
+import { guardRoute, parseEditBody, privateJson } from "@/lib/server/maintenance-routes";
 import { fuelService } from "@/lib/server/services";
 
 type Context = { params: Promise<{ vehicleId: string; refuelId: string }> };
@@ -9,13 +9,14 @@ type Context = { params: Promise<{ vehicleId: string; refuelId: string }> };
 export async function PATCH(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });
   if (!guard.ok) return guard.response;
-  const body = await parseBody(request, refuelUpdateSchema);
+  const body = await parseEditBody(request, refuelUpdateSchema);
   if (!body.ok) return body.response;
   const result = await fuelService.updateRefuel(
     guard.principal,
     guard.ids.vehicleId,
     guard.ids.refuelId,
-    body.data
+    body.data,
+    body.updatedAt
   );
   if (!result.ok) return fuelErrorResponse(result.error);
   return privateJson({ data: result.value });

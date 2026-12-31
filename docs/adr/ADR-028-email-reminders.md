@@ -1,6 +1,6 @@
 # ADR-028 — Email reminders
 
-Status: implemented on `feat/m12d-reminders` (Milestone 12d), pending review. Owner decisions of 21 and 26 Dec 2026.
+Status: accepted (Milestone 12d, merged through PR #24, `v0.15.0`). Owner decisions of 21 and 26 Dec 2026.
 
 ## Decision
 

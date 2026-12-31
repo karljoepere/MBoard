@@ -1,7 +1,7 @@
 import { expect, test, type Page, type TestInfo } from "./fixtures";
 
 import { setupKeyOf, totpCode } from "../test/totp";
-import { accountEmail, e2ePassword, openPage } from "./helpers";
+import { accountEmail, e2ePassword, openPage, layoutOf } from "./helpers";
 
 // M12b follow-up (owner's UI test, 21 Dec 2026): after an accepted code the sign-in once stayed on
 // "Checking…" until a manual reload. A confirmed sign-in or sign-out now moves with a full page
@@ -12,7 +12,7 @@ import { accountEmail, e2ePassword, openPage } from "./helpers";
 // four sign-ins in total (the per-email limit is five a minute).
 
 test.beforeEach(({}, testInfo) => {
-  test.skip(testInfo.project.name === "tablet", "Sign-in navigation runs on desktop and mobile.");
+  test.skip(layoutOf(testInfo) === "tablet", "Sign-in navigation runs on desktop and mobile.");
 });
 
 const SLOW_MS = 2_500;
@@ -76,7 +76,7 @@ async function openSignIn(page: Page) {
 
 /** Signs out through the sidebar (desktop) or "Sign out this device" (phones have no sidebar). */
 async function signOut(page: Page, testInfo: TestInfo) {
-  if (testInfo.project.name === "desktop") {
+  if (layoutOf(testInfo) === "desktop") {
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     return "Signing out…";
   }
@@ -86,7 +86,7 @@ async function signOut(page: Page, testInfo: TestInfo) {
 
 /** Somewhere to be when signing out, reached with a client-side navigation or a page load. */
 async function leaveOverview(page: Page, testInfo: TestInfo) {
-  if (testInfo.project.name === "desktop") {
+  if (layoutOf(testInfo) === "desktop") {
     await page.getByRole("link", { name: "Maintenance" }).first().click();
     await expect(page).toHaveURL(/\/maintenance$/);
     await expect(page.getByRole("heading", { level: 1, name: "Maintenance" })).toBeVisible();
@@ -123,7 +123,7 @@ test("password sign-in and sign-out arrive by themselves, also when the next pag
   await page.unrouteAll({ behavior: "wait" });
 
   await leaveOverview(page, testInfo);
-  if (testInfo.project.name === "desktop") {
+  if (layoutOf(testInfo) === "desktop") {
     // A sign-out the server refuses must not look as if it worked.
     await page.route("**/api/auth/sign-out", (route) =>
       route.fulfill({ status: 500, json: { message: "refused" } })
@@ -201,7 +201,7 @@ test("app-code and backup-code sign-in arrive by themselves, also when the Overv
 test("a sign-in page whose scripts never load says so and stays locked", async ({
   page
 }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "One width is enough for a missing script.");
+  test.skip(layoutOf(testInfo) !== "desktop", "One width is enough for a missing script.");
   // Every script fails, as on a broken connection: React never hydrates the form.
   await page.route("**/*.js", (route) => route.abort());
   await page.goto("/login");

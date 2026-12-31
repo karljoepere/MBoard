@@ -18,7 +18,11 @@ import { Plus, X } from "lucide-react";
 import { useId, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
-import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
+import {
+  MutationStatus,
+  failedState,
+  type MutationState
+} from "@/components/maintenance/form-dialog";
 import { OdometerField } from "@/components/tires/odometer-field";
 import { Button } from "@/components/ui/button";
 import { newIdempotencyKey, sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
@@ -200,7 +204,7 @@ export function ModificationForm({
 }: {
   vehicleId: string;
   today: string;
-  initial?: { id: string; fields: ModificationFields };
+  initial?: { id: string; fields: ModificationFields; updatedAt: string };
   onSaved: (message: string) => void;
 }) {
   const modificationId = initial?.id;
@@ -209,6 +213,7 @@ export function ModificationForm({
   );
   const [state, setState] = useState<MutationState>({ kind: "idle" });
   const [idempotencyKey] = useState(newIdempotencyKey);
+  const [updatedAt] = useState(initial?.updatedAt);
   // Status is editable only for a modification that was removed when the form opened.
   const [editingRemoved] = useState(initial?.fields.status === "removed");
   const pending = state.kind === "pending";
@@ -228,17 +233,16 @@ export function ModificationForm({
         }
         setState({ kind: "pending" });
         const result = modificationId
-          ? await sendJson(
-              vehicleApiPath(vehicleId, "modifications", modificationId),
-              "PATCH",
-              body.value
-            )
+          ? await sendJson(vehicleApiPath(vehicleId, "modifications", modificationId), "PATCH", {
+              ...body.value,
+              updatedAt
+            })
           : await sendJson(vehicleApiPath(vehicleId, "modifications"), "POST", {
               ...body.value,
               idempotencyKey
             });
         if (!result.ok) {
-          setState({ kind: "error", message: result.message });
+          setState(failedState(result));
           return;
         }
         setState({ kind: "idle" });
@@ -432,15 +436,19 @@ export function MarkRemovedForm({
   vehicleId,
   today,
   modificationId,
-  fields,
+  fields: storedFields,
+  updatedAt: storedVersion,
   onSaved
 }: {
   vehicleId: string;
   today: string;
   modificationId: string;
   fields: ModificationFields;
+  updatedAt: string;
   onSaved: (message: string) => void;
 }) {
+  // The fields and their version belong together, also when the page refreshes underneath.
+  const [{ fields, updatedAt }] = useState({ fields: storedFields, updatedAt: storedVersion });
   const [removed, setRemoved] = useState<PointDraft>(emptyPointDraft);
   const [note, setNote] = useState("");
   const [state, setState] = useState<MutationState>({ kind: "idle" });
@@ -462,10 +470,10 @@ export function MarkRemovedForm({
         const result = await sendJson(
           vehicleApiPath(vehicleId, "modifications", modificationId),
           "PATCH",
-          body.value
+          { ...body.value, updatedAt }
         );
         if (!result.ok) {
-          setState({ kind: "error", message: result.message });
+          setState(failedState(result));
           return;
         }
         setState({ kind: "idle" });

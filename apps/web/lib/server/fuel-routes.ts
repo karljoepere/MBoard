@@ -2,7 +2,7 @@ import "server-only";
 
 import type { FuelErrorCode } from "@mboard/domain";
 
-import { apiError } from "./api";
+import { RECORD_CHANGED, apiError } from "./api";
 
 const FUEL_ERRORS: Record<FuelErrorCode, { status: number; message: string }> = {
   not_found: { status: 404, message: "Not found." },
@@ -30,7 +30,8 @@ const FUEL_ERRORS: Record<FuelErrorCode, { status: number; message: string }> = 
   idempotency_conflict: {
     status: 409,
     message: "This request key was already used for a different record."
-  }
+  },
+  record_changed: RECORD_CHANGED
 };
 
 export function fuelErrorResponse(code: FuelErrorCode): Response {

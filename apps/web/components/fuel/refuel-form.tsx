@@ -5,7 +5,11 @@ import { useId, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
 import { ChainBadge } from "@/components/fuel/chain-badge";
-import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
+import {
+  MutationStatus,
+  failedState,
+  type MutationState
+} from "@/components/maintenance/form-dialog";
 import { Button } from "@/components/ui/button";
 import {
   OTHER_STATION,
@@ -75,17 +79,16 @@ export function RefuelForm({
         }
         setState({ kind: "pending" });
         const result = initial
-          ? await sendJson(
-              vehicleApiPath(context.vehicleId, "refuels", initial.id),
-              "PATCH",
-              body.value
-            )
+          ? await sendJson(vehicleApiPath(context.vehicleId, "refuels", initial.id), "PATCH", {
+              ...body.value,
+              updatedAt: draft.updatedAt
+            })
           : await sendJson(vehicleApiPath(context.vehicleId, "refuels"), "POST", {
               ...body.value,
               idempotencyKey
             });
         if (!result.ok) {
-          setState({ kind: "error", message: result.message });
+          setState(failedState(result));
           return;
         }
         setState({ kind: "idle" });

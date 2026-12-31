@@ -54,6 +54,7 @@ export function refuelDraft(entry: {
   grade: FuelGrade;
   litres: number;
   totalCents: number;
+  updatedAt: Date | string;
 }): { draft: RefuelDraft; station: StationOption } {
   return {
     draft: {
@@ -63,7 +64,8 @@ export function refuelDraft(entry: {
       grade: entry.grade,
       litres: entry.litres.toFixed(2),
       total: (entry.totalCents / 100).toFixed(2),
-      refuelledAt: zonedDateTimeInputValue(new Date(entry.refuelledAt))
+      refuelledAt: zonedDateTimeInputValue(new Date(entry.refuelledAt)),
+      updatedAt: new Date(entry.updatedAt).toISOString()
     },
     station: option(entry.station)
   };

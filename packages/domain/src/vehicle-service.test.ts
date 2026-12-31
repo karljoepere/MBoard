@@ -36,12 +36,14 @@ function createService() {
     create: vi.fn(),
     update: vi.fn(),
     archive: vi.fn(),
+    restore: vi.fn(),
     select: vi.fn(),
     selected: vi.fn(),
     vinLockedVehicleIds: vi.fn(async () => ["vehicle-a", "vehicle-a"])
   } satisfies GarageRepositoryPort;
   const odometer = {
     addManual: vi.fn(),
+    review: vi.fn(),
     history: vi.fn(),
     latestApplicable: vi.fn()
   } satisfies OdometerRepositoryPort;

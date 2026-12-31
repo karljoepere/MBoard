@@ -1,6 +1,7 @@
 import "server-only";
 
 import { DatabaseQueryError } from "@mboard/db";
+import { RECORD_CHANGED_MESSAGE } from "@mboard/domain";
 import { ZodError } from "zod";
 
 import { getServerEnvironment } from "./env";
@@ -12,6 +13,25 @@ export function apiError(status: number, code: string, message: string): Respons
     { status, headers: { "cache-control": "private, no-store" } }
   );
 }
+
+/** The error body with a safe detail that the form needs for its question. */
+export function errorWithDetail(
+  status: number,
+  code: string,
+  message: string,
+  detail: object | undefined
+): Response {
+  return privateJson({ error: { code, message, ...(detail ? { detail } : {}) } }, { status });
+}
+
+/** Every edit whose record was saved elsewhere since the form was filled (M12h). */
+export const RECORD_CHANGED = { status: 409, message: RECORD_CHANGED_MESSAGE } as const;
+
+/** An odometer far above the last reading: nothing is saved until the person confirms (M12h). */
+export const ODOMETER_JUMP = {
+  status: 409,
+  message: "This odometer value is far above the last reading. Check it or confirm to save anyway."
+} as const;
 
 export function privateJson(data: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);

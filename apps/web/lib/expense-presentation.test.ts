@@ -40,15 +40,21 @@ describe("expense presentation", () => {
 
   it("words the year-to-date comparison", () => {
     const base = { currentCents: 0, previousCents: 0, previousEnd: "2025-12-05" };
-    expect(yearToDateLine({ ...base, differenceCents: -61_000, approximate: false })).toBe(
-      "€610.00 less than by 5 Dec 2025"
-    );
-    expect(yearToDateLine({ ...base, differenceCents: 2_000, approximate: true })).toBe(
-      "≈€20.00 more than by 5 Dec 2025"
-    );
-    expect(yearToDateLine({ ...base, differenceCents: 0, approximate: false })).toBe(
-      "The same as by 5 Dec 2025"
-    );
+    expect(
+      yearToDateLine({ ...base, differenceCents: -61_000, approximate: false, unknownCount: 0 })
+    ).toBe("€610.00 less than by 5 Dec 2025");
+    expect(
+      yearToDateLine({ ...base, differenceCents: 2_000, approximate: true, unknownCount: 0 })
+    ).toBe("≈€20.00 more than by 5 Dec 2025");
+    expect(
+      yearToDateLine({ ...base, differenceCents: 0, approximate: false, unknownCount: 0 })
+    ).toBe("The same as by 5 Dec 2025");
+    expect(
+      yearToDateLine({ ...base, differenceCents: 20_000, approximate: false, unknownCount: 1 })
+    ).toBe("€200.00 more than by 5 Dec 2025 (1 amount unknown, not included)");
+    expect(
+      yearToDateLine({ ...base, differenceCents: 0, approximate: true, unknownCount: 2 })
+    ).toBe("≈the same as by 5 Dec 2025 (2 amounts unknown, not included)");
   });
 
   it("formats shares and bar widths", () => {
@@ -113,13 +119,14 @@ describe("Cost per km card (M12c)", () => {
     distanceKm: 35_555,
     distanceApproximate: false,
     approximate: false,
-    sinceOn: "2024-07-08"
+    sinceOn: "2024-07-08",
+    unknownCount: 0
   };
 
   it("formats the cost with two decimals and the distance since purchase", () => {
     expect(costPerKmPresentation(known)).toEqual({
       value: "€0.35",
-      subline: "Recorded costs ÷ 35,555 km since 8 Jul 2024"
+      sublines: ["Recorded costs ÷ 35,555 km since 8 Jul 2024"]
     });
     expect(
       costPerKmPresentation({
@@ -128,8 +135,12 @@ describe("Cost per km card (M12c)", () => {
         distanceApproximate: true,
         sinceOn: null
       })
-    ).toEqual({ value: "≈€0.35", subline: "Recorded costs ÷ ≈35,555 km since purchase" });
+    ).toEqual({ value: "≈€0.35", sublines: ["Recorded costs ÷ ≈35,555 km since purchase"] });
     expect(costPerKmPresentation({ ...known, approximate: true }).value).toBe("≈€0.35");
+    expect(costPerKmPresentation({ ...known, unknownCount: 2 }).sublines).toEqual([
+      "Recorded costs ÷ 35,555 km since 8 Jul 2024",
+      "2 amounts unknown, not included"
+    ]);
   });
 
   it("never shows €0 for a tiny cost", () => {
@@ -139,16 +150,16 @@ describe("Cost per km card (M12c)", () => {
   it("says Unknown with a short reason", () => {
     expect(costPerKmPresentation({ kind: "unknown", reason: "no_acquisition_odometer" })).toEqual({
       value: "Unknown",
-      subline: "Add the odometer at purchase in My Garage"
+      sublines: ["Add the odometer at purchase in My Garage"]
     });
-    expect(costPerKmPresentation({ kind: "unknown", reason: "no_distance" }).subline).toBe(
+    expect(costPerKmPresentation({ kind: "unknown", reason: "no_distance" }).sublines).toEqual([
       "No distance recorded since purchase yet"
-    );
-    expect(costPerKmPresentation({ kind: "unknown", reason: "no_reading" }).subline).toBe(
+    ]);
+    expect(costPerKmPresentation({ kind: "unknown", reason: "no_reading" }).sublines).toEqual([
       "No odometer reading yet"
-    );
-    expect(costPerKmPresentation({ kind: "unknown", reason: "no_known_amounts" }).subline).toBe(
-      "No known amounts yet"
+    ]);
+    expect(costPerKmPresentation({ kind: "unknown", reason: "no_known_amounts" }).sublines).toEqual(
+      ["No known amounts yet"]
     );
   });
 });

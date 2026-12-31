@@ -268,7 +268,8 @@ describe("the statistics read", () => {
       previousCents: 75_000,
       differenceCents: -64_500,
       previousEnd: "2025-12-06",
-      approximate: true
+      approximate: true,
+      unknownCount: 1
     });
   });
 });

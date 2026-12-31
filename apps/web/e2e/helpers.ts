@@ -30,6 +30,8 @@ export function accountEmail(
     | "m10b-other"
     | "m12d"
     | "m12f"
+    | "m12h"
+    | "m12h-long"
     | "m12g-admin"
     | "m11a"
     | "m11a-admin"
@@ -59,6 +61,14 @@ export function accountEmail(
   testInfo: TestInfo
 ): string {
   return `e2e-${kind}-${testInfo.project.name}@example.invalid`;
+}
+
+/**
+ * The layout of a project: the WebKit projects (`desktop-webkit`, `mobile-webkit`, M12h) have the
+ * sizes and expectations of their Chromium counterparts, but their own accounts.
+ */
+export function layoutOf(testInfo: TestInfo): string {
+  return testInfo.project.name.split("-")[0] ?? "";
 }
 
 /** A cold `next dev` server may compile a route for this long on the first request. */
@@ -350,7 +360,7 @@ export async function expectSingleAddAction(
   const box = await button.boundingBox();
   expect(box?.y ?? 0).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0) - 1);
   expect(Math.abs((box?.x ?? -10) - (rowBox?.x ?? 0))).toBeLessThanOrEqual(1);
-  if (testInfo.project.name === "desktop")
+  if (layoutOf(testInfo) === "desktop")
     expect(box?.width ?? 0).toBeLessThan((rowBox?.width ?? 0) / 4);
   else expect(Math.abs((box?.width ?? 0) - (rowBox?.width ?? -10))).toBeLessThanOrEqual(1);
 }

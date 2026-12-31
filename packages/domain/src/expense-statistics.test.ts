@@ -231,7 +231,8 @@ describe("yearToDateComparison", () => {
       previousCents: 53_000,
       differenceCents: -33_000,
       previousEnd: "2025-12-06",
-      approximate: false
+      approximate: false,
+      unknownCount: 0
     });
   });
 
@@ -291,6 +292,42 @@ describe("yearToDateComparison", () => {
         acquiredOn: "2024-01-01"
       })?.approximate
     ).toBe(true);
+  });
+});
+
+describe("yearToDateComparison with missing data (4.6)", () => {
+  const compare = (rows: StatisticsExpense[]) =>
+    yearToDateComparison({ rows, year: 2026, today: "2026-12-27", acquiredOn: "2024-01-01" });
+  const current = expense({ occurredOn: "2026-02-01", amountCents: 20_000 });
+
+  it("is hidden when nothing was recorded in the same period last year", () => {
+    expect(compare([current])).toBeNull();
+    // After last year's range only.
+    expect(compare([current, expense({ occurredOn: "2025-12-30" })])).toBeNull();
+  });
+
+  it("is hidden when last year has only unknown amounts", () => {
+    expect(compare([current, expense({ occurredOn: "2025-05-01", amountCents: null })])).toBeNull();
+  });
+
+  it("is hidden when this year has only unknown amounts", () => {
+    expect(
+      compare([
+        expense({ occurredOn: "2026-02-01", amountCents: null }),
+        expense({ occurredOn: "2025-05-01", amountCents: 5_000 })
+      ])
+    ).toBeNull();
+  });
+
+  it("counts the unknown amounts of both sides", () => {
+    expect(
+      compare([
+        current,
+        expense({ occurredOn: "2026-03-01", amountCents: null }),
+        expense({ occurredOn: "2025-05-01", amountCents: 5_000 }),
+        expense({ occurredOn: "2025-06-01", amountCents: null })
+      ])
+    ).toMatchObject({ differenceCents: 15_000, unknownCount: 2 });
   });
 });
 
@@ -400,7 +437,8 @@ describe("costOfOwnership", () => {
       // 97.56 % / 2.44 % → largest remainder gives the extra point to the purchase price.
       purchaseSharePercent: 98,
       expensesSharePercent: 2,
-      expenseCount: 1
+      expenseCount: 1,
+      unknownCount: 0
     });
     expect(costOfOwnership(null, expenses)).toBeNull();
     // The split always sums to 100 and counts only expenses whose amount is included.
@@ -415,7 +453,8 @@ describe("costOfOwnership", () => {
       totalCents: 2_150_000,
       purchaseSharePercent: 93,
       expensesSharePercent: 7,
-      expenseCount: 1
+      expenseCount: 1,
+      unknownCount: 1
     });
     expect(costOfOwnership(0, summarizeAmounts([], expensePeriod(null)))).toMatchObject({
       purchaseSharePercent: null,
@@ -502,7 +541,8 @@ describe("buildExpenseStatistics", () => {
       distanceKm: 35_000,
       distanceApproximate: false,
       approximate: false,
-      sinceOn: "2025-01-01"
+      sinceOn: "2025-01-01",
+      unknownCount: 0
     });
     expect(stats.costPerKm?.kind === "known" && stats.costPerKm.totalCents).toBe(stats.total.cents);
   });
@@ -579,8 +619,23 @@ describe("cost per km (M12c)", () => {
       distanceKm: 35_555,
       distanceApproximate: false,
       approximate: false,
-      sinceOn: "2024-07-08"
+      sinceOn: "2024-07-08",
+      unknownCount: 1
     });
+  });
+
+  it("says how many amounts are unknown (4.6)", () => {
+    expect(
+      costPerKm({
+        total: summarizeAmounts(
+          [expense({ amountCents: 5_000 }), expense({ amountCents: null })],
+          expensePeriod(null)
+        ),
+        acquisitionKm: 49_000,
+        acquiredOn: null,
+        latestReading: { km: 50_000, precision: "exact" }
+      })
+    ).toMatchObject({ kind: "known", centsPerKm: 5, unknownCount: 1 });
   });
 
   it("is approximate with an approximate reading or an approximate amount", () => {

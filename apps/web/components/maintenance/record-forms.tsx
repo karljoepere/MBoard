@@ -12,7 +12,11 @@ import {
 import { useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
-import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
+import {
+  MutationStatus,
+  failedState,
+  type MutationState
+} from "@/components/maintenance/form-dialog";
 import { DetailCheckbox, MoreDetails } from "@/components/maintenance/more-details";
 import { Button } from "@/components/ui/button";
 import {
@@ -107,13 +111,16 @@ export function ExpenseForm({
         }
         setState({ kind: "pending" });
         const result = expenseId
-          ? await sendJson(vehicleApiPath(vehicleId, "expenses", expenseId), "PATCH", body.value)
+          ? await sendJson(vehicleApiPath(vehicleId, "expenses", expenseId), "PATCH", {
+              ...body.value,
+              updatedAt: draft.updatedAt
+            })
           : await sendJson(vehicleApiPath(vehicleId, "expenses"), "POST", {
               ...body.value,
               idempotencyKey
             });
         if (!result.ok) {
-          setState({ kind: "error", message: result.message });
+          setState(failedState(result));
           return;
         }
         setState({ kind: "idle" });
@@ -381,13 +388,16 @@ export function ActionItemForm({
         }
         setState({ kind: "pending" });
         const result = itemId
-          ? await sendJson(vehicleApiPath(vehicleId, "action-items", itemId), "PATCH", body.value)
+          ? await sendJson(vehicleApiPath(vehicleId, "action-items", itemId), "PATCH", {
+              ...body.value,
+              updatedAt: draft.updatedAt
+            })
           : await sendJson(vehicleApiPath(vehicleId, "action-items"), "POST", {
               ...body.value,
               idempotencyKey
             });
         if (!result.ok) {
-          setState({ kind: "error", message: result.message });
+          setState(failedState(result));
           return;
         }
         setState({ kind: "idle" });
@@ -568,10 +578,10 @@ export function ScheduleForm({
           const result = await sendJson(
             vehicleApiPath(vehicleId, "maintenance-schedules", existing.id),
             "PATCH",
-            { ...fields.value, active: existing.active }
+            { ...fields.value, active: existing.active, updatedAt: draft.updatedAt }
           );
           if (!result.ok) {
-            setState({ kind: "error", message: result.message });
+            setState(failedState(result));
             return;
           }
           setState({ kind: "idle" });
@@ -590,7 +600,7 @@ export function ScheduleForm({
           body.value
         );
         if (!result.ok) {
-          setState({ kind: "error", message: result.message });
+          setState(failedState(result));
           return;
         }
         setState({ kind: "idle" });

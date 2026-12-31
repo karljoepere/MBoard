@@ -51,16 +51,21 @@ export function unknownAmountsLine(unknownCount: number): string | null {
   return `${integer.format(unknownCount)} ${unknownCount === 1 ? "amount" : "amounts"} unknown, not included`;
 }
 
-/** "€610.00 less than by 5 Dec 2025", "≈€20.00 more than by …", "The same as by …". */
+/**
+ * "€610.00 less than by 5 Dec 2025", "≈€20.00 more than by …", "The same as by …"; with
+ * "(1 amount unknown, not included)" when either side has unknown amounts (M12h).
+ */
 export function yearToDateLine(comparison: YearToDateComparison): string {
   const by = `by ${formatCalendarDate(comparison.previousEnd)}`;
+  const unknown = unknownAmountsLine(comparison.unknownCount);
+  const note = unknown ? ` (${unknown})` : "";
   if (comparison.differenceCents === 0)
-    return `${comparison.approximate ? `${APPROXIMATE_MARK}the` : "The"} same as ${by}`;
+    return `${comparison.approximate ? `${APPROXIMATE_MARK}the` : "The"} same as ${by}${note}`;
   const amount = formatApproximateEuro(
     Math.abs(comparison.differenceCents),
     comparison.approximate
   );
-  return `${amount} ${comparison.differenceCents < 0 ? "less" : "more"} than ${by}`;
+  return `${amount} ${comparison.differenceCents < 0 ? "less" : "more"} than ${by}${note}`;
 }
 
 /** "45%", or "<1%" for a share that rounds to zero; `null` without a share. */
@@ -188,11 +193,11 @@ const UNKNOWN_COST_PER_KM_REASON: Record<
 /**
  * The Cost per km card (M12c), All time only: "€0.35" (or "≈€0.35") with "Recorded costs ÷
  * ≈35,555 km since 8 Jul 2024", or "Unknown" with a short reason. Never €0: below one cent it
- * reads "Less than €0.01".
+ * reads "Less than €0.01". A second line counts the unknown amounts that are left out (M12h).
  */
-export function costPerKmPresentation(cost: CostPerKm): { value: string; subline: string } {
+export function costPerKmPresentation(cost: CostPerKm): { value: string; sublines: string[] } {
   if (cost.kind === "unknown")
-    return { value: "Unknown", subline: UNKNOWN_COST_PER_KM_REASON[cost.reason] };
+    return { value: "Unknown", sublines: [UNKNOWN_COST_PER_KM_REASON[cost.reason]] };
   const euros = cost.centsPerKm / 100;
   const mark = cost.approximate ? APPROXIMATE_MARK : "";
   const value =
@@ -201,5 +206,9 @@ export function costPerKmPresentation(cost: CostPerKm): { value: string; subline
       : `${mark}${perKmEuro.format(euros)}`;
   const distance = `${cost.distanceApproximate ? APPROXIMATE_MARK : ""}${integer.format(cost.distanceKm)} km`;
   const since = cost.sinceOn ? `since ${formatCalendarDate(cost.sinceOn)}` : "since purchase";
-  return { value, subline: `Recorded costs ÷ ${distance} ${since}` };
+  const unknown = unknownAmountsLine(cost.unknownCount);
+  return {
+    value,
+    sublines: [`Recorded costs ÷ ${distance} ${since}`, ...(unknown ? [unknown] : [])]
+  };
 }

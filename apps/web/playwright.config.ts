@@ -37,6 +37,8 @@ const e2eServer = process.env.MBOARD_E2E_SERVER ?? (process.env.CI ? "production
 if (e2eServer !== "production" && e2eServer !== "development")
   throw new Error("MBOARD_E2E_SERVER must be production or development.");
 
+const WEBKIT_SPECS = /(sign-in-navigation|fuel|gallery)\.spec\.ts$/;
+
 export default defineConfig({
   // The CI runner is slower than a development machine, so expectations may take twice as long
   // there; the per-test limit is the same everywhere.
@@ -99,6 +101,29 @@ export default defineConfig({
         ...devices["iPhone 13"],
         browserName: "chromium",
         extraHTTPHeaders: { "x-real-ip": "192.0.2.31" },
+        viewport: { height: 844, width: 390 }
+      }
+    },
+    // M12h: the engine of Safari, which every browser on an iPhone uses, for signing in, refuels
+    // (date and number fields, dialogs) and the gallery (touch, sticky and viewport-height layout).
+    // It isn't Safari itself: iOS adds its own keyboard, toolbars and file picker.
+    {
+      name: "desktop-webkit",
+      testMatch: WEBKIT_SPECS,
+      use: {
+        ...devices["Desktop Safari"],
+        channel: undefined,
+        extraHTTPHeaders: { "x-real-ip": "192.0.2.33" },
+        viewport: { height: 900, width: 1440 }
+      }
+    },
+    {
+      name: "mobile-webkit",
+      testMatch: WEBKIT_SPECS,
+      use: {
+        ...devices["iPhone 13"],
+        channel: undefined,
+        extraHTTPHeaders: { "x-real-ip": "192.0.2.34" },
         viewport: { height: 844, width: 390 }
       }
     }
