@@ -44,6 +44,8 @@ export function accountEmail(
     | "m12c"
     | "m12c-admin"
     | "m12c-shots"
+    | "focus"
+    | "next-service"
     | "m5-history"
     | "m5-maintenance"
     | "m5-victim"
@@ -96,6 +98,22 @@ export const LONG_FLOW_TIMEOUT = 60_000;
 /** Opens an application page with a full load and waits until it is interactive. */
 export async function openPage(page: Page, url: string): Promise<void> {
   await page.goto(url);
+  await waitForInteractive(page);
+}
+
+/**
+ * Opens a page right after a save. When the refresh after the save is still loading, leaving stops
+ * it, Next then loads the old page again, and WebKit gives up the new navigation for it. Only that
+ * interruption is tried once more; every other error counts.
+ */
+export async function goTo(page: Page, url: string): Promise<void> {
+  try {
+    await page.goto(url);
+  } catch (error) {
+    if (!String(error).includes("is interrupted by another navigation")) throw error;
+    await page.waitForLoadState("load");
+    await page.goto(url);
+  }
   await waitForInteractive(page);
 }
 

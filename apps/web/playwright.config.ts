@@ -37,7 +37,7 @@ const e2eServer = process.env.MBOARD_E2E_SERVER ?? (process.env.CI ? "production
 if (e2eServer !== "production" && e2eServer !== "development")
   throw new Error("MBOARD_E2E_SERVER must be production or development.");
 
-const WEBKIT_SPECS = /(sign-in-navigation|fuel|gallery|manual-cars)\.spec\.ts$/;
+const WEBKIT_SPECS = /(sign-in-navigation|fuel|gallery|manual-cars|dialog-focus)\.spec\.ts$/;
 
 export default defineConfig({
   // The CI runner is slower than a development machine, so expectations may take twice as long

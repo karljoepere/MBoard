@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { odometerProvenanceLabel } from "@/lib/client/odometer-provenance";
 import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
+import { useReturnFocus } from "@/lib/client/return-focus";
 import { useHydrated } from "@/lib/client/use-hydrated";
 import { vehicleUpdateOutcome } from "@/lib/client/vehicle-update";
 import { cn } from "@/lib/utils";
@@ -552,15 +553,20 @@ function EditVehicleForm({
 }: {
   vehicle: Vehicle;
   pending: boolean;
-  onSubmit: (payload: VehiclePayload, updatedAt: string) => void;
+  onSubmit: (
+    payload: VehiclePayload,
+    updatedAt: string,
+    saveButton: HTMLButtonElement | null
+  ) => void;
 }) {
   const [updatedAt] = useState(vehicle.updatedAt);
+  const saveButton = useRef<HTMLButtonElement>(null);
   return (
     <form
       className="space-y-4 pt-3"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit(vehiclePayload(new FormData(event.currentTarget)), updatedAt);
+        onSubmit(vehiclePayload(new FormData(event.currentTarget)), updatedAt, saveButton.current);
       }}
     >
       <VehicleFields
@@ -568,7 +574,7 @@ function EditVehicleForm({
         vinLocked={vehicle.vinLocked}
         idPrefix={`vehicle-${vehicle.id}`}
       />
-      <Button type="submit" disabled={pending}>
+      <Button ref={saveButton} type="submit" disabled={pending}>
         Save vehicle
       </Button>
     </form>
@@ -594,6 +600,10 @@ export function GarageManager({
     payload: VehiclePayload;
     updatedAt: string;
   } | null>(null);
+
+  const { trigger: vinTrigger, onCloseAutoFocus: onVinCloseAutoFocus } = useReturnFocus(
+    vinCorrection !== null
+  );
 
   async function saveVehicle(
     vehicleId: string,
@@ -724,14 +734,16 @@ export function GarageManager({
               <EditVehicleForm
                 vehicle={vehicle}
                 pending={pending}
-                onSubmit={(payload, updatedAt) =>
+                onSubmit={(payload, updatedAt, saveButton) => {
+                  // The question about the VIN can follow; it returns to this button.
+                  vinTrigger.current = saveButton;
                   void saveVehicle(
                     vehicle.id,
                     payload,
                     savedVersions.current.get(vehicle.id) ?? updatedAt,
                     false
-                  )
-                }
+                  );
+                }}
               />
             </details>
           ) : null}
@@ -797,6 +809,7 @@ export function GarageManager({
         <SheetContent
           role="alertdialog"
           className="md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-[min(32rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:pb-5"
+          onCloseAutoFocus={onVinCloseAutoFocus}
         >
           <SheetTitle>Correct the VIN of this car?</SheetTitle>
           <SheetDescription asChild>

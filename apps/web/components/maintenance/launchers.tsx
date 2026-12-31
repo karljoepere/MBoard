@@ -2,7 +2,7 @@
 
 import { Plus, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { FormDialog } from "@/components/maintenance/form-dialog";
 import {
@@ -29,6 +29,7 @@ import type {
   ScheduleDraft,
   ServiceEventDraft
 } from "@/lib/client/maintenance-forms";
+import { useReturnFocus } from "@/lib/client/return-focus";
 
 type ButtonVariant = "default" | "outline" | "subtle" | "ghost";
 
@@ -68,7 +69,7 @@ export function Launcher({
   const [session, setSession] = useState(0);
   const [message, setMessage] = useState("");
   const [followUp, setFollowUp] = useState<SavedFollowUp | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const { trigger, onCloseAutoFocus } = useReturnFocus(open);
   return (
     <>
       <Button
@@ -106,10 +107,7 @@ export function Launcher({
         onOpenChange={setOpen}
         title={title}
         description={description}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          trigger.current?.focus();
-        }}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <div key={session}>
           {children(

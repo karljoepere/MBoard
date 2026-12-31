@@ -21,6 +21,7 @@ import {
   type UploadUsage
 } from "@/lib/client/attachment-upload";
 import { sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
+import { useReturnFocus } from "@/lib/client/return-focus";
 import { formatCalendarDate } from "@/lib/maintenance-presentation";
 
 type UploadState =
@@ -151,9 +152,11 @@ function AttachExisting({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<string | null>(null);
+  const { trigger, onCloseAutoFocus } = useReturnFocus(open);
   return (
     <>
       <Button
+        ref={trigger}
         type="button"
         variant="outline"
         size="sm"
@@ -170,6 +173,7 @@ function AttachExisting({
         onOpenChange={(next) => (pending ? undefined : setOpen(next))}
         title="Attach an existing file"
         description="Files already stored for this vehicle. The same file is shared, not copied."
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <ul
           className="mt-4 divide-y divide-border rounded-xl border border-border"

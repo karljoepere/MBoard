@@ -3,19 +3,23 @@
 import { MoreHorizontal } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { focusPath, returnFocus } from "@/lib/client/return-focus";
 import { cn } from "@/lib/utils";
 
 export type RowMenuItem = { label: string; destructive?: boolean; onSelect: () => void };
 
+/** A row's menu button; null when the row is gone. */
+export function rowMenuButton(menuKey: string): HTMLButtonElement | null {
+  return document.querySelector(`[data-row-menu="${CSS.escape(menuKey)}"]`);
+}
+
 /**
- * Puts the focus on a row's menu button, for example after the dialog that its menu opened. False
- * when the row is gone.
+ * Puts the focus on a row's menu button, for example after the dialog that its menu opened, and on
+ * the list's heading when the row leaves the list after that. False when the row is already gone.
  */
 export function focusRowMenu(menuKey: string): boolean {
-  const trigger = document.querySelector<HTMLButtonElement>(
-    `[data-row-menu="${CSS.escape(menuKey)}"]`
-  );
-  trigger?.focus();
+  const trigger = rowMenuButton(menuKey);
+  returnFocus(focusPath(trigger));
   return trigger !== null;
 }
 
@@ -37,7 +41,7 @@ export function RowMenu({
   menuLabel,
   items
 }: {
-  /** Unique on the page; `focusRowMenu` finds the button by it. */
+  /** Unique on the page; `rowMenuButton` finds the button by it. */
   menuKey: string;
   /** Says which row it is: "Actions for option 0210". */
   accessibleName: string;

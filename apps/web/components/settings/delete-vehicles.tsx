@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
 import { confirmationMatches } from "@mboard/domain";
 
@@ -17,6 +17,7 @@ import {
   type VehicleStripImage
 } from "@/components/settings/vehicle-image-strip";
 import { Button } from "@/components/ui/button";
+import { useReturnFocus } from "@/lib/client/return-focus";
 import { useHydrated } from "@/lib/client/use-hydrated";
 import { deletionLines, type DeletionCounts } from "@/lib/settings-presentation";
 
@@ -37,7 +38,7 @@ function DeleteVehicleButton({ vehicle }: { vehicle: ArchivedVehicleItem }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [state, setState] = useState<MutationState>({ kind: "idle" });
-  const trigger = useRef<HTMLButtonElement>(null);
+  const { trigger, onCloseAutoFocus } = useReturnFocus(open);
   const statusId = useId();
   const pending = state.kind === "pending";
   const confirmed = confirmationMatches(vehicle.model, typed);
@@ -87,10 +88,7 @@ function DeleteVehicleButton({ vehicle }: { vehicle: ArchivedVehicleItem }) {
         onOpenChange={(next) => (pending ? undefined : setOpen(next))}
         title={`Delete ${vehicle.model} permanently?`}
         description="This removes the vehicle with everything recorded for it. It can't be undone."
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          trigger.current?.focus();
-        }}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <form
           className="mt-4 space-y-4"

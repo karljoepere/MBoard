@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
 import {
   FormDialog,
@@ -9,6 +9,7 @@ import {
   type MutationState
 } from "@/components/maintenance/form-dialog";
 import { Button } from "@/components/ui/button";
+import { useReturnFocus } from "@/lib/client/return-focus";
 import { changeUserAccess } from "@/lib/client/user-access";
 import { useHydrated } from "@/lib/client/use-hydrated";
 
@@ -52,7 +53,7 @@ export function UserAccessButton({
   const hydrated = useHydrated();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<MutationState>({ kind: "idle" });
-  const trigger = useRef<HTMLButtonElement>(null);
+  const { trigger, onCloseAutoFocus } = useReturnFocus(open);
   const statusId = useId();
   const copy = COPY[change];
   const pending = state.kind === "pending";
@@ -79,10 +80,7 @@ export function UserAccessButton({
         onOpenChange={(next) => (pending ? undefined : setOpen(next))}
         title={copy.title}
         description={copy.description(email)}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          trigger.current?.focus();
-        }}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <form
           className="mt-4 space-y-4"

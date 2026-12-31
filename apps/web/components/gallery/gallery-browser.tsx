@@ -14,6 +14,7 @@ import {
   loadPhotoPage,
   removeFromAlbum
 } from "@/lib/client/gallery-client";
+import { focusPath, returnFocus } from "@/lib/client/return-focus";
 import {
   GALLERY_ALBUMS_SHOWN,
   GALLERY_SELECTION_MAX,
@@ -61,10 +62,6 @@ type Dialog =
 
 const GRID_CLASS =
   "grid grid-cols-2 gap-2 min-[360px]:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6";
-
-function focusElement(element: Element | null | undefined) {
-  if (element instanceof HTMLElement && element.isConnected) element.focus();
-}
 
 function AlbumTile({
   album,
@@ -146,7 +143,7 @@ export function GalleryBrowser({ data }: { data: GalleryData }) {
   const [dialog, setDialog] = useState<Dialog>(data.openUpload ? { kind: "upload" } : null);
 
   const uploadButton = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef<Element | null>(null);
+  const openedFrom = useRef<Element[]>([]);
   const lastViewed = useRef<string | null>(null);
 
   const albumId = album?.id ?? null;
@@ -161,16 +158,15 @@ export function GalleryBrowser({ data }: { data: GalleryData }) {
   }
 
   function openDialog(next: Dialog) {
-    returnFocus.current = document.activeElement;
+    openedFrom.current = focusPath(document.activeElement);
     setDialog(next);
   }
 
-  /** A dialog's close handler: focus goes back to what opened it (or `fallback`). */
+  /** A dialog's close handler: focus goes back to what opened it (`fallback` for a deep link). */
   function restoreFocus(event: Event, fallback: HTMLElement | null = null) {
     event.preventDefault();
-    const target = returnFocus.current?.isConnected ? returnFocus.current : fallback;
-    returnFocus.current = null;
-    focusElement(target);
+    returnFocus(openedFrom.current.length > 0 ? openedFrom.current : focusPath(fallback));
+    openedFrom.current = [];
   }
 
   async function loadMore(): Promise<GalleryPhotoItem[] | null> {
@@ -600,7 +596,13 @@ export function GalleryBrowser({ data }: { data: GalleryData }) {
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            focusElement(document.querySelector(`[data-photo-tile="${lastViewed.current ?? ""}"]`));
+            // Without a tile (the last photo was deleted) the heading above the photos is next.
+            returnFocus(
+              focusPath(
+                document.querySelector(`[data-photo-tile="${lastViewed.current ?? ""}"]`) ??
+                  document.getElementById("photos-heading")
+              )
+            );
           }}
           onPhotoChanged={(changed) => {
             // Removed from the album being shown: it leaves this list and the viewer moves on.
