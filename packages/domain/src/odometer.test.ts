@@ -4,6 +4,7 @@ import {
   acceptableAfterCorrection,
   exceedsDailyLimit,
   fitsChronology,
+  odometerIsOld,
   odometerJump,
   odometerJumpOnDay,
   odometerNeighbours,
@@ -107,6 +108,27 @@ describe("after a correction", () => {
       84_200, 84_300
     ]);
     expect(acceptableAfterCorrection([last], [at("2026-12-03", 80_000)])).toEqual([]);
+  });
+});
+
+describe("an old reading (M12i)", () => {
+  // 1 July 2026, 00:30 in Tallinn; still 30 June in UTC.
+  const now = new Date("2026-06-30T21:30:00Z");
+
+  it("is old from the 31st Tallinn day", () => {
+    expect(odometerIsOld(new Date("2026-06-01T09:00:00Z"), now)).toBe(false);
+    expect(odometerIsOld(new Date("2026-05-31T09:00:00Z"), now)).toBe(true);
+    expect(odometerIsOld(now, now)).toBe(false);
+  });
+
+  it("counts days in Tallinn, not hours or UTC days", () => {
+    // 23:59 on 31 May and 00:00 on 1 June in Tallinn.
+    expect(odometerIsOld(new Date("2026-05-31T20:59:00Z"), now)).toBe(true);
+    expect(odometerIsOld(new Date("2026-05-31T21:00:00Z"), now)).toBe(false);
+  });
+
+  it("isn't said without a reading", () => {
+    expect(odometerIsOld(null, now)).toBe(false);
   });
 });
 

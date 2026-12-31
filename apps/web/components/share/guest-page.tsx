@@ -6,6 +6,8 @@ import {
   modificationCategoryLabel,
   pointKmLabel,
   removedLabel,
+  vehicleImageAlt,
+  vehicleImageMirrored,
   type GuestAlbum,
   type GuestDocument,
   type GuestEvent,
@@ -20,12 +22,13 @@ import type { ReactNode } from "react";
 
 import { Brand } from "@/components/brand";
 import { FactGroupColumns } from "@/components/factory/fact-group-columns";
-import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
+import { HeroImageRow, MIRRORED_CLASS, heroImageClassName } from "@/components/hero-image-row";
 import { PriorityBadge } from "@/components/maintenance/priority-badge";
 import { DueProgress, DueStatusBadge } from "@/components/maintenance/schedule-status";
 import { ClampedText } from "@/components/share/clamped-text";
 import { GuestAlbumPhotos } from "@/components/share/guest-album";
 import { ShowAll } from "@/components/share/show-all";
+import { cn } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
 import { Disclosure } from "@/components/ui/disclosure";
 import { ACTION_ITEM_KIND_LABEL } from "@/lib/action-item-presentation";
@@ -160,7 +163,8 @@ function Group({ heading, children }: { heading: string; children: ReactNode }) 
 }
 
 function Summary({ view }: { view: GuestView }) {
-  const { model, facts, odometer, tires, vin, imageId } = view.summary;
+  const { model, facts, odometer, tires, vin, imageId, imageIsOwn } = view.summary;
+  const imageSource = imageIsOwn ? "owner" : "cardata_archive";
   const rows: Array<{ label: string; value: ReactNode }> = [
     {
       label: "Odometer",
@@ -205,12 +209,15 @@ function Summary({ view }: { view: GuestView }) {
         {imageId ? (
           <div className="order-first @[40rem]:relative @[40rem]:order-none @[40rem]:-my-5 @[40rem]:min-w-0 @[40rem]:flex-1 @[40rem]:self-stretch">
             <HeroImageRow>
-              {/* Mirrored like the Overview hero. */}
               {/* eslint-disable-next-line @next/next/no-img-element -- a private image route */}
               <img
                 src={fileUrl("image", imageId)}
-                alt={`BMW image of the ${model}`}
-                className={`[transform:scaleX(-1)] @[40rem]:h-[min(100%,12rem)] ${heroImageClassName}`}
+                alt={vehicleImageAlt(imageSource, "guest", model)}
+                className={cn(
+                  vehicleImageMirrored(imageSource, "guest") && MIRRORED_CLASS,
+                  "@[40rem]:h-[min(100%,12rem)]",
+                  heroImageClassName
+                )}
                 data-testid="guest-image"
               />
             </HeroImageRow>

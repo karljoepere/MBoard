@@ -1999,8 +1999,8 @@ export const factoryOptions = pgTable(
 );
 
 /**
- * Files linked to a vehicle's factory specification (the target ID is the vehicle): the BMW
- * vehicle image (at most one per vehicle) and build-sheet documents. The M5b join-table pattern.
+ * Files linked to a vehicle's factory specification (the target ID is the vehicle): the vehicle
+ * image (at most one per vehicle) and build-sheet documents. The M5b join-table pattern.
  */
 export const factoryAttachments = pgTable(
   "factory_attachments",
@@ -2009,6 +2009,11 @@ export const factoryAttachments = pgTable(
     vehicleId: uuid("vehicle_id").notNull(),
     attachmentId: uuid("attachment_id").notNull(),
     role: factoryAttachmentRole("role").notNull(),
+    /**
+     * BMW's archive or the owner's own picture (M12i); only the vehicle image has one. Empty counts
+     * as the archive: a version before M12i, after a rollback, imports a picture without it.
+     */
+    imageSource: factorySource("image_source"),
     createdAt: utcTimestamp("created_at").defaultNow().notNull()
   },
   (table) => [
@@ -2026,7 +2031,11 @@ export const factoryAttachments = pgTable(
     uniqueIndex("factory_attachments_one_vehicle_image")
       .on(table.ownerId, table.vehicleId)
       .where(sql`${table.role} = 'vehicle_image'`),
-    index("factory_attachments_target_idx").on(table.ownerId, table.vehicleId)
+    index("factory_attachments_target_idx").on(table.ownerId, table.vehicleId),
+    check(
+      "factory_attachments_image_source_valid",
+      sql`${table.imageSource} is null or (${table.role} = 'vehicle_image' and ${table.imageSource} in ('cardata_archive', 'owner'))`
+    )
   ]
 );
 

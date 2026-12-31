@@ -95,7 +95,7 @@ export function QuickTireSwitchDialog({
         open={open}
         onOpenChange={onOpenChange}
         title="Switch tires"
-        description="Removes the set on the car and mounts another set on its wheels at the date and odometer you confirm."
+        description="Replaces the set on the car with another one at the date and odometer you confirm."
         onCloseAutoFocus={onCloseAutoFocus}
       >
         {open ? (

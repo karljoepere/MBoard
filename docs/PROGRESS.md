@@ -2,10 +2,10 @@
 
 Last status update: 2026-12-31. **This is the only place for the current status**; the other documents link here.
 
-- **Live:** `v0.18.0` (M12g) at `https://mboard.ee`, for the owner since 21 Dec 2026.
-- **Merged:** everything through M12g (PR #27, `78e164e`).
-- **In review:** M12h — Forms, data accuracy and docs on `feat/m12h-data-accuracy`, with migration `0026` (not applied to `mboard_dev` until it is reviewed). It becomes `v0.19.0`.
-- **Next:** manual vehicle onboarding for an invited user, then Track Days, then M13 ([ROADMAP.md](ROADMAP.md)).
+- **Released:** `v0.19.0` (M12h). `https://mboard.ee` has been live for the owner since 21 Dec 2026.
+- **Merged:** everything through M12h (PR #30, `3578bba`).
+- **In review:** M12i — Cars without BMW data on `feat/m12i-manual-cars`, with migration `0027` (not applied to `mboard_dev` until it is reviewed). It becomes `v0.20.0`.
+- **Next:** Track Days, then M13 ([ROADMAP.md](ROADMAP.md)).
 
 - [x] Product scope, name, design language, eleven UI mockups and corrections approved.
 - [x] Local personal CarData feasibility: device OAuth, REST data, actual MQTT messages, and one automatic refresh/resubscription observed. Production behavior remains unproven.
@@ -35,10 +35,22 @@ Last status update: 2026-12-31. **This is the only place for the current status*
 - [x] 12e Backups, restore and deploy fixes (ADR-029) — merged through PR #25 (`58d9bb9`), tagged `v0.16.0` and live.
 - [x] 12f BMW reliability and alarms (ADR-030, migration `0024`) — merged through PR #26 (`8801f3a`), tagged `v0.17.0` and live.
 - [x] 12g Sign-in and web security (ADR-031, migration `0025`) — merged through PR #27 (`78e164e`), tagged `v0.18.0` and live.
-- [ ] 12h Forms, data accuracy and docs (ADR-032, migration `0026`) — in review on `feat/m12h-data-accuracy`.
-- [ ] Manual vehicle onboarding for an invited user (a second account, a car without BMW CarData).
+- [x] 12h Forms, data accuracy and docs (ADR-032, migration `0026`) — merged through PR #30 (`3578bba`), tagged `v0.19.0`.
+- [ ] 12i Cars without BMW data, the manual onboarding of an invited person (ADR-033, migration `0027`) — in review on `feat/m12i-manual-cars`.
 - [ ] Track Days (separate milestone).
 - [ ] 13 Invited manual beta; connected friend beta only after explicit provider/terms clearance.
+
+## Session log — 2026-12-31 / Milestone 12i — Cars without BMW data (branch `feat/m12i-manual-cars`)
+
+- Baseline checkpoint: `main` at `3578bba` (merge of PR #30, M12h, released as `v0.19.0`) with a clean tree; created `feat/m12i-manual-cars`. Scope: the owner's M12i prompt of 31 Dec 2026 and one addition the same day, two tire sets that take turns on one wheel set. Not included: fuel consumption, full-tank tracking, an import of records, Track Days, M13.
+- Application checkpoint: `bmwDataState` as the only definition of "connected"; the optional odometer with a new refuel; "Update" and the 30-day note on the Overview's odometer card; "Add several" option codes and 24 more names; the owner's own picture with migration `0027`; the import link and the reminder switch; fitting a set without wheels onto the wheels on the car. No new dependency.
+- Decisions made on the way, all in ADR-033 or the amendment of ADR-018: the vehicle's row is locked `FOR SHARE`, never `FOR UPDATE`, by everything that writes an odometer reading; the CHECK of `0027` lets a vehicle image have an empty source, read as the archive's, so `v0.19.0` can still import a picture after a rollback; the server refuses an odometer when the car was connected while the form was open; a switch onto the car's wheels needs an explicit flag.
+- Proven to fail first: with the older lock (`FOR UPDATE`, and the refuel's vehicle lock before the odometer lock) the 40 rounds against BMW ingestion end in deadlocks (`40P01`). The 40 rounds of refuels against each other and `addManual` pass with both, so only the first test guards the order.
+- Corrected on the way: the concurrency test with one manual reading a round didn't notice the old lock, with four it does; the mock car of the E2E data has no fuel type, so the connected refuel form is checked with the seeded petrol car; the upgrade check seeded a storage key that the database refuses.
+- Corrected after the full runs: the email reminder test's owner has a mock connection now, because the BMW switch shows only with one; two WebKit-only problems of the new browser test (a navigation during the refresh after a save, and how `innerText` breaks lines).
+- Verification checkpoint (2026-12-31, no dev server): `pnpm lint` (zero warnings), `pnpm typecheck`, `pnpm build`, Prettier for every file of the repository, `git diff --check` and ShellCheck (without SC2016) clean; `drizzle-kit generate` finds no difference; `pnpm test:unit` 104 files / 1,115 tests on Windows and the same in a Linux container (Node 24) without a network; `pnpm test:integration` 29 files / 424 tests with every upgrade check, now also 0026 → 0027; `pnpm test:e2e` against the production build with the installed Chrome: 250 passed, 12 skipped; the WebKit projects: 41 passed, 5 skipped. On locally built images `production-smoke.sh` 119 checks, `ops-tests.sh` 41, `rollback-smoke.sh` 15 (from the published `v0.19.0` images to this tree and back).
+- **`pnpm audit` reports 5 high advisories**, new since M12h and not from this branch (the lockfile is unchanged): four for `ws` 8.23.0 (fixed in 8.23.4), which comes with MQTT.js and is used only for WebSocket connections, while MBoard connects over plain TLS; one for `js-yaml` (fixed in 4.3.3), used only by ESLint. Left for the owner, because a dependency change needs approval.
+- Data and migration impact: none on `mboard_dev`; `0027` waits for its review. Not verified: Safari on a real iPhone, production.
 
 ## Session log — 2026-12-30 / Milestone 12h — Forms, data accuracy and docs (branch `feat/m12h-data-accuracy`)
 

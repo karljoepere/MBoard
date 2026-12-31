@@ -12,7 +12,10 @@ import {
   type MutationState
 } from "@/components/maintenance/form-dialog";
 import { ExportDownload } from "@/components/settings/export-download";
-import { VehicleImageStrip } from "@/components/settings/vehicle-image-strip";
+import {
+  VehicleImageStrip,
+  type VehicleStripImage
+} from "@/components/settings/vehicle-image-strip";
 import { Button } from "@/components/ui/button";
 import { useHydrated } from "@/lib/client/use-hydrated";
 import { deletionLines, type DeletionCounts } from "@/lib/settings-presentation";
@@ -23,7 +26,7 @@ export type ArchivedVehicleItem = {
   vin: string | null;
   /** "12 Nov 2026" (Tallinn). */
   archivedOn: string;
-  imageSrc: string | null;
+  image: VehicleStripImage | null;
   bmwLinked: boolean;
   counts: DeletionCounts;
 };
@@ -160,8 +163,8 @@ export function DeleteVehicles({ vehicles }: { vehicles: ArchivedVehicleItem[] }
           className="flex flex-wrap items-center justify-between gap-3 p-3"
         >
           <div className="flex min-w-0 items-center gap-3">
-            {vehicle.imageSrc ? (
-              <VehicleImageStrip src={vehicle.imageSrc} className="h-10 max-w-24 shrink-0" />
+            {vehicle.image ? (
+              <VehicleImageStrip image={vehicle.image} className="h-10 max-w-24 shrink-0" />
             ) : null}
             <div className="min-w-0 text-sm">
               <p className="break-words font-semibold">{vehicle.model}</p>

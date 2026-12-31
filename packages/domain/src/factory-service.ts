@@ -5,6 +5,7 @@
  * import plan under a per-vehicle lock inside one transaction.
  */
 import {
+  detectFileType,
   sanitizeDisplayName,
   storedFileRemover,
   type AttachmentLogger,
@@ -22,6 +23,7 @@ import {
   normalizeFactEdit,
   normalizeOptionCode,
   normalizeOptionInput,
+  normalizeOptionInputs,
   optionNameValid,
   cleanFactoryText,
   planCarDataImport,
@@ -37,6 +39,7 @@ import {
   type ImportPlan,
   type MappedCarDataArchive,
   type OptionInput,
+  type VehicleImageSource,
   factEditsError
 } from "./factory";
 import type { ApplicationPrincipal, GarageRepositoryPort, VehicleRecord } from "./vehicle-service";
@@ -50,6 +53,13 @@ export type FactoryErrorCode =
   | "archive_too_large"
   | "option_exists"
   | "quota_exceeded"
+  | "picture_too_large"
+  /** Not a PNG or WebP file. */
+  | "picture_type"
+  | "picture_unreadable"
+  | "picture_dimensions"
+  /** No transparent pixel, so the picture would show as a rectangle (M12i). */
+  | "picture_not_transparent"
   | "file_deletion_confirmation_required";
 
 export type FactoryResult<T> = { ok: true; value: T } | { ok: false; error: FactoryErrorCode };
@@ -69,6 +79,21 @@ export type ImportApplyOutcome = {
   plan: ImportPlan;
   /** Whether the stored new image file is now linked (otherwise the caller deletes it). */
   imageAttached: boolean;
+  /** Files left without any link, deleted after the commit. */
+  removedStorageKeys: string[];
+};
+
+export type OptionsAdded<Option> = {
+  added: Option[];
+  /** Codes that the car already had. */
+  skipped: number;
+};
+
+/** The owner's own picture (M12i), already written to storage before the transaction. */
+export type OwnImageInput = { attachment: NewAttachment; quotaBytes: number };
+
+export type OwnImageOutcome = {
+  change: "added" | "replaced" | "unchanged";
   /** Files left without any link, deleted after the commit. */
   removedStorageKeys: string[];
 };
@@ -94,6 +119,12 @@ export interface FactoryRepositoryPort {
     vehicleId: string,
     input: OptionInput
   ): Promise<FactoryResult<FactoryOptionRecord>>;
+  /** Adds the codes the car doesn't have, all of them or none (M12i). */
+  addOptions(
+    ownerId: string,
+    vehicleId: string,
+    inputs: OptionInput[]
+  ): Promise<FactoryResult<OptionsAdded<FactoryOptionRecord>>>;
   renameOption(
     ownerId: string,
     vehicleId: string,
@@ -101,6 +132,12 @@ export interface FactoryRepositoryPort {
     nameOverride: string | null
   ): Promise<FactoryResult<FactoryOptionRecord>>;
   removeOption(ownerId: string, vehicleId: string, code: string): Promise<FactoryResult<true>>;
+  /** Links the owner's own picture in place of the current one, whatever its source (M12i). */
+  setOwnImage(
+    ownerId: string,
+    vehicleId: string,
+    input: OwnImageInput
+  ): Promise<FactoryResult<OwnImageOutcome>>;
   /** Removes the vehicle image link; its last link deletes the file only with confirmation. */
   removeImage(
     ownerId: string,
@@ -113,7 +150,7 @@ export type FactorySpecificationView = {
   vehicle: Pick<VehicleRecord, "id" | "model" | "vin">;
   facts: FactoryFactRecord[];
   options: FactoryOptionView[];
-  image: { attachmentId: string; linkCount: number } | null;
+  image: { attachmentId: string; linkCount: number; source: VehicleImageSource } | null;
   hero: FactoryHeroSummary;
   /** No fact, option or image yet (the page's empty state). */
   empty: boolean;
@@ -123,10 +160,14 @@ export type ImportPreview = { plan: ImportPlan };
 export type ImportApplied = { plan: ImportPlan; result: ReturnType<typeof importPlanCounts> };
 
 /** The Overview hero's factory extras: the paint text and the vehicle image, if any. */
-export type FactoryOverviewExtras = { imageAttachmentId: string | null };
+export type FactoryOverviewExtras = {
+  image: { attachmentId: string; source: VehicleImageSource } | null;
+};
 
 const notFound = { ok: false, error: "not_found" } as const;
 const IMAGE_ORIGINAL_NAME = "BMW vehicle image.png";
+/** The upload's own file name isn't kept: it says nothing here and could hold a plate. */
+const OWN_IMAGE_NAME = "Car picture.png";
 
 export class FactorySpecificationService {
   private readonly removeStoredFiles: StoredFileRemover;
@@ -165,7 +206,11 @@ export class FactorySpecificationService {
       facts: state.facts,
       options: state.options.map(factoryOptionView),
       image: state.image
-        ? { attachmentId: state.image.attachmentId, linkCount: state.image.linkCount }
+        ? {
+            attachmentId: state.image.attachmentId,
+            linkCount: state.image.linkCount,
+            source: state.image.source
+          }
         : null,
       hero: factoryHeroSummary(state.facts, vehicle.model),
       empty: state.facts.length === 0 && state.options.length === 0 && state.image === null
@@ -178,9 +223,9 @@ export class FactorySpecificationService {
     vehicleId: string
   ): Promise<FactoryOverviewExtras> {
     const vehicle = await this.ownedVehicle(principal, vehicleId, false);
-    if (!vehicle) return { imageAttachmentId: null };
-    const state = await this.repository.read(principal.userId, vehicle.id);
-    return { imageAttachmentId: state.image?.attachmentId ?? null };
+    if (!vehicle) return { image: null };
+    const { image } = await this.repository.read(principal.userId, vehicle.id);
+    return { image: image ? { attachmentId: image.attachmentId, source: image.source } : null };
   }
 
   /** Parses, VIN-checks and maps the archive and processes its image (nothing is stored). */
@@ -315,6 +360,21 @@ export class FactorySpecificationService {
     return result.ok ? { ok: true, value: factoryOptionView(result.value) } : result;
   }
 
+  /** Several codes from a pasted list (M12i): one transaction, and codes the car has are skipped. */
+  async addOptions(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    inputs: OptionInput[]
+  ): Promise<FactoryResult<OptionsAdded<FactoryOptionView>>> {
+    if (!(await this.ownedVehicle(principal, vehicleId, true))) return notFound;
+    const normalized = normalizeOptionInputs(inputs);
+    if (!normalized.ok) return normalized;
+    const result = await this.repository.addOptions(principal.userId, vehicleId, normalized.value);
+    return result.ok
+      ? { ok: true, value: { ...result.value, added: result.value.added.map(factoryOptionView) } }
+      : result;
+  }
+
   async renameOption(
     principal: ApplicationPrincipal,
     vehicleId: string,
@@ -352,6 +412,62 @@ export class FactorySpecificationService {
     const normalizedCode = normalizeOptionCode(code);
     if (!normalizedCode) return notFound;
     return this.repository.removeOption(principal.userId, vehicleId, normalizedCode);
+  }
+
+  /**
+   * Saves the owner's own picture (M12i, ADR-033): a PNG or WebP with a transparent background,
+   * through the same pipeline as the archive's. The file is written first and deleted again when it
+   * isn't linked; a replaced file goes after the commit.
+   */
+  async saveOwnImage(
+    principal: ApplicationPrincipal,
+    vehicleId: string,
+    bytes: Uint8Array
+  ): Promise<FactoryResult<{ change: OwnImageOutcome["change"] }>> {
+    const vehicle = await this.ownedVehicle(principal, vehicleId, true);
+    if (!vehicle) return notFound;
+    const detected = detectFileType(bytes);
+    if (!detected.accepted || (detected.type !== "png" && detected.type !== "webp"))
+      return { ok: false, error: "picture_type" };
+    const processed = await this.processor.process(bytes, OWN_IMAGE_NAME, {
+      trimTransparentEdges: true,
+      requireTransparency: true
+    });
+    if (!processed.ok)
+      return {
+        ok: false,
+        error:
+          processed.error === "image_not_transparent"
+            ? "picture_not_transparent"
+            : processed.error === "image_dimensions_too_large"
+              ? "picture_dimensions"
+              : "picture_unreadable"
+      };
+    const image = processed.value;
+    if (image.kind !== "image") return { ok: false, error: "picture_type" };
+    const storageKey = await this.storage.put(image.bytes);
+    let outcome: FactoryResult<OwnImageOutcome>;
+    try {
+      outcome = await this.repository.setOwnImage(principal.userId, vehicle.id, {
+        attachment: {
+          storageKey,
+          displayName: image.displayName,
+          mediaType: "image/webp",
+          kind: "image",
+          byteSize: image.bytes.length,
+          sha256: image.sha256
+        },
+        quotaBytes: this.options.quotaBytes
+      });
+    } catch (error) {
+      await this.removeStoredFiles([storageKey]);
+      throw error;
+    }
+    if (!outcome.ok || outcome.value.change === "unchanged")
+      await this.removeStoredFiles([storageKey]);
+    if (!outcome.ok) return outcome;
+    await this.removeStoredFiles(outcome.value.removedStorageKeys);
+    return { ok: true, value: { change: outcome.value.change } };
   }
 
   async removeImage(

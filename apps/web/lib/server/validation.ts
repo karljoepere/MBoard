@@ -32,9 +32,12 @@ export const vehicleWriteSchema = z
     fuelTankLiters: value.fuelTankLiters === null ? null : value.fuelTankLiters.toFixed(2)
   }));
 
+/** Whole kilometres, for every manual reading. */
+export const odometerKm = z.number().int().nonnegative().max(9_999_999);
+
 export const odometerWriteSchema = z
   .object({
-    km: z.number().int().nonnegative().max(9_999_999),
+    km: odometerKm,
     measuredAt: z.iso
       .datetime({ offset: true })
       .transform((value) => new Date(value))

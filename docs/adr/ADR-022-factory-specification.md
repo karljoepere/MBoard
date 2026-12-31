@@ -72,3 +72,10 @@ The image comes from the owner's own CarData archive and is shown only to its ow
 - **A vehicle image in My Garage.** Not needed for the first version; My Garage is unchanged.
 - **The vehicle image on guest links.** M11 sharing.
 - **A factory-versus-current comparison.** Dropped by the owner.
+
+## Amendment — M12i (31 Dec 2026, ADR-033)
+
+- **The owner's own picture.** Besides the archive's image the owner can upload a PNG or WebP with a transparent background; `image_source` says which one it is. Decision 7 (mirrored on the Overview, unmirrored on the Factory page) holds for BMW's image only; an own picture is never mirrored. The import plan has a new outcome for it, `kept_own`.
+- **The catalogue** has 82 entries: 24 names for older cars were added after the existing ones of their group.
+- **Codes with three characters** get a leading zero (`210` → `0210`), and several codes can be added from a pasted list.
+- **The import button** is a quiet text link for a car that never had a BMW link.

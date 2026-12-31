@@ -22,7 +22,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     title: "Your car and its odometer",
     blocks: [
       p(
-        "Without BMW CarData, record the odometer from time to time: Record odometer in Quick actions, or My Garage. Schedules, tire distance and Cost per km use the newest reading. Times are Tallinn time."
+        "Without BMW CarData, record the odometer from time to time: Update on the Overview's odometer card, Record odometer in Quick actions, or My Garage. Schedules, tire distance and Cost per km use the newest reading. Times are Tallinn time."
       ),
       p(
         "A wrong reading? In My Garage › Odometer history press “Wrong reading”. It stays in the list but isn't used any more, and later readings that didn't fit because of it are checked again. You can restore it."
@@ -83,7 +83,10 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
         "Add a refuel on the Fuel page or from Quick actions: the station, grade, litres and the total you paid. MBoard works out the price per litre."
       ),
       p(
-        "Each refuel is also an expense in the Fuel category, so it counts on the Expenses page. Refuels are listed only on the Fuel page, not in History, and the ordinary Add expense form doesn't offer Fuel. The average price is weighted by litres: the total paid divided by all the litres."
+        "For a car that gets no BMW data, you can add the odometer in the same form; it becomes one of the car's readings. Editing a refuel doesn't offer the field, and deleting a refuel keeps the reading: correct it in My Garage › Odometer history."
+      ),
+      p(
+        "Each refuel is also an expense in the Fuel category. Refuels are listed only on the Fuel page, not in History. The average price is weighted by litres: the total paid divided by all the litres."
       )
     ]
   },
@@ -93,6 +96,9 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     blocks: [
       p(
         "A tire set is mounted on a wheel set. Add both on Wheels & Tires, then use Switch tires (also in Quick actions) when you change sets: choose the set going on, the date and the odometer, and optionally the fitting cost as an expense."
+      ),
+      p(
+        "One set of wheels for summer and winter tires? Add the other tires without wheels. Switch tires then fits them onto the wheels on the car, and the old tires become Not mounted on wheels."
       ),
       p(
         "Distance follows the tires: each set counts the kilometres it was on the car. When a set was used before you recorded it, its distance says “Earlier use not recorded”. Change wheels moves the tires on the car to other wheels."
@@ -116,10 +122,13 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     title: "Factory specification",
     blocks: [
       p(
-        "Sign in to the MyBMW web portal, open BMW CarData and download the CarData archive. On Factory Specification choose Import BMW archive (XML) and pick the file."
+        "Fill it in by hand with Edit. Add several reads option codes from a pasted list and shows them before saving. You can also upload a picture of your car: PNG or WebP with a transparent background."
       ),
       p(
-        "MBoard shows what will change before anything is saved. It reads only the VIN, the basic vehicle data and the BMW image, and doesn't keep the file. The archive's VIN must match the car's VIN. You can also edit facts and option codes by hand; your own entries are not overwritten by a later import."
+        "Or sign in to the MyBMW web portal, open BMW CarData, download the CarData archive and import it on Factory Specification."
+      ),
+      p(
+        "MBoard shows what will change before anything is saved. It reads only the VIN, the basic vehicle data and the BMW image, and doesn't keep the file. The archive's VIN must match the car's. An import doesn't replace your own entries or your own picture."
       )
     ]
   },
@@ -181,7 +190,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       list(
         "Maintenance: once when a schedule is within 1,000 km or 30 days, and once when it is due. Logging the work starts over.",
         "Issues and tasks: 7 days before the deadline and on the day.",
-        "BMW connection: when BMW needs you to sign in again or a sign-in isn't finished, and once more after 3 days."
+        "BMW connection, once you have connected BMW: when BMW needs you to sign in again or a sign-in isn't finished, and once more after 3 days."
       ),
       p(
         "Turn each type on or off in Settings › Account. What you missed while a type was off isn't sent later. Send me a preview shows today's email, up to three times a day."

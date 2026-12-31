@@ -1,6 +1,8 @@
 import {
   FACTORY_SOURCE_LABELS,
   factoryFactGroups,
+  vehicleImageAlt,
+  vehicleImageMirrored,
   type FactoryFactGroupView,
   type FactorySpecificationView
 } from "@mboard/domain";
@@ -11,17 +13,19 @@ import { AttachmentsSection } from "@/components/attachments/attachments-section
 import { EditFactoryLauncher, ImportArchiveLauncher } from "@/components/factory/factory-dialogs";
 import { FactGroupColumns } from "@/components/factory/fact-group-columns";
 import { OptionCodesCard } from "@/components/factory/option-codes";
-import { HeroImageRow, heroImageClassName } from "@/components/hero-image-row";
+import { HeroImageRow, MIRRORED_CLASS, heroImageClassName } from "@/components/hero-image-row";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { attachmentPanel } from "@/lib/attachment-context";
-import { FACTORY_EMPTY_LINE } from "@/lib/factory-presentation";
+import { FACTORY_EMPTY_LINE, FACTORY_EMPTY_LINE_MANUAL } from "@/lib/factory-presentation";
 import { pageActionButtonClassName, pageActionRowClassName } from "@/lib/page-actions";
+import { cn } from "@/lib/utils";
 import { vehicleImageUrl } from "@/lib/server/factory-routes";
 import { requirePrincipal } from "@/lib/server/session";
 import {
   attachmentService,
   factorySpecificationService,
+  overviewService,
   vehicleService
 } from "@/lib/server/services";
 
@@ -32,8 +36,8 @@ const TITLE = "Factory Specification";
  * as the Overview hero) the car sits in the free space to the right of the text, at most 10 rem
  * (160 px) tall and reaching 20 px into the vertical padding, with the space left over split 3:1
  * either side of it (at least 16 px to the card's inner right edge, `HeroImageRow`); narrower
- * cards show it above the text at 88 % of the inner width (at most 28 rem). Unmirrored; sized by
- * the trimmed image's own aspect ratio.
+ * cards show it above the text at 88 % of the inner width (at most 28 rem). Never mirrored here;
+ * sized by the trimmed image's own aspect ratio.
  */
 function FactoryHero({ view }: { view: FactorySpecificationView }) {
   const { hero, image, vehicle } = view;
@@ -72,8 +76,12 @@ function FactoryHero({ view }: { view: FactorySpecificationView }) {
               {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
               <img
                 src={vehicleImageUrl(vehicle.id, image.attachmentId)}
-                alt={`BMW image of your ${vehicle.model}`}
-                className={`@[40rem]:h-[min(100%,10rem)] ${heroImageClassName}`}
+                alt={vehicleImageAlt(image.source, "factory", vehicle.model)}
+                className={cn(
+                  vehicleImageMirrored(image.source, "factory") && MIRRORED_CLASS,
+                  "@[40rem]:h-[min(100%,10rem)]",
+                  heroImageClassName
+                )}
                 data-testid="factory-image"
               />
             </HeroImageRow>
@@ -133,14 +141,23 @@ export default async function FactorySpecificationPage() {
       </>
     );
 
-  const [view, files] = await Promise.all([
+  const [view, files, bmwData] = await Promise.all([
     factorySpecificationService.view(principal, vehicle.id),
-    attachmentService.vehicleAttachments(principal, vehicle.id)
+    attachmentService.vehicleAttachments(principal, vehicle.id),
+    overviewService.bmwData(principal, vehicle.id)
   ]);
   if (!view || !files) return null;
   const groups = factoryFactGroups(view.facts, view.vehicle.vin);
   const documents = attachmentPanel(files, { kind: "factory_specification", id: vehicle.id });
-  // The BMW image is linked as the vehicle image; it is not offered again as a document.
+  // The archive import: a button for a car with BMW data now or before, else one quiet line (M12i).
+  const hadLink = bmwData?.hadLink === true;
+  const importLine = hadLink ? null : (
+    <p className="text-sm text-muted" data-testid="import-archive-line">
+      Have a BMW CarData archive?{" "}
+      <ImportArchiveLauncher vehicleId={vehicle.id} vin={view.vehicle.vin} asLink />
+    </p>
+  );
+  // The vehicle image is linked as the vehicle image; it is not offered again as a document.
   const imageId = view.image?.attachmentId ?? null;
   const documentPanel = {
     ...documents,
@@ -151,11 +168,13 @@ export default async function FactorySpecificationPage() {
     <>
       <PageHeader title={TITLE} icon={FileSliders} />
       <div data-testid="page-actions" className={pageActionRowClassName}>
-        <ImportArchiveLauncher
-          vehicleId={vehicle.id}
-          vin={view.vehicle.vin}
-          className={pageActionButtonClassName}
-        />
+        {hadLink ? (
+          <ImportArchiveLauncher
+            vehicleId={vehicle.id}
+            vin={view.vehicle.vin}
+            className={pageActionButtonClassName}
+          />
+        ) : null}
         <EditFactoryLauncher
           vehicleId={vehicle.id}
           vin={view.vehicle.vin}
@@ -166,7 +185,7 @@ export default async function FactorySpecificationPage() {
             code: fact.code,
             source: fact.source
           }))}
-          image={view.image ? { linkCount: view.image.linkCount } : null}
+          image={view.image ? { linkCount: view.image.linkCount, source: view.image.source } : null}
           className={pageActionButtonClassName}
         />
       </div>
@@ -174,7 +193,8 @@ export default async function FactorySpecificationPage() {
         <Card className="mb-4" data-testid="factory-empty">
           <CardContent className="space-y-3 p-5 text-sm">
             <p className="font-medium">No factory data yet.</p>
-            <p className="text-muted">{FACTORY_EMPTY_LINE}</p>
+            <p className="text-muted">{hadLink ? FACTORY_EMPTY_LINE : FACTORY_EMPTY_LINE_MANUAL}</p>
+            {importLine}
           </CardContent>
         </Card>
       ) : (
@@ -202,6 +222,7 @@ export default async function FactorySpecificationPage() {
           id="documents"
         />
       </Card>
+      {view.empty ? null : importLine ? <div className="mt-4">{importLine}</div> : null}
     </>
   );
 }

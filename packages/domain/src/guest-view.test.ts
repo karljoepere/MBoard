@@ -134,6 +134,7 @@ const snapshot: GuestSnapshot = {
     { ...scope, ...stamps, id: "option", code: "0S1N", nameOverride: null, source: "owner" }
   ],
   imageAttachmentId: "image-1",
+  imageIsOwn: false,
   wheelSets: [],
   tireSets: [tireSet(), tireSet({ id: "tires-2", model: "Winter", archivedAt: at })],
   tirePeriods: [

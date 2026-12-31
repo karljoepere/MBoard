@@ -210,7 +210,7 @@ export function formatSpacer(mm: number): string {
 
 /** Axles whose tire rim diameter differs from its wheels' known diameter (a warning, not a block). */
 export function rimDiameterMismatches(
-  tires: Pick<TireSetFields, "front" | "rear">,
+  tires: Record<"front" | "rear", Pick<TireSize, "rimDiameterIn">>,
   wheels: Pick<WheelSetFields, "front" | "rear"> | null
 ): Array<"front" | "rear"> {
   if (!wheels) return [];
@@ -220,6 +220,18 @@ export function rimDiameterMismatches(
     if (diameter !== null && diameter !== tires[axle].rimDiameterIn) axles.push(axle);
   }
   return axles;
+}
+
+/**
+ * The wheels a switch puts a stored set on: its own, or, for a set without wheels, the ones on the
+ * car (M12i: one wheel set, its tires changed each season). `null` when there are neither.
+ */
+export function switchWheels(
+  target: { wheelSetId: string | null },
+  open: { wheelSetId: string } | null
+): { wheelSetId: string; carWheels: boolean } | null {
+  if (target.wheelSetId !== null) return { wheelSetId: target.wheelSetId, carWheels: false };
+  return open ? { wheelSetId: open.wheelSetId, carWheels: true } : null;
 }
 
 // ---------------------------------------------------------------------------------------------

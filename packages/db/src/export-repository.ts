@@ -295,7 +295,8 @@ export class DataExportRepository implements DataExportRepositoryPort {
           .select({
             vehicleId: factoryAttachments.vehicleId,
             attachmentId: factoryAttachments.attachmentId,
-            role: factoryAttachments.role
+            role: factoryAttachments.role,
+            imageSource: factoryAttachments.imageSource
           })
           .from(factoryAttachments)
           .where(owned(factoryAttachments))

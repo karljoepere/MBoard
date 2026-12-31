@@ -307,6 +307,30 @@ async function expire(id: string): Promise<void> {
 
 // ---------------------------------------------------------------------------------------------
 
+describe("the car's picture (M12i)", () => {
+  it("mirrors BMW's picture and never the owner's own, whose text doesn't name BMW", async () => {
+    const { secret } = await create();
+    const setSource = (source: string | null) =>
+      rows(
+        "update factory_attachments set image_source = $2 where vehicle_id = $1 and role = 'vehicle_image'",
+        [car.vehicleId, source]
+      );
+    // The synthetic row has no source, like one from a version before M12i: BMW's.
+    for (const source of [null, "cardata_archive"]) {
+      await setSource(source);
+      const html = await pageOf(secret);
+      expect(html).toContain("BMW image of the Synthetic Alpha");
+      expect(html).toContain("scaleX(-1)");
+    }
+    await setSource("owner");
+    const own = await pageOf(secret);
+    expect(own).toContain("Picture of the Synthetic Alpha");
+    expect(own).not.toContain("BMW image");
+    expect(own).not.toContain("scaleX(-1)");
+    await setSource(null);
+  });
+});
+
 describe("the owner's links", () => {
   it("creates a link, shows its secret once and stores only the hash", async () => {
     const link = await create({ name: "  Buyer – Martin  ", albumIds: [albumId, albumId] });

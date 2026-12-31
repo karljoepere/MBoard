@@ -4,7 +4,13 @@
  * drafts into the documented PATCH body and send the archive upload.
  */
 import {
+  ATTACHMENT_MAX_BYTES,
   FACTORY_FACT_DEFINITIONS,
+  OPTION_LIST_MAX_CHARACTERS,
+  OPTION_LIST_MAX_CODES,
+  catalogueEntry,
+  readOptionCodes,
+  type FactoryOptionView,
   type FactoryFactKey,
   type FactorySource,
   type ImportPlan,
@@ -162,26 +168,25 @@ export function factEditsBody(
 
 export type ImportResponse = { plan: ImportPlan };
 
-export type ArchiveResult =
-  { ok: true; data: ImportResponse } | { ok: false; status: number; code: string; message: string };
+export type ArchiveResult = UploadResult<ImportResponse>;
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Sends the archive as multipart field `file` for a preview or to apply it. */
-export async function sendArchive(
-  vehicleId: string,
+type UploadResult<T> =
+  { ok: true; data: T } | { ok: false; status: number; code: string; message: string };
+
+/** Sends one file as the multipart field `file` of a factory specification route. */
+async function sendFile<T>(
+  url: string,
   file: Blob,
-  mode: "preview" | "apply",
-  fetchImplementation: FetchLike = fetch
-): Promise<ArchiveResult> {
+  failed: string,
+  fetchImplementation: FetchLike
+): Promise<UploadResult<T>> {
   const form = new FormData();
   form.set("file", file);
   let response: Response;
   try {
-    response = await fetchImplementation(
-      `${vehicleApiPath(vehicleId, "factory-specification", "import")}?mode=${mode}`,
-      { method: "POST", body: form }
-    );
+    response = await fetchImplementation(url, { method: "POST", body: form });
   } catch {
     return {
       ok: false,
@@ -191,7 +196,7 @@ export async function sendArchive(
     };
   }
   const payload = (await response.json().catch(() => null)) as {
-    data?: ImportResponse;
+    data?: T;
     error?: { code?: string; message?: string };
   } | null;
   if (!response.ok || !payload?.data)
@@ -200,9 +205,124 @@ export async function sendArchive(
       status: response.status,
       code: payload?.error?.code ?? "error",
       message:
-        response.status === 401
-          ? "Sign in again to continue."
-          : (payload?.error?.message ?? "The archive could not be read. Try again.")
+        response.status === 401 ? "Sign in again to continue." : (payload?.error?.message ?? failed)
     };
   return { ok: true, data: payload.data };
+}
+
+/** Sends the archive for a preview or to apply it. */
+export function sendArchive(
+  vehicleId: string,
+  file: Blob,
+  mode: "preview" | "apply",
+  fetchImplementation: FetchLike = fetch
+): Promise<ArchiveResult> {
+  return sendFile<ImportResponse>(
+    `${vehicleApiPath(vehicleId, "factory-specification", "import")}?mode=${mode}`,
+    file,
+    "The archive could not be read. Try again.",
+    fetchImplementation
+  );
+}
+
+/** Uploads the owner's own car picture (M12i). */
+export async function sendPicture(
+  vehicleId: string,
+  file: Blob,
+  fetchImplementation: FetchLike = fetch
+): Promise<UploadResult<{ change: "added" | "replaced" | "unchanged" }>> {
+  if (file.size > ATTACHMENT_MAX_BYTES)
+    return {
+      ok: false,
+      status: 413,
+      code: "picture_too_large",
+      message: "The picture can be at most 20 MB."
+    };
+  return sendFile(
+    vehicleApiPath(vehicleId, "factory-specification", "image"),
+    file,
+    "The picture could not be saved. Try again.",
+    fetchImplementation
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Several option codes from a pasted list (M12i)
+
+type NamedCode = { code: string; name: string | null };
+
+export type CheckedOptionList = {
+  /** Codes the car already has; they are skipped. */
+  listed: NamedCode[];
+  /** New codes with a catalogue name. */
+  known: NamedCode[];
+  /** New codes that need a name, or are no codes at all. */
+  unnamed: string[];
+};
+
+const count = new Intl.NumberFormat("en-GB");
+
+export function optionCountText(options: number): string {
+  return `${count.format(options)} ${options === 1 ? "option" : "options"}`;
+}
+
+export function checkOptionList(
+  text: string,
+  options: ReadonlyArray<Pick<FactoryOptionView, "code" | "name">>
+): Parsed<CheckedOptionList> {
+  const read = readOptionCodes(text);
+  if (!read.ok)
+    return {
+      ok: false,
+      message:
+        read.error === "too_long"
+          ? `The text can have at most ${count.format(OPTION_LIST_MAX_CHARACTERS)} characters. Paste a part of it.`
+          : `At most ${OPTION_LIST_MAX_CODES} option codes can be added at once. Paste a part of the list.`
+    };
+  if (read.codes.length === 0)
+    return {
+      ok: false,
+      message:
+        "No option codes found. A code has three or four letters or digits, at least one of them a digit."
+    };
+  const names = new Map(options.map((option) => [option.code, option.name]));
+  const result: CheckedOptionList = { listed: [], known: [], unnamed: [] };
+  for (const code of read.codes) {
+    const name = catalogueEntry(code)?.name ?? null;
+    if (names.has(code)) result.listed.push({ code, name: names.get(code) ?? null });
+    else if (name) result.known.push({ code, name });
+    else result.unnamed.push(code);
+  }
+  return { ok: true, value: result };
+}
+
+export type OptionListBody = {
+  options: Array<{ code: string; name: string | null }>;
+  source: ManualFactorySource;
+};
+
+export function optionListBody(
+  checked: CheckedOptionList,
+  names: Readonly<Record<string, string>>,
+  leftOut: ReadonlySet<string>,
+  source: ManualFactorySource
+): { ok: true; value: OptionListBody } | { ok: false; code: string; message: string } {
+  const named: OptionListBody["options"] = [];
+  for (const code of checked.unnamed) {
+    if (leftOut.has(code)) continue;
+    const name = clean(names[code] ?? "");
+    if (name === "") return { ok: false, code, message: `Give ${code} a name, or leave it out.` };
+    named.push({ code, name });
+  }
+  // Catalogue names stay in the catalogue; only typed ones are saved.
+  const known = checked.known.map(({ code }) => ({ code, name: null }));
+  return { ok: true, value: { options: [...known, ...named], source } };
+}
+
+export function optionsAddedMessage(added: number, skipped: number): string {
+  const already =
+    skipped > 0
+      ? ` ${optionCountText(skipped)} ${skipped === 1 ? "was" : "were"} already there.`
+      : "";
+  return `${added === 0 ? "No options" : optionCountText(added)} added.${already}`;
 }

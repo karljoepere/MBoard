@@ -4,6 +4,7 @@ import { requirePrincipal } from "@/lib/server/session";
 import { twoFactorStatus } from "@/lib/server/two-factor-status";
 import {
   attachmentService,
+  bmwService,
   galleryService,
   guestLinkService,
   reminderSettingsRepository,
@@ -23,15 +24,17 @@ import {
 
 export default async function SettingsPage() {
   const principal = await requirePrincipal();
-  const [vehicles, overview, documents, gallery, links, twoFactor, reminders] = await Promise.all([
-    vehicleService.list(principal),
-    overviewService.selected(principal),
-    attachmentService.usage(principal),
-    galleryService.usage(principal),
-    guestLinkService.list(principal),
-    twoFactorStatus(principal.userId),
-    reminderSettingsRepository.preferences(principal.userId)
-  ]);
+  const [vehicles, overview, documents, gallery, links, twoFactor, reminders, connections] =
+    await Promise.all([
+      vehicleService.list(principal),
+      overviewService.selected(principal),
+      attachmentService.usage(principal),
+      galleryService.usage(principal),
+      guestLinkService.list(principal),
+      twoFactorStatus(principal.userId),
+      reminderSettingsRepository.preferences(principal.userId),
+      bmwService.list(principal)
+    ]);
   return (
     <SettingsIndexPage
       role={principal.role}
@@ -50,6 +53,7 @@ export default async function SettingsPage() {
         role={roleLabel(principal.role)}
         twoFactor={twoFactor}
         reminders={reminders}
+        hasBmwConnection={connections.length > 0}
       />
     </SettingsIndexPage>
   );

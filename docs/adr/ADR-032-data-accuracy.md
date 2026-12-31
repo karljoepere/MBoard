@@ -29,9 +29,9 @@ The server answers `409 odometer_jump_confirmation_required` and has saved nothi
 | Entry | Rule |
 | --- | --- |
 | Quick actions and My Garage | Asked |
-| Service events, new and edited | Asked, by calendar day; an edit only when its km or date changed |
+| Service events, new and edited | Asked, by calendar day; an edit only when its km changed |
 | Tire switch, change of wheels, first mount of a set | Asked, by calendar day, with the existing confirmation |
-| Refuels | No odometer is stored (ADR-019), so there is nothing to ask |
+| Refuels | Asked when an odometer is entered with a new refuel (since M12i, ADR-033); it is saved as an ordinary reading |
 | Past tire periods, corrections of a period, the history import | Not asked: they describe the past or are checked in a dry run |
 
 ### Values from BMW

@@ -33,10 +33,10 @@ export type AttachmentTargetKind = (typeof ATTACHMENT_TARGET_KINDS)[number];
 export type AttachmentTarget = { kind: AttachmentTargetKind; id: string };
 
 /**
- * M10a: the BMW vehicle image of the factory specification (target ID = vehicle ID). It is an
+ * M10a: the vehicle image of the factory specification (target ID = vehicle ID). It is an
  * internal link kind: it appears in a file's links, so the M5b last-link rules count it, but the
- * public attachment routes never accept it. It is set by the CarData import and removed through
- * the factory specification.
+ * public attachment routes never accept it. The CarData import and the owner's own upload (M12i)
+ * set it, and it is removed through the factory specification.
  */
 export const VEHICLE_IMAGE_LINK_KIND = "vehicle_image";
 export type AttachmentLinkKind = AttachmentTargetKind | typeof VEHICLE_IMAGE_LINK_KIND;
@@ -309,7 +309,9 @@ export type UploadRejectionCode =
   | "image_required"
   | "invalid_pdf"
   | "invalid_image"
-  | "image_dimensions_too_large";
+  | "image_dimensions_too_large"
+  /** Only with `requireTransparency` (M12i). */
+  | "image_not_transparent";
 
 export type AttachmentResult<T> =
   { ok: true; value: T } | { ok: false; error: AttachmentErrorCode | UploadRejectionCode };
@@ -329,6 +331,8 @@ export type ProcessUploadOptions = {
    * general uploads keep their full canvas.
    */
   trimTransparentEdges?: boolean;
+  /** Refuse an image without a fully transparent pixel: the owner's own car picture (M12i). */
+  requireTransparency?: boolean;
 };
 
 export interface UploadProcessorPort {

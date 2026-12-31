@@ -110,7 +110,13 @@ export type ExportSnapshot = {
   modifications: ExportRow[];
   factoryFacts: ExportRow[];
   factoryOptions: ExportRow[];
-  factoryAttachments: Array<{ vehicleId: string; attachmentId: string; role: string }>;
+  factoryAttachments: Array<{
+    vehicleId: string;
+    attachmentId: string;
+    role: string;
+    /** Where the vehicle image came from (M12i); `null` for documents. */
+    imageSource?: string | null;
+  }>;
   galleryPhotos: ExportGalleryPhoto[];
   galleryAlbums: ExportRow[];
   /** Share links (M11b): their choices and dates, never the secret or its hash. */

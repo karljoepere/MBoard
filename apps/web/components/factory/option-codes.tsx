@@ -7,7 +7,7 @@ import {
   OPTION_NAME_MAX_LENGTH,
   catalogueEntry,
   groupFactoryOptions,
-  normalizeOptionCode,
+  normalizeTypedOptionCode,
   optionMatchesQuery,
   type FactoryOptionView,
   type ManualFactorySource
@@ -17,6 +17,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
+import { AddOptionListForm } from "@/components/factory/option-list";
 import {
   FormDialog,
   MutationStatus,
@@ -57,7 +58,7 @@ function AddOptionForm({
   const [source, setSource] = useState<ManualFactorySource>("owner");
   const [state, setState] = useState<MutationState>({ kind: "idle" });
   const pending = state.kind === "pending";
-  const normalized = normalizeOptionCode(code);
+  const normalized = normalizeTypedOptionCode(code);
   const known = normalized ? catalogueEntry(normalized) : null;
   const nameHint = !normalized
     ? "Required when the code isn't in the catalogue."
@@ -71,7 +72,10 @@ function AddOptionForm({
         event.preventDefault();
         if (pending) return;
         if (!normalized) {
-          setState({ kind: "error", message: "An option code has four letters or digits." });
+          setState({
+            kind: "error",
+            message: "An option code has four letters or digits, or three on older cars."
+          });
           return;
         }
         if (!known && name.trim() === "") {
@@ -96,7 +100,9 @@ function AddOptionForm({
     >
       <label className="block text-sm font-medium">
         Code
-        <span className={hintClassName}>Four letters or digits, as on the build sheet.</span>
+        <span className={hintClassName}>
+          Four letters or digits, as on the build sheet. Three on older cars: 210 is saved as 0210.
+        </span>
         <input
           className={`${fieldClassName} w-32 font-mono uppercase`}
           value={code}
@@ -425,17 +431,35 @@ export function OptionCodesCard({
         <h2 id="option-codes-heading" className="text-lg font-semibold">
           Option codes <span className="text-muted tabular-nums">({options.length})</span>
         </h2>
-        <Launcher
-          label="Add option"
-          variant="outline"
-          size="sm"
-          title="Add option"
-          description="An option code from the build sheet or the BMW AIR report."
-        >
-          {(onSaved, close) => (
-            <AddOptionForm vehicleId={vehicleId} onSaved={onSaved} onCancel={close} />
-          )}
-        </Launcher>
+        <div className="flex flex-wrap gap-2">
+          <Launcher
+            label="Add option"
+            variant="outline"
+            size="sm"
+            title="Add option"
+            description="An option code from the build sheet or the BMW AIR report."
+          >
+            {(onSaved, close) => (
+              <AddOptionForm vehicleId={vehicleId} onSaved={onSaved} onCancel={close} />
+            )}
+          </Launcher>
+          <Launcher
+            label="Add several"
+            variant="outline"
+            size="sm"
+            title="Add several options"
+            description="Paste a list and check the codes found in it. Nothing is saved until you add them."
+          >
+            {(onSaved, close) => (
+              <AddOptionListForm
+                vehicleId={vehicleId}
+                options={options}
+                onSaved={onSaved}
+                onCancel={close}
+              />
+            )}
+          </Launcher>
+        </div>
       </div>
       <span role="status" className="sr-only">
         {message}

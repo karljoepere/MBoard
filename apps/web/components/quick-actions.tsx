@@ -6,7 +6,7 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { QuickRefuelDialog } from "@/components/fuel/launchers";
 import { QuickRecordDialog, type QuickRecordKind } from "@/components/maintenance/quick-record";
-import { OdometerForm } from "@/components/odometer-form";
+import { OdometerDialog, quickDialogClassName } from "@/components/odometer-dialog";
 import { QuickTireSwitchDialog } from "@/components/tires/quick-switch";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,10 +32,6 @@ const recordActions = [
   },
   { icon: ListTodo, kind: "action", label: "Add action item", detail: "An issue or task" }
 ] as const satisfies ReadonlyArray<{ kind: QuickRecordKind; [key: string]: unknown }>;
-
-/** Bottom sheet on phones; centred dialog from the `md` breakpoint. */
-const dialogClassName =
-  "md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-[min(32rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:pb-5";
 
 export function QuickActionsMenu({
   vehicleId,
@@ -77,7 +73,7 @@ export function QuickActionsMenu({
           </button>
         </SheetTrigger>
         <SheetContent
-          className={dialogClassName}
+          className={quickDialogClassName}
           onCloseAutoFocus={(event) => {
             // Focus moves into the odometer dialog instead of back to the trigger.
             if (openingOdometer.current) event.preventDefault();
@@ -205,22 +201,17 @@ export function QuickActionsMenu({
         </SheetContent>
       </Sheet>
       {vehicleId !== null ? (
-        <Sheet open={odometerOpen} onOpenChange={setOdometerOpen}>
-          <SheetContent
-            className={dialogClassName}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              openingOdometer.current = false;
-              triggerRef.current?.focus();
-            }}
-          >
-            <SheetTitle>Record odometer</SheetTitle>
-            <SheetDescription>
-              Adds a manual reading with its own time. Existing readings are never overwritten.
-            </SheetDescription>
-            <OdometerForm key={odometerSession} vehicleId={vehicleId} />
-          </SheetContent>
-        </Sheet>
+        <OdometerDialog
+          open={odometerOpen}
+          vehicleId={vehicleId}
+          session={odometerSession}
+          onOpenChange={setOdometerOpen}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            openingOdometer.current = false;
+            triggerRef.current?.focus();
+          }}
+        />
       ) : null}
       {vehicleId !== null ? (
         <QuickTireSwitchDialog

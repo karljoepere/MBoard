@@ -20,11 +20,16 @@ import {
   mapCarDataArchive,
   normalizeOptionCode,
   normalizeOptionInput,
+  normalizeOptionInputs,
+  normalizeTypedOptionCode,
   optionMatchesQuery,
   paintDisplayName,
   planCarDataImport,
   planFactEdits,
+  readOptionCodes,
   sameVin,
+  vehicleImageAlt,
+  vehicleImageMirrored,
   type CarDataBasicValue,
   type FactEdit,
   type FactoryFactRecord,
@@ -108,7 +113,9 @@ function stateAfter(
       })
     ),
     options: mapped.optionCodes.map((code) => option(code)),
-    image: sha ? { attachmentId: "image", sha256: sha, linkCount: 1 } : null
+    image: sha
+      ? { attachmentId: "image", sha256: sha, linkCount: 1, source: "cardata_archive" }
+      : null
   };
 }
 
@@ -229,15 +236,38 @@ describe("archive value mapping", () => {
 });
 
 describe("option catalogue", () => {
-  it("has exactly the 58 approved entries, unique codes and known groups", () => {
-    expect(FACTORY_OPTION_CATALOGUE).toHaveLength(58);
+  it("has exactly the 82 approved entries, unique codes and known groups", () => {
+    expect(FACTORY_OPTION_CATALOGUE).toHaveLength(82);
     const codes = FACTORY_OPTION_CATALOGUE.map((entry) => entry.code);
-    expect(new Set(codes).size).toBe(58);
+    expect(new Set(codes).size).toBe(82);
     for (const entry of FACTORY_OPTION_CATALOGUE) {
       expect(entry.code).toMatch(/^[0-9A-Z]{4}$/);
       expect(FACTORY_OPTION_GROUPS).toContain(entry.group);
       expect(entry.group).not.toBe("other");
     }
+  });
+
+  it("adds the names for older cars after the earlier entries of their group (M12i)", () => {
+    const added = FACTORY_OPTION_CATALOGUE.filter(({ code }) =>
+      "0338 0716 0788 0438 0441 0464 0473 0481 0710 0775 0415 0502 0520 0522 0785 0896 0210 0470 0550 0672 0832 0842 0863 0885"
+        .split(" ")
+        .includes(code)
+    );
+    expect(added).toHaveLength(24);
+    expect(catalogueEntry("0210")).toEqual({
+      code: "0210",
+      name: "Dynamic Stability Control (DSC)",
+      group: "assistance_safety"
+    });
+    for (const group of new Set(added.map((entry) => entry.group))) {
+      const codes = FACTORY_OPTION_CATALOGUE.filter((entry) => entry.group === group);
+      const first = codes.findIndex((entry) => added.includes(entry));
+      expect(codes.slice(first).every((entry) => added.includes(entry))).toBe(true);
+    }
+    // A name typed by the user still wins.
+    expect(
+      factoryOptionView({ code: "0210", nameOverride: "Own name", source: "owner" }).name
+    ).toBe("Own name");
   });
 
   it("uses the tidied name and keeps BMW's wording searchable", () => {
@@ -397,6 +427,111 @@ describe("import plan", () => {
     const plan = planCarDataImport(mapped, stateAfter(mapped, "sha-1"), null);
     expect(plan.image).toBe("not_in_archive");
     expect(plan.changes).toBe(false);
+  });
+});
+
+describe("option codes from a pasted list (M12i)", () => {
+  const codes = (text: string) => {
+    const result = readOptionCodes(text);
+    return result.ok ? result.codes : result.error;
+  };
+
+  it("adds the leading zero of older cars and upper-cases", () => {
+    expect(codes("210 0522 02mk s1a")).toEqual(["0210", "0522", "02MK", "0S1A"]);
+    expect(normalizeTypedOptionCode(" 210 ")).toBe("0210");
+    expect(normalizeTypedOptionCode("lede")).toBe("LEDE");
+    for (const text of ["abc", "21", "02100", "2-10", ""])
+      expect(normalizeTypedOptionCode(text)).toBeNull();
+  });
+
+  it("splits at spaces, commas, semicolons, tabs and new lines", () => {
+    expect(codes("210,240;245\t249\r\n255 , ;  0302\n")).toEqual([
+      "0210",
+      "0240",
+      "0245",
+      "0249",
+      "0255",
+      "0302"
+    ]);
+  });
+
+  it("reads a list with names in two languages and keeps each code once", () => {
+    expect(
+      codes(
+        "210 210 Dynamic Stability Control (dsc) Dünaamiline stabiilsuskontroll\n" +
+          "0415 415 Sunblind for rear window Tagaklaasi päikesekardin\n" +
+          "0502 502 Headlight washer system Esitulede pesurid"
+      )
+    ).toEqual(["0210", "0415", "0502"]);
+  });
+
+  it("ignores words without a digit and longer or shorter words", () => {
+    expect(codes("LEDE Test dsc M3 12345 (210) 210/240 ÕÄ12")).toEqual([]);
+    expect(codes("")).toEqual([]);
+  });
+
+  it("refuses more than 100 codes or 20,000 characters", () => {
+    const list = (count: number) =>
+      Array.from({ length: count }, (_, index) => String(1000 + index)).join(" ");
+    expect(codes(list(100))).toHaveLength(100);
+    expect(codes(list(101))).toBe("too_many_codes");
+    expect(codes(`210${" ".repeat(19_997)}`)).toEqual(["0210"]);
+    expect(codes(`210${" ".repeat(19_998)}`)).toBe("too_long");
+  });
+
+  it("validates a whole list by the rules of a single option", () => {
+    const owner = { source: "owner" as const };
+    expect(
+      normalizeOptionInputs([
+        { code: "210", name: null, ...owner },
+        { code: "0210", name: "Second", ...owner },
+        { code: "zz9", name: " Own  name ", ...owner }
+      ])
+    ).toEqual({
+      ok: true,
+      value: [
+        { code: "0210", name: null, source: "owner" },
+        { code: "0ZZ9", name: "Own name", source: "owner" }
+      ]
+    });
+    expect(normalizeOptionInputs([{ code: "0ZZ9", name: null, ...owner }])).toEqual({
+      ok: false,
+      error: "option_name_required"
+    });
+    expect(
+      normalizeOptionInputs(
+        Array.from({ length: 101 }, () => ({ code: "0210", name: null, ...owner }))
+      )
+    ).toEqual({ ok: false, error: "too_many_options" });
+  });
+});
+
+describe("the car's picture (M12i)", () => {
+  it("mirrors only BMW's picture, and never on the Factory page", () => {
+    for (const view of ["overview", "garage", "guest", "factory"] as const) {
+      expect(vehicleImageMirrored("cardata_archive", view)).toBe(view !== "factory");
+      expect(vehicleImageMirrored("owner", view)).toBe(false);
+    }
+  });
+
+  it("names the picture by where it came from and who looks", () => {
+    expect(vehicleImageAlt("cardata_archive", "overview", "M2")).toBe("BMW image of your M2");
+    expect(vehicleImageAlt("owner", "factory", "M2")).toBe("Your picture of the M2");
+    expect(vehicleImageAlt("cardata_archive", "guest", "M2")).toBe("BMW image of the M2");
+    expect(vehicleImageAlt("owner", "guest", "M2")).toBe("Picture of the M2");
+  });
+
+  it("keeps the owner's own picture through an import", () => {
+    const archive = mapCarDataArchive({ basicData: BASIC });
+    const state: FactoryState = {
+      ...stateAfter(archive, null),
+      image: { attachmentId: "image", sha256: "own", linkCount: 1, source: "owner" }
+    };
+    for (const sha of ["archive", "own", null]) {
+      const plan = planCarDataImport(archive, state, sha);
+      expect(plan.image).toBe("kept_own");
+      expect(plan.changes).toBe(false);
+    }
   });
 });
 

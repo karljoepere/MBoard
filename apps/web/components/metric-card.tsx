@@ -20,6 +20,7 @@ export function MetricCard({
   sublines = [],
   value,
   corner,
+  note,
   children,
   className,
   testId
@@ -33,6 +34,8 @@ export function MetricCard({
   value?: string;
   /** For example the season icon of the Current tire setup card. */
   corner?: ReactNode;
+  /** One quiet sentence below the detail lines, for example that the reading is old. */
+  note?: string | null;
   /** Card-specific content below the label (instead of a single value). */
   children?: ReactNode;
   className?: string;
@@ -74,6 +77,7 @@ export function MetricCard({
           {accessibleDetail ? <span className="sr-only">{accessibleDetail}</span> : null}
         </div>
       ) : null}
+      {note ? <p className="mt-0.5 break-words text-[11px] leading-4 text-muted">{note}</p> : null}
     </Card>
   );
 }

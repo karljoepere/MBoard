@@ -12,7 +12,10 @@ import {
   type MutationState
 } from "@/components/maintenance/form-dialog";
 import { OdometerForm } from "@/components/odometer-form";
-import { VehicleImageStrip } from "@/components/settings/vehicle-image-strip";
+import {
+  VehicleImageStrip,
+  type VehicleStripImage
+} from "@/components/settings/vehicle-image-strip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -39,14 +42,11 @@ type Vehicle = {
   /** BMW-verified VIN (any personal link row); shown read-only. The server lock stays authoritative. */
   vinLocked: boolean;
   /** The factory vehicle image, or null. */
-  imageSrc: string | null;
+  image: VehicleStripImage | null;
   updatedAt: string;
 };
 
-type VehicleFieldValues = Omit<
-  Vehicle,
-  "id" | "archivedAt" | "vinLocked" | "imageSrc" | "updatedAt"
->;
+type VehicleFieldValues = Omit<Vehicle, "id" | "archivedAt" | "vinLocked" | "image" | "updatedAt">;
 
 type Reading = {
   id: string;
@@ -622,9 +622,9 @@ export function GarageManager({
       <Card key={vehicle.id}>
         <CardHeader>
           <div className="min-w-0">
-            {vehicle.imageSrc ? (
+            {vehicle.image ? (
               <div className="mb-3">
-                <VehicleImageStrip src={vehicle.imageSrc} />
+                <VehicleImageStrip image={vehicle.image} />
               </div>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">

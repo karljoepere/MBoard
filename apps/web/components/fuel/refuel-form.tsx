@@ -1,6 +1,7 @@
 "use client";
 
 import { FUEL_CHAINS, fuelGradeLabel, type FuelChain, type FuelGrade } from "@mboard/domain";
+import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
@@ -10,17 +11,25 @@ import {
   failedState,
   type MutationState
 } from "@/components/maintenance/form-dialog";
+import { OdometerJumpQuestion } from "@/components/odometer-form";
 import { Button } from "@/components/ui/button";
 import {
   OTHER_STATION,
   chipsWithCurrent,
   livePricePerLitre,
   refuelBody,
+  refuelSavedMessage,
   stationSuggestions,
+  type RefuelBody,
   type RefuelDraft,
   type StationOption
 } from "@/lib/client/fuel-forms";
-import { newIdempotencyKey, sendJson, vehicleApiPath } from "@/lib/client/maintenance-forms";
+import {
+  newIdempotencyKey,
+  sendJson,
+  vehicleApiPath,
+  type OdometerJumpJson
+} from "@/lib/client/maintenance-forms";
 import { emptyRefuelDraft, type RefuelFormProps } from "@/lib/fuel-context";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +46,9 @@ function stationLabel(station: StationOption): string {
  * Add or edit a refuel (M7). Field order: Station → Grade → Litres → Total paid → Date and time.
  * The price per litre appears as soon as litres and total are valid. A new chain + location
  * creates the station on save; creates are idempotent per dialog session.
+ *
+ * A new refuel of a car without BMW data also offers the odometer (M12i, ADR-033). It is saved as
+ * a manual reading with the refuel or not at all; a far too high one is asked about first.
  */
 export function RefuelForm({
   context,
@@ -50,6 +62,11 @@ export function RefuelForm({
   const [draft, setDraft] = useState<RefuelDraft>(initial?.draft ?? emptyRefuelDraft(context));
   const [state, setState] = useState<MutationState>({ kind: "idle" });
   const [idempotencyKey] = useState(newIdempotencyKey);
+  const [question, setQuestion] = useState<{ jump: OdometerJumpJson; body: RefuelBody } | null>(
+    null
+  );
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+  const router = useRouter();
   const ids = useId();
   const pending = state.kind === "pending";
   const options = context.options;
@@ -65,41 +82,62 @@ export function RefuelForm({
   const statusId = `${ids}-status`;
   const priceId = `${ids}-price`;
 
+  async function save(body: RefuelBody, confirmJump = false) {
+    setState({ kind: "pending" });
+    const result = initial
+      ? await sendJson(vehicleApiPath(context.vehicleId, "refuels", initial.id), "PATCH", {
+          ...body,
+          updatedAt: draft.updatedAt
+        })
+      : await sendJson(vehicleApiPath(context.vehicleId, "refuels"), "POST", {
+          ...body,
+          idempotencyKey,
+          ...(confirmJump ? { confirmJump } : {})
+        });
+    if (!result.ok) {
+      const jump = result.detail.jump;
+      setQuestion(jump ? { jump, body } : null);
+      setState(jump ? { kind: "idle" } : failedState(result));
+      return;
+    }
+    setQuestion(null);
+    setState({ kind: "idle" });
+    if (initial) {
+      onSaved("Refuel updated.");
+      return;
+    }
+    const saved = refuelSavedMessage(result.duplicate, result.meta.odometer);
+    if (saved.needsAttention) {
+      setSavedNote(saved.message);
+      router.refresh();
+    } else onSaved(saved.message);
+  }
+
+  // The refuel is saved, but its odometer reading isn't in use: said here, before the dialog goes.
+  if (savedNote)
+    return (
+      <div className="mt-5 space-y-4">
+        <p role="status" className="text-sm" data-testid="refuel-saved-note">
+          {savedNote}
+        </p>
+        <Button type="button" autoFocus onClick={() => onSaved(savedNote)}>
+          Done
+        </Button>
+      </div>
+    );
+
   return (
     <form
       className="mt-5 space-y-5"
       aria-describedby={statusId}
       onSubmit={async (event) => {
         event.preventDefault();
-        if (pending) return;
+        if (pending || question) return;
         const body = refuelBody(draft);
-        if (!body.ok) {
-          setState({ kind: "error", message: body.message });
-          return;
-        }
-        setState({ kind: "pending" });
-        const result = initial
-          ? await sendJson(vehicleApiPath(context.vehicleId, "refuels", initial.id), "PATCH", {
-              ...body.value,
-              updatedAt: draft.updatedAt
-            })
-          : await sendJson(vehicleApiPath(context.vehicleId, "refuels"), "POST", {
-              ...body.value,
-              idempotencyKey
-            });
-        if (!result.ok) {
-          setState(failedState(result));
-          return;
-        }
-        setState({ kind: "idle" });
-        onSaved(
-          initial
-            ? "Refuel updated."
-            : result.duplicate
-              ? "This refuel was already recorded."
-              : "Refuel recorded."
-        );
+        if (body.ok) await save(body.value);
+        else setState({ kind: "error", message: body.message });
       }}
+      onChange={() => setQuestion(null)}
     >
       <fieldset className="min-w-0">
         <legend className="text-sm font-medium">Station</legend>
@@ -251,6 +289,25 @@ export function RefuelForm({
         )}
       </p>
 
+      {context.asksOdometer && !initial ? (
+        <label className="block text-sm font-medium">
+          Odometer (km), optional
+          <input
+            className={fieldClassName}
+            name="odometerKm"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={7}
+            aria-describedby={`${ids}-odometer-hint`}
+            value={draft.odometerKm ?? ""}
+            onChange={(event) => setDraft({ ...draft, odometerKm: event.target.value })}
+          />
+          <span id={`${ids}-odometer-hint`} className="mt-1 block text-xs font-normal text-muted">
+            Also updates the car&apos;s odometer.
+          </span>
+        </label>
+      ) : null}
+
       <label className="block text-sm font-medium">
         Date and time
         <input
@@ -268,9 +325,18 @@ export function RefuelForm({
       </label>
 
       <MutationStatus id={statusId} state={state} />
-      <Button type="submit" disabled={pending} aria-busy={pending}>
-        {pending ? "Saving…" : initial ? "Save changes" : "Save refuel"}
-      </Button>
+      {question ? (
+        <OdometerJumpQuestion
+          jump={question.jump}
+          pending={pending}
+          onConfirm={() => void save(question.body, true)}
+          onBack={() => setQuestion(null)}
+        />
+      ) : (
+        <Button type="submit" disabled={pending} aria-busy={pending}>
+          {pending ? "Saving…" : initial ? "Save changes" : "Save refuel"}
+        </Button>
+      )}
     </form>
   );
 }

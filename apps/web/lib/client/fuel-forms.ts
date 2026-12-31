@@ -67,6 +67,8 @@ export type RefuelDraft = {
   grade: FuelGrade;
   litres: string;
   total: string;
+  /** Optional, and only offered for a new refuel of a car without BMW data (M12i). */
+  odometerKm?: string;
   /** Europe/Tallinn wall time, "YYYY-MM-DDTHH:mm". */
   refuelledAt: string;
   /** The stored record's `updatedAt` when editing (M12h); sent back with the change. */
@@ -79,6 +81,7 @@ export type RefuelBody = {
   grade: FuelGrade;
   litres: number;
   totalCents: number;
+  odometerKm?: number;
 };
 
 export function refuelBody(draft: RefuelDraft): Parsed<RefuelBody> {
@@ -94,6 +97,9 @@ export function refuelBody(draft: RefuelDraft): Parsed<RefuelBody> {
   if (!litres.ok) return litres;
   const total = parseTotalInput(draft.total);
   if (!total.ok) return total;
+  const km = (draft.odometerKm ?? "").trim();
+  if (km !== "" && !/^\d{1,7}$/.test(km))
+    return { ok: false, message: "Enter the odometer in whole kilometres, or leave it empty." };
   const instant = zonedDateTimeToInstant(draft.refuelledAt);
   if (!instant) return { ok: false, message: "Enter the date and time of the refuel." };
   return {
@@ -103,8 +109,36 @@ export function refuelBody(draft: RefuelDraft): Parsed<RefuelBody> {
       refuelledAt: instant.toISOString(),
       grade: draft.grade,
       litres: litres.value,
-      totalCents: total.value
+      totalCents: total.value,
+      ...(km === "" ? {} : { odometerKm: Number(km) })
     }
+  };
+}
+
+/** What the reading typed with a refuel became, as the answer's `meta.odometer` says it. */
+export type RefuelSavedMessage = {
+  message: string;
+  /** The reading isn't in use, so the message stays until it is closed. */
+  needsAttention: boolean;
+};
+
+export function refuelSavedMessage(duplicate: boolean, odometer: unknown): RefuelSavedMessage {
+  if (duplicate) return { message: "This refuel was already recorded.", needsAttention: false };
+  if (odometer === "needs_review")
+    return {
+      message:
+        "Refuel recorded. The odometer reading conflicts with others, so it's set aside for review in My Garage.",
+      needsAttention: true
+    };
+  if (odometer === "rejected")
+    return {
+      message:
+        "Refuel recorded. This exact odometer reading is marked as wrong. Restore it in My Garage to use it.",
+      needsAttention: true
+    };
+  return {
+    message: odometer === "recorded" ? "Refuel and odometer reading recorded." : "Refuel recorded.",
+    needsAttention: false
   };
 }
 

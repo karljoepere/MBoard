@@ -7,6 +7,7 @@ import {
   REFUEL_TOTAL_MAX_CENTS,
   decodeRefuelCursor,
   isValidRefuelLitres,
+  type RefuelCreateInput,
   type RefuelFields,
   type RefuelSortKey,
   type RefuelStationInput
@@ -14,6 +15,7 @@ import {
 import { z } from "zod";
 
 import { requiredText } from "./text-validation";
+import { odometerKm } from "./validation";
 
 /*
  * Request bodies and queries of the Milestone 7 fuel routes. Bodies are strict (unknown fields are
@@ -46,8 +48,19 @@ const refuelFieldsShape = {
 export const refuelUpdateSchema: z.ZodType<RefuelFields> = z.object(refuelFieldsShape).strict();
 
 export const refuelCreateSchema = z
-  .object({ ...refuelFieldsShape, idempotencyKey: z.uuid() })
-  .strict();
+  .object({
+    ...refuelFieldsShape,
+    idempotencyKey: z.uuid(),
+    /** Also saved as a manual reading; only for a car without BMW data (M12i). */
+    odometerKm: odometerKm.nullable().optional().default(null),
+    /** Save a reading far above the last one (ADR-032). */
+    confirmJump: z.boolean().optional().default(false)
+  })
+  .strict()
+  .transform(({ odometerKm: km, confirmJump, ...fields }): RefuelCreateInput => ({
+    ...fields,
+    odometer: km === null ? null : { km, confirmJump }
+  }));
 
 export const stationRenameSchema = z.object({ chain, location }).strict();
 

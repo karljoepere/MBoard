@@ -14,15 +14,11 @@ import {
   type ImportPlan
 } from "@mboard/domain";
 import { Plus, X } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { fieldClassName } from "@/components/auth-shell";
-import {
-  ConfirmDialog,
-  MutationStatus,
-  type MutationState
-} from "@/components/maintenance/form-dialog";
+import { CarPictureSection, type StoredPicture } from "@/components/factory/car-picture";
+import { MutationStatus, type MutationState } from "@/components/maintenance/form-dialog";
 import { Launcher } from "@/components/maintenance/launchers";
 import { Button } from "@/components/ui/button";
 import {
@@ -230,19 +226,40 @@ function ImportArchiveForm({
   );
 }
 
+/**
+ * The import needs only a matching VIN, never a connection, so it is always there: a page button
+ * for a car that has or had a BMW link, a quiet text link for any other (M12i, `asLink`).
+ */
 export function ImportArchiveLauncher({
   vehicleId,
   vin,
-  className
+  className,
+  asLink = false
 }: {
   vehicleId: string;
   vin: string | null;
   className?: string;
+  asLink?: boolean;
 }) {
   return (
     <Launcher
-      label="Import BMW archive (XML)"
-      {...(className ? { className } : {})}
+      label={
+        asLink ? (
+          <>
+            Import it<span className="sr-only"> (BMW CarData archive)</span>
+          </>
+        ) : (
+          "Import BMW archive (XML)"
+        )
+      }
+      {...(asLink
+        ? {
+            variant: "ghost" as const,
+            className: "px-1 font-medium text-accent underline hover:bg-transparent"
+          }
+        : className
+          ? { className }
+          : {})}
       title="Import BMW archive (XML)"
       description="Choose the archive to see what will change. Nothing is saved until you apply it."
     >
@@ -293,38 +310,6 @@ const KIND_HINTS = {
   text: null
 } as const;
 
-function RemoveImageButton({ vehicleId, linkCount }: { vehicleId: string; linkCount: number }) {
-  const router = useRouter();
-  const lastLink = linkCount <= 1;
-  return (
-    <ConfirmDialog
-      triggerLabel="Remove image"
-      title="Remove the BMW image?"
-      description={
-        lastLink ? (
-          <p>The image file is deleted. A later import of the archive adds it again.</p>
-        ) : (
-          <p>
-            The image is removed from the factory specification. The file stays attached to{" "}
-            {linkCount - 1} other {linkCount - 1 === 1 ? "record" : "records"}.
-          </p>
-        )
-      }
-      confirmLabel={lastLink ? "Remove and delete file" : "Remove image"}
-      onConfirm={async () => {
-        const query = lastLink ? "?confirmFileDeletion=true" : "";
-        const result = await sendJson(
-          `${vehicleApiPath(vehicleId, "factory-specification", "image")}${query}`,
-          "DELETE"
-        );
-        if (!result.ok) return { ok: false, message: result.message };
-        router.refresh();
-        return { ok: true };
-      }}
-    />
-  );
-}
-
 function EditFactsForm({
   vehicleId,
   vin,
@@ -336,7 +321,7 @@ function EditFactsForm({
   vehicleId: string;
   vin: string | null;
   facts: FactSnapshot[];
-  image: { linkCount: number } | null;
+  image: StoredPicture | null;
   onSaved: (message: string) => void;
   onCancel: () => void;
 }) {
@@ -565,18 +550,7 @@ function EditFactsForm({
         </Button>
       </fieldset>
 
-      {image ? (
-        <section
-          className="space-y-2 rounded-xl border border-border p-3"
-          aria-labelledby="edit-image-heading"
-        >
-          <h3 id="edit-image-heading" className="text-sm font-semibold">
-            BMW image
-          </h3>
-          <p className="text-xs text-muted">From the CarData archive.</p>
-          <RemoveImageButton vehicleId={vehicleId} linkCount={image.linkCount} />
-        </section>
-      ) : null}
+      <CarPictureSection vehicleId={vehicleId} picture={image} />
 
       <MutationStatus id={statusId} state={state} />
       <div className="flex flex-wrap gap-2">
@@ -601,7 +575,7 @@ export function EditFactoryLauncher({
   vehicleId: string;
   vin: string | null;
   facts: FactSnapshot[];
-  image: { linkCount: number } | null;
+  image: StoredPicture | null;
   className?: string;
 }) {
   return (

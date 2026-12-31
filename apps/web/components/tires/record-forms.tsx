@@ -15,7 +15,7 @@ import {
   OdometerField,
   type OdometerValue
 } from "@/components/tires/odometer-field";
-import { defaultOdometer } from "@/components/tires/switch-forms";
+import { defaultOdometer, RimMismatchWarning } from "@/components/tires/switch-forms";
 import { Button } from "@/components/ui/button";
 import { newIdempotencyKey, sendJson, type ErrorDetailJson } from "@/lib/client/maintenance-forms";
 import {
@@ -384,16 +384,20 @@ export function TireSetForm({
   const mismatches =
     chosen && parsedForWarning.ok ? rimDiameterMismatches(parsedForWarning.value, chosen) : [];
   const wheelsLocked = initial?.onCar === true;
+  // New tires on the wheels that are on the car (M12i): the set on them comes off now.
+  const fitsCarWheels = !editing && onCarNow && usedByOther?.onCar === true;
+  const wheelsOnCarText = usedByOther
+    ? editing
+      ? `These wheels are on the car with ${usedByOther.name}. Switch tires first.`
+      : `These wheels are on the car with ${usedByOther.name}. Choose Yes under "On the car now?" if the new tires are on them now.`
+    : "";
 
   function body() {
     const fields = tireSetBody(draft);
     if (!fields.ok) return fields;
-    if (usedByOther?.onCar)
-      return {
-        ok: false as const,
-        message: `These wheels are on the car with ${usedByOther.name}. Switch tires first.`
-      };
-    if (usedByOther && !moveConfirmed)
+    if (usedByOther?.onCar && !fitsCarWheels)
+      return { ok: false as const, message: wheelsOnCarText };
+    if (usedByOther && !fitsCarWheels && !moveConfirmed)
       return {
         ok: false as const,
         message: `Confirm moving these wheels from ${usedByOther.name}.`
@@ -427,7 +431,7 @@ export function TireSetForm({
         })
       : await sendJson(tireApiPath(context.vehicleId, "tire-sets"), "POST", {
           ...parsed.fields,
-          detachWheelsFromOtherSet: moveConfirmed,
+          detachWheelsFromOtherSet: moveConfirmed || fitsCarWheels,
           idempotencyKey,
           mount: parsed.mount
             ? {
@@ -490,12 +494,20 @@ export function TireSetForm({
               Removes {context.current.name} {when}.
             </li>
           ) : null}
-          <li>
-            Mounts {parsed.fields.brand} {parsed.fields.model} on {chosen?.name ?? "the chosen"}{" "}
-            wheels
-            {context.current ? "." : ` ${when}.`}
-          </li>
+          {fitsCarWheels ? (
+            <li>
+              Fits {parsed.fields.brand} {parsed.fields.model} onto the {chosen?.name} wheels;{" "}
+              {usedByOther?.name} becomes Not mounted on wheels.
+            </li>
+          ) : (
+            <li>
+              Mounts {parsed.fields.brand} {parsed.fields.model} on {chosen?.name ?? "the chosen"}{" "}
+              wheels
+              {context.current ? "." : ` ${when}.`}
+            </li>
+          )}
         </ul>
+        <RimMismatchWarning axles={mismatches} />
         {failure?.code === "chronology_review_required" ? (
           <ChronologyReview
             detail={failure.detail}
@@ -674,9 +686,13 @@ export function TireSetForm({
           />
         ) : null}
         {usedByOther ? (
-          usedByOther.onCar ? (
+          fitsCarWheels ? (
+            <p className="text-sm text-muted" data-testid="fits-car-wheels">
+              {usedByOther.name} comes off these wheels and becomes Not mounted on wheels.
+            </p>
+          ) : usedByOther.onCar ? (
             <p role="alert" className="text-sm text-danger">
-              These wheels are on the car with {usedByOther.name}. Switch tires first.
+              {wheelsOnCarText}
             </p>
           ) : (
             <label className="flex min-h-11 items-start gap-2 text-sm">
@@ -690,12 +706,7 @@ export function TireSetForm({
             </label>
           )
         ) : null}
-        {mismatches.length > 0 ? (
-          <p className="text-sm text-warning" data-testid="rim-mismatch">
-            Check the sizes: the {mismatches.join(" and ")} tire rim diameter differs from these
-            wheels.
-          </p>
-        ) : null}
+        <RimMismatchWarning axles={mismatches} />
       </div>
 
       <fieldset className="space-y-2">

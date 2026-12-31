@@ -13,15 +13,15 @@ export default async function GarageSettingsPage() {
   ]);
   const details = await Promise.all(
     vehicles.map(async (vehicle) => {
-      const [readings, factory] = await Promise.all([
+      const [readings, { image }] = await Promise.all([
         vehicleService.odometerHistory(principal, vehicle.id),
         factorySpecificationService.overviewExtras(principal, vehicle.id)
       ]);
       return {
         id: vehicle.id,
         readings,
-        imageSrc: factory?.imageAttachmentId
-          ? vehicleImageUrl(vehicle.id, factory.imageAttachmentId)
+        image: image
+          ? { src: vehicleImageUrl(vehicle.id, image.attachmentId), source: image.source }
           : null
       };
     })
@@ -39,13 +39,13 @@ export default async function GarageSettingsPage() {
       }))
     ])
   );
-  const images = new Map(details.map(({ id, imageSrc }) => [id, imageSrc]));
+  const images = new Map(details.map(({ id, image }) => [id, image]));
   const vehicleData = vehicles.map((vehicle) => ({
     ...vehicle,
     archivedAt: vehicle.archivedAt?.toISOString() ?? null,
     // Presentation only: the garage update re-checks the lock and answers 409 vin_locked.
     vinLocked: vinLocked.has(vehicle.id),
-    imageSrc: images.get(vehicle.id) ?? null,
+    image: images.get(vehicle.id) ?? null,
     createdAt: vehicle.createdAt.toISOString(),
     updatedAt: vehicle.updatedAt.toISOString()
   }));

@@ -206,7 +206,7 @@ describe("restore checks and the initial transfer (M12a)", () => {
       const second = await databaseReport(client);
       expect(second).toEqual(first);
       expect(first.latestMigration).toBe(newestShippedMigration());
-      expect(first.expectedMigration).toBe("0026_m12h_odometer_review");
+      expect(first.expectedMigration).toBe("0027_m12i_vehicle_image_source");
       expect(first.tables.operations_status).toBe(4);
       expect(first.tables.users).toBeGreaterThanOrEqual(2);
       expect(Object.keys(first.checksums)).toContain("vehicles");

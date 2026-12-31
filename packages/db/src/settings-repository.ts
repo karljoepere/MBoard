@@ -117,7 +117,10 @@ export class VehicleDeletionRepository implements VehicleDeletionRepositoryPort 
             .from(expenses)
             .where(and(eq(expenses.ownerId, ownerId), eq(expenses.vehicleId, row.id)));
           const [image] = await tx
-            .select({ attachmentId: factoryAttachments.attachmentId })
+            .select({
+              attachmentId: factoryAttachments.attachmentId,
+              source: factoryAttachments.imageSource
+            })
             .from(factoryAttachments)
             .where(
               and(
@@ -149,7 +152,12 @@ export class VehicleDeletionRepository implements VehicleDeletionRepositoryPort 
             model: row.model,
             vin: row.vin,
             archivedAt: row.archivedAt,
-            imageAttachmentId: image?.attachmentId ?? null,
+            image: image
+              ? {
+                  attachmentId: image.attachmentId,
+                  source: image.source === "owner" ? "owner" : "cardata_archive"
+                }
+              : null,
             bmwLinked: bmwRows > 0,
             counts: {
               serviceEvents: await count(serviceEvents),

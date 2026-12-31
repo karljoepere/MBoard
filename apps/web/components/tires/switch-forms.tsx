@@ -1,6 +1,11 @@
 "use client";
 
-import { localCalendarDate, type RecordPrecision } from "@mboard/domain";
+import {
+  localCalendarDate,
+  rimDiameterMismatches,
+  switchWheels,
+  type RecordPrecision
+} from "@mboard/domain";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -26,7 +31,7 @@ import {
   formatEuroCents,
   formatKmWithPrecision
 } from "@/lib/maintenance-presentation";
-import type { TireContext } from "@/lib/tire-context";
+import type { TireChoice, TireContext } from "@/lib/tire-context";
 
 /** Exactly when the latest reading was taken on the swap date, otherwise About. */
 export function defaultOdometer(
@@ -43,6 +48,33 @@ function pointText(point: SwapPointBody): string {
   return point.km === null
     ? `on ${date} (odometer unknown)`
     : `on ${date} at ${formatKmWithPrecision(point.km, point.kmPrecision as RecordPrecision)}`;
+}
+
+/**
+ * What a switch does with a stored set (M12i): it goes on its own wheels, or, without any, onto the
+ * ones that are on the car. `null` when there are no wheels for it.
+ */
+function plannedWheels(context: TireContext, set: TireChoice) {
+  const planned = switchWheels(set, context.openPeriod);
+  if (!planned) return null;
+  const wheels = context.wheels.find((entry) => entry.id === planned.wheelSetId) ?? null;
+  return {
+    carWheels: planned.carWheels,
+    name: wheels?.name ?? null,
+    mismatches: rimDiameterMismatches(
+      { front: { rimDiameterIn: set.frontRimIn }, rear: { rimDiameterIn: set.rearRimIn } },
+      wheels
+    )
+  };
+}
+
+/** The rim size warning, where tires and wheels are put together; it never stops the save. */
+export function RimMismatchWarning({ axles }: { axles: Array<"front" | "rear"> }) {
+  return axles.length > 0 ? (
+    <p className="text-sm text-warning" data-testid="rim-mismatch">
+      Check the sizes: the {axles.join(" and ")} tire rim diameter differs from these wheels.
+    </p>
+  ) : null;
 }
 
 type Failure = { message: string; code: string; detail: ErrorDetailJson };
@@ -75,8 +107,9 @@ function DateField({
 
 /**
  * Switch tires: the current set (read-only) → target set → date → odometer → optional fitting cost
- * → review → one transaction. A changed tire state meanwhile returns a conflict: the dialog reloads
- * its context instead of creating anything twice.
+ * → review → one transaction. A set without wheels goes onto the wheels that are on the car
+ * (M12i), so one wheel set can take turns with two sets of tires. A changed tire state
+ * meanwhile returns a conflict: the dialog reloads its context instead of creating anything twice.
  */
 export function SwitchTiresForm({
   context,
@@ -90,7 +123,11 @@ export function SwitchTiresForm({
 }) {
   const targets = context.sets.filter((set) => set.status === "stored");
   const [targetId, setTargetId] = useState(
-    () => targets.find((set) => set.wheelSetId !== null)?.id ?? ""
+    () =>
+      (
+        targets.find((set) => set.wheelSetId !== null) ??
+        targets.find((set) => plannedWheels(context, set) !== null)
+      )?.id ?? ""
   );
   const [date, setDate] = useState(context.today);
   const [odometer, setOdometer] = useState<OdometerValue>(() =>
@@ -103,11 +140,11 @@ export function SwitchTiresForm({
   const [idempotencyKey] = useState(newIdempotencyKey);
   const pending = state.kind === "pending";
   const target = targets.find((set) => set.id === targetId) ?? null;
+  const planned = target ? plannedWheels(context, target) : null;
 
   function body() {
     if (!target) return { ok: false as const, message: "Choose the tire set to mount." };
-    if (target.wheelSetId === null)
-      return { ok: false as const, message: "This tire set is not mounted on wheels." };
+    if (!planned) return { ok: false as const, message: "This tire set is not mounted on wheels." };
     const point = swapPointBody(
       { date, km: odometer.km, kmPrecision: odometer.kmPrecision },
       context.today
@@ -133,6 +170,7 @@ export function SwitchTiresForm({
       targetTireSetId: target.id,
       expectedOpenPeriodId: context.openPeriod?.id ?? null,
       fittingCost: parsed.fitting,
+      fitOntoCarWheels: planned?.carWheels ?? false,
       idempotencyKey,
       confirmChronology
     });
@@ -206,10 +244,17 @@ export function SwitchTiresForm({
               Removes {context.current.name} {when}.
             </li>
           ) : null}
-          <li>
-            Mounts {target?.name} on {target?.wheelsName ?? "its"} wheels
-            {context.current ? "." : ` ${when}.`}
-          </li>
+          {planned?.carWheels ? (
+            <li>
+              Fits {target?.name} onto {planned.name ? `the ${planned.name}` : "the same"} wheels;{" "}
+              {context.current?.name ?? "the current set"} becomes Not mounted on wheels.
+            </li>
+          ) : (
+            <li>
+              Mounts {target?.name} on {target?.wheelsName ?? "its"} wheels
+              {context.current ? "." : ` ${when}.`}
+            </li>
+          )}
           <li>
             {parsed.fitting
               ? `Records a Wheels & Tires expense of ${formatEuroCents(parsed.fitting.amountCents)}${
@@ -218,6 +263,7 @@ export function SwitchTiresForm({
               : "No fitting cost is recorded."}
           </li>
         </ul>
+        {planned?.carWheels ? <RimMismatchWarning axles={planned.mismatches} /> : null}
         {failure?.code === "chronology_review_required" ? (
           <ChronologyReview
             detail={failure.detail}
@@ -277,7 +323,8 @@ export function SwitchTiresForm({
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">Mount this set</legend>
         {targets.map((set) => {
-          const disabled = set.wheelSetId === null;
+          const wheels = plannedWheels(context, set);
+          const disabled = wheels === null;
           return (
             <label
               key={set.id}
@@ -302,7 +349,9 @@ export function SwitchTiresForm({
                 <span id={`target-reason-${set.id}`} className="block text-xs text-muted">
                   {disabled
                     ? "Not mounted on wheels: choose its wheels first"
-                    : `On ${set.wheelsName ?? "its"} wheels`}
+                    : wheels.carWheels
+                      ? `Goes onto the ${wheels.name ?? "same"} wheels that are on the car`
+                      : `On ${set.wheelsName ?? "its"} wheels`}
                 </span>
               </span>
             </label>
@@ -315,6 +364,7 @@ export function SwitchTiresForm({
           Add tire set
         </Link>
       </fieldset>
+      {planned?.carWheels ? <RimMismatchWarning axles={planned.mismatches} /> : null}
       <div className="grid gap-4 sm:grid-cols-2">
         <DateField
           value={date}

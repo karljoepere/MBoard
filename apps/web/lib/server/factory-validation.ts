@@ -6,6 +6,7 @@ import {
   FACT_VALUE_MAX_LENGTH,
   FACTORY_FACT_DEFINITIONS,
   MANUAL_FACTORY_SOURCES,
+  OPTION_LIST_MAX_CODES,
   OPTION_NAME_MAX_LENGTH
 } from "@mboard/domain";
 import { z } from "zod";
@@ -66,6 +67,20 @@ export const optionCreateSchema = z
   })
   .strict()
   .transform((body) => ({ code: body.code, name: body.name, source: body.source }));
+
+/** Several codes from a pasted list (M12i), with one source for all. */
+export const optionListSchema = z
+  .object({
+    options: z
+      .array(
+        z.object({ code: requiredText(8), name: optionalText(OPTION_NAME_MAX_LENGTH) }).strict()
+      )
+      .min(1)
+      .max(OPTION_LIST_MAX_CODES),
+    source: z.enum(MANUAL_FACTORY_SOURCES).default("owner")
+  })
+  .strict()
+  .transform(({ options, source }) => options.map(({ code, name }) => ({ code, name, source })));
 
 export const optionRenameSchema = z
   .object({ name: optionalText(OPTION_NAME_MAX_LENGTH) })

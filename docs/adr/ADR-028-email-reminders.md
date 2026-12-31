@@ -48,6 +48,8 @@ The cost is deliberate: if an uncertain email never arrived and its repeats fail
 - Turning a type off stops it from the next run. Turning it on again marks what was triggered meanwhile as handled, without an email, so only future thresholds are reported. This happens only if a daily run time passed while it was off; a quick off and on changes nothing.
 - Recipients have application access and a verified email address. Archived vehicles are left out.
 
+- Since M12i (ADR-033) the "BMW connection" switch shows only when the account has a BMW connection in any state. The preference isn't changed when it is hidden: it stays on, so reminders work from the moment someone connects. The API always has all three.
+
 ## The email
 
 Plain text and simple HTML without images or tracking. The subject has the number of reminders and the vehicle's name. Lines name the work or the task's title and its date or distance; they never include a VIN, registration number, cost or token. Links go to app pages that need a sign-in. There is **no unsubscribe link**: one would need a token that works without signing in, and the switches are one sign-in away.

@@ -49,6 +49,12 @@ describe("Settings › Help guides (M12c)", () => {
     // M12h: correcting a reading, and what archiving does.
     expect(text("car-and-odometer")).toMatch(/“Wrong reading”/);
     expect(text("car-and-odometer")).toMatch(/“Restore vehicle”/);
+    // M12i: a car without BMW data, and one wheel set with two tire sets.
+    expect(text("refuels")).toMatch(/deleting a refuel keeps the reading/);
+    expect(text("factory-specification")).toMatch(/pasted list/);
+    expect(text("factory-specification")).toMatch(/transparent background/);
+    expect(text("wheels-and-tires")).toMatch(/fits them onto the wheels on the car/);
+    expect(text("email-reminders")).toMatch(/once you have connected BMW/);
     // M12d: the reminder rules, as the domain constants define them.
     expect(text("email-reminders")).toMatch(/within 1,000 km or 30 days/);
     expect(text("email-reminders")).toMatch(/7 days before the deadline/);

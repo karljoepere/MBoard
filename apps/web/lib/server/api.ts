@@ -1,7 +1,7 @@
 import "server-only";
 
 import { DatabaseQueryError } from "@mboard/db";
-import { RECORD_CHANGED_MESSAGE } from "@mboard/domain";
+import { RECORD_CHANGED_MESSAGE, type OdometerJumpError } from "@mboard/domain";
 import { ZodError } from "zod";
 
 import { getServerEnvironment } from "./env";
@@ -32,6 +32,16 @@ export const ODOMETER_JUMP = {
   status: 409,
   message: "This odometer value is far above the last reading. Check it or confirm to save anyway."
 } as const;
+
+/** Nothing is saved: the form asks, and repeats the request with `confirmJump`. */
+export function odometerJumpResponse(error: OdometerJumpError): Response {
+  return errorWithDetail(
+    ODOMETER_JUMP.status,
+    "odometer_jump_confirmation_required",
+    ODOMETER_JUMP.message,
+    { jump: error.jump }
+  );
+}
 
 export function privateJson(data: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);

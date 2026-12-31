@@ -16,7 +16,8 @@ export async function GET(request: Request, context: Context): Promise<Response>
 
 /**
  * Adds a tire set. With `mount` ("On the car now?") the set is mounted in the same transaction
- * (a first mount or a switch); a retry with the same key returns the original set.
+ * (a first mount or a switch; with `detachWheelsFromOtherSet` also on the wheels that are on the
+ * car); a retry with the same key returns the original set.
  */
 export async function POST(request: Request, context: Context): Promise<Response> {
   const guard = await guardRoute(request, context, { mutation: true });

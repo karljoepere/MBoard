@@ -69,6 +69,13 @@ export function nonTransparentBounds(
   return { left, top, width: right - left + 1, height: bottom - top + 1 };
 }
 
+/** Whether any pixel is fully transparent; `data` as in `nonTransparentBounds`. */
+export function hasTransparentPixel(data: Uint8Array, channels: number): boolean {
+  for (let alpha = channels - 1; alpha < data.length; alpha += channels)
+    if (data[alpha] === 0) return true;
+  return false;
+}
+
 /** Grows a box by `padding` on every side, clamped to the image. */
 export function padBox(box: PixelBox, padding: number, width: number, height: number): PixelBox {
   const left = Math.max(0, box.left - padding);
@@ -132,10 +139,13 @@ export class SharpUploadProcessor implements UploadProcessorPort {
         fit: "inside",
         withoutEnlargement: true
       });
+      if (options.requireTransparency && !metadata.hasAlpha)
+        return { ok: false, error: "image_not_transparent" };
       const output =
-        options.trimTransparentEdges && metadata.hasAlpha
-          ? await trimmedWebp(resized)
+        metadata.hasAlpha && (options.trimTransparentEdges || options.requireTransparency)
+          ? await trimmedWebp(resized, options.requireTransparency === true)
           : await resized.webp({ quality: WEBP_QUALITY }).toBuffer();
+      if (!output) return { ok: false, error: "image_not_transparent" };
       const processed = new Uint8Array(output.buffer, output.byteOffset, output.byteLength);
       return {
         ok: true,
@@ -158,10 +168,13 @@ export class SharpUploadProcessor implements UploadProcessorPort {
 /**
  * M10a follow-up: decodes the processed pixels, crops fully transparent edges by alpha (keeping
  * a 1 px transparent border) and encodes WebP with alpha. A fully transparent image is kept
- * whole. Deterministic: the same input gives the same bytes.
+ * whole. Deterministic: the same input gives the same bytes. With `requireTransparency` an image
+ * without a fully transparent pixel gives `null`: an alpha channel alone isn't a transparent
+ * background (M12i).
  */
-async function trimmedWebp(pipeline: Sharp): Promise<Buffer> {
+async function trimmedWebp(pipeline: Sharp, requireTransparency: boolean): Promise<Buffer | null> {
   const { data, info } = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (requireTransparency && !hasTransparentPixel(data, info.channels)) return null;
   const raw = sharp(data, {
     raw: { width: info.width, height: info.height, channels: info.channels }
   });

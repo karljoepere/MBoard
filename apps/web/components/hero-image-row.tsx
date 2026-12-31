@@ -1,7 +1,7 @@
 import type * as React from "react";
 
 /**
- * M10a follow-up 2: the BMW image in a hero card's free space (Overview and Factory
+ * M10a follow-up 2: the car's picture in a hero card's free space (Overview and Factory
  * Specification). From a 640 px card content width (container query) the row fills that free space
  * and splits what the car leaves over 3:1 with two spacers (grow 3 and 1), so the car sits right of
  * centre; the right spacer is at least 16 px (`min-w-4`), so the car never reaches the stripe zone
@@ -32,3 +32,6 @@ export function HeroImageRow({ children }: { children: React.ReactNode }) {
  */
 export const heroImageClassName =
   "mx-auto block h-auto w-[88%] max-w-md @[40rem]:mx-0 @[40rem]:w-auto @[40rem]:min-w-0 @[40rem]:max-w-none @[40rem]:flex-[0_1_auto] @[40rem]:object-contain";
+
+/** Turns a picture around; `vehicleImageMirrored` in the domain decides which ones (M12i). */
+export const MIRRORED_CLASS = "[transform:scaleX(-1)]";

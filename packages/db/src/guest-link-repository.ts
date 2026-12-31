@@ -492,6 +492,7 @@ export class GuestViewRepository {
           facts: factory.facts,
           options: factory.options,
           imageAttachmentId: factory.image?.attachmentId ?? null,
+          imageIsOwn: factory.image?.source === "owner",
           wheelSets,
           tireSets,
           tirePeriods,

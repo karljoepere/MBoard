@@ -18,6 +18,8 @@ export type RefuelFormProps = {
   now: string;
   chips: StationOption[];
   stations: StationOption[];
+  /** Offer the odometer field in a new refuel (M12i): only for a car without BMW data. */
+  asksOdometer: boolean;
 };
 
 function option(station: Pick<FuelStationRecord, "id" | "chain" | "location">): StationOption {
@@ -30,7 +32,8 @@ export function refuelFormProps(context: RefuelFormContext): RefuelFormProps {
     options: context.options,
     now: context.now,
     chips: context.chips.map(option),
-    stations: context.stations.map(option)
+    stations: context.stations.map(option),
+    asksOdometer: context.asksOdometer
   };
 }
 
@@ -43,6 +46,7 @@ export function emptyRefuelDraft(props: RefuelFormProps): RefuelDraft {
     grade: props.options.supported ? props.options.defaultGrade : "98",
     litres: "",
     total: "",
+    odometerKm: "",
     refuelledAt: props.now
   };
 }

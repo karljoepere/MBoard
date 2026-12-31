@@ -194,8 +194,17 @@ export type FactoryOptionRecord = {
   updatedAt: Date;
 };
 
+/** Where the car's picture came from: BMW's CarData archive, or the owner's own upload (M12i). */
+export const VEHICLE_IMAGE_SOURCES = ["cardata_archive", "owner"] as const;
+export type VehicleImageSource = (typeof VEHICLE_IMAGE_SOURCES)[number];
+
 /** The vehicle image link, if any: the attachment, its checksum and how many links it has. */
-export type FactoryImageInfo = { attachmentId: string; sha256: string; linkCount: number };
+export type FactoryImageInfo = {
+  attachmentId: string;
+  sha256: string;
+  linkCount: number;
+  source: VehicleImageSource;
+};
 
 export type FactoryState = {
   facts: FactoryFactRecord[];
@@ -214,6 +223,7 @@ export type FactoryFieldError =
   | "invalid_source"
   | "invalid_option_code"
   | "invalid_option_name"
+  | "too_many_options"
   | "option_name_required";
 
 // ---------------------------------------------------------------------------------------------
@@ -263,6 +273,37 @@ export function customLabelValid(label: string): boolean {
 export function normalizeOptionCode(input: string): string | null {
   const code = input.trim().toUpperCase();
   return OPTION_CODE_PATTERN.test(code) ? code : null;
+}
+
+/**
+ * An option code as a person types or pastes it (M12i): older build sheets leave out the leading
+ * zero, so "210" is 0210. Three letters without a digit are a word, not a code.
+ */
+export function normalizeTypedOptionCode(input: string): string | null {
+  const code = input.trim().toUpperCase();
+  return normalizeOptionCode(/^[0-9A-Z]{3}$/.test(code) && /\d/.test(code) ? `0${code}` : code);
+}
+
+export const OPTION_LIST_MAX_CODES = 100;
+export const OPTION_LIST_MAX_CHARACTERS = 20_000;
+
+export type OptionListResult =
+  { ok: true; codes: string[] } | { ok: false; error: "too_long" | "too_many_codes" };
+
+/**
+ * The option codes in a pasted text (M12i), each once and in the text's order: every word of three
+ * or four letters or digits with at least one digit. All other words are ignored, so a list copied
+ * from a website with names in any language works.
+ */
+export function readOptionCodes(text: string): OptionListResult {
+  if (text.length > OPTION_LIST_MAX_CHARACTERS) return { ok: false, error: "too_long" };
+  const codes = new Set<string>();
+  for (const word of text.split(/[\s,;]+/)) {
+    const code = /\d/.test(word) ? normalizeTypedOptionCode(word) : null;
+    if (code) codes.add(code);
+  }
+  if (codes.size > OPTION_LIST_MAX_CODES) return { ok: false, error: "too_many_codes" };
+  return { ok: true, codes: [...codes] };
 }
 
 export function optionNameValid(name: string): boolean {
@@ -401,13 +442,14 @@ export function optionMatchesQuery(option: FactoryOptionView, query: string): bo
 export type OptionInput = { code: string; name: string | null; source: ManualFactorySource };
 
 /**
- * Validates a hand-added option: a four-character code, and a name that is required only for
- * a code outside the catalogue. A name equal to the catalogue name is stored as no override.
+ * Validates a hand-added option: a code (three characters get a leading zero), and a name that is
+ * required only for a code outside the catalogue. A name equal to the catalogue name is stored as
+ * no override.
  */
 export function normalizeOptionInput(
   input: OptionInput
 ): { ok: true; value: OptionInput } | { ok: false; error: FactoryFieldError } {
-  const code = normalizeOptionCode(input.code);
+  const code = normalizeTypedOptionCode(input.code);
   if (!code) return { ok: false, error: "invalid_option_code" };
   if (!(MANUAL_FACTORY_SOURCES as readonly string[]).includes(input.source))
     return { ok: false, error: "invalid_source" };
@@ -419,6 +461,49 @@ export function normalizeOptionInput(
     ok: true,
     value: { code, name: entry && name === entry.name ? null : name, source: input.source }
   };
+}
+
+/**
+ * Validates a list of hand-added options (M12i) by the same rules. A code that comes twice counts
+ * once, with its first name.
+ */
+export function normalizeOptionInputs(
+  inputs: readonly OptionInput[]
+): { ok: true; value: OptionInput[] } | { ok: false; error: FactoryFieldError } {
+  if (inputs.length > OPTION_LIST_MAX_CODES) return { ok: false, error: "too_many_options" };
+  const byCode = new Map<string, OptionInput>();
+  for (const input of inputs) {
+    const option = normalizeOptionInput(input);
+    if (!option.ok) return option;
+    if (!byCode.has(option.value.code)) byCode.set(option.value.code, option.value);
+  }
+  return { ok: true, value: [...byCode.values()] };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The car's picture (M12i, ADR-033)
+
+/** Where the picture is shown: the Overview, My Garage (and Data), a guest page, or this page. */
+export type VehicleImageView = "overview" | "garage" | "guest" | "factory";
+
+/**
+ * Whether a view mirrors the picture. BMW's picture has the nose on the right and is turned around
+ * everywhere but on the Factory page (owner decision, M10a). An own picture never is: its plate and
+ * badges would read backwards.
+ */
+export function vehicleImageMirrored(source: VehicleImageSource, view: VehicleImageView): boolean {
+  return source === "cardata_archive" && view !== "factory";
+}
+
+/** The picture's alternative text; a guest isn't the car's owner. */
+export function vehicleImageAlt(
+  source: VehicleImageSource,
+  view: VehicleImageView,
+  model: string
+): string {
+  if (view === "guest")
+    return source === "owner" ? `Picture of the ${model}` : `BMW image of the ${model}`;
+  return source === "owner" ? `Your picture of the ${model}` : `BMW image of your ${model}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -707,7 +792,13 @@ export type ImportFactChange =
       archive: PlannedFactValue;
     };
 
-export type ImportImageChange = "new" | "replaced" | "unchanged" | "not_in_archive";
+export type ImportImageChange =
+  | "new"
+  | "replaced"
+  | "unchanged"
+  | "not_in_archive"
+  /** The owner's own picture stays, as facts entered by hand do (M12i). */
+  | "kept_own";
 
 export type ImportPlan = {
   facts: ImportFactChange[];
@@ -736,12 +827,15 @@ function planned(fact: Pick<FactoryFactRecord, "value" | "code">): PlannedFactVa
  * The import plan: archive facts set new or update facts whose current source is the archive;
  * hand-entered facts are kept. Archive codes missing from the options are added and archive
  * options no longer in the archive are removed; hand-entered options are never touched. The
- * image is replaced when its processed checksum differs; without an image the current one stays.
+ * image is replaced when its processed checksum differs; without an image the current one stays,
+ * and the owner's own picture always does.
  * Applying the same archive again plans no change.
  */
 export function planCarDataImport(
   archive: MappedCarDataArchive,
-  state: Pick<FactoryState, "facts" | "options"> & { image: { sha256: string } | null },
+  state: Pick<FactoryState, "facts" | "options"> & {
+    image: Pick<FactoryImageInfo, "sha256" | "source"> | null;
+  },
   imageSha256: string | null
 ): ImportPlan {
   const facts: ImportFactChange[] = [];
@@ -793,13 +887,15 @@ export function planCarDataImport(
     .sort();
 
   const image: ImportImageChange =
-    imageSha256 === null
-      ? "not_in_archive"
-      : state.image === null
-        ? "new"
-        : state.image.sha256 === imageSha256
-          ? "unchanged"
-          : "replaced";
+    state.image?.source === "owner"
+      ? "kept_own"
+      : imageSha256 === null
+        ? "not_in_archive"
+        : state.image === null
+          ? "new"
+          : state.image.sha256 === imageSha256
+            ? "unchanged"
+            : "replaced";
 
   return {
     facts,

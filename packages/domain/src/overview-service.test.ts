@@ -4,6 +4,7 @@ import type { SafeBmwConnection } from "./bmw-service";
 import {
   OVERVIEW_TELEMETRY_DESCRIPTORS,
   OverviewService,
+  bmwDataState,
   buildOverviewModel,
   classifyConnectionHealth,
   classifyInactiveReason,
@@ -168,6 +169,39 @@ describe("connection health classification", () => {
     expect(
       classifyConnectionHealth(link({ providerMode: "mock", connectionStatus: "error" }))
     ).toBe("action_needed");
+  });
+});
+
+describe("a car with or without BMW data (M12i)", () => {
+  it("never receives data without a link", () => {
+    expect(bmwDataState(null)).toEqual({ receivesData: false, hadLink: false });
+  });
+
+  it("answers for every health", () => {
+    const expected = {
+      live: true,
+      connected_not_streaming: true,
+      // Meant to come back, so nothing new is asked for meanwhile.
+      action_needed: true,
+      disconnected: false
+    } as const;
+    const links = [
+      link(),
+      link({ leaseActive: false }),
+      link({ connectionStatus: "reauthorization_required" }),
+      link({ streamStatus: "authorization_failed" }),
+      link({ connectionStatus: "disconnected" }),
+      link({ linkEnabled: false }),
+      link({ providerMode: "mock", streamStatus: "stopped", leaseActive: false }),
+      link({ providerMode: "mock", connectionStatus: "disconnected" })
+    ];
+    const seen = links.map((record) => {
+      const health = classifyConnectionHealth(record);
+      if (health === "none") throw new Error("A link always has a health.");
+      expect(bmwDataState(record)).toEqual({ receivesData: expected[health], hadLink: true });
+      return health;
+    });
+    expect(new Set(seen)).toEqual(new Set(Object.keys(expected)));
   });
 });
 
@@ -484,6 +518,7 @@ describe("OverviewService tenant scope", () => {
       latestApplicable: vi.fn().mockResolvedValue(null)
     } satisfies OdometerRepositoryPort;
     const overview = {
+      link: vi.fn().mockResolvedValue(null),
       read: vi.fn().mockResolvedValue({ link: null, telemetry: [] })
     } satisfies OverviewReadPort;
     return { garage, odometer, overview, service: new OverviewService(garage, odometer, overview) };
@@ -517,5 +552,19 @@ describe("OverviewService tenant scope", () => {
 
   it("returns the empty model when no vehicle is selected", async () => {
     expect(await createService(null).service.selected(principal)).toEqual({ kind: "empty" });
+  });
+
+  it("answers whether a car gets BMW data for its owner only", async () => {
+    const own = createService(vehicle({ archivedAt: new Date() }));
+    expect(await own.service.bmwData(principal, "vehicle-a")).toEqual({
+      receivesData: false,
+      hadLink: false
+    });
+    expect(own.overview.link).toHaveBeenCalledWith("owner-a", "vehicle-a");
+    for (const found of [null, vehicle({ ownerId: "owner-b" })]) {
+      const other = createService(found);
+      expect(await other.service.bmwData(principal, "vehicle-a")).toBeNull();
+      expect(other.overview.link).not.toHaveBeenCalled();
+    }
   });
 });

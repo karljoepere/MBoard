@@ -1,10 +1,9 @@
 # Roadmap — execute one milestone at a time
 
-The current status is in [PROGRESS.md](PROGRESS.md). Milestones 0 to 12 (12a–12h) are done. **Next, in this order:**
+The current status is in [PROGRESS.md](PROGRESS.md). Milestones 0 to 12 (12a–12i) are done. **Next, in this order:**
 
-1. **Manual vehicle onboarding for an invited user:** a second account with a car without BMW CarData, from the invitation to the first schedules, history and odometer readings.
-2. **Track Days**, its own milestone ([UI_SPECIFICATION.md](UI_SPECIFICATION.md) §08).
-3. **Milestone 13**, the invited beta (item 13 below).
+1. **Track Days**, its own milestone ([UI_SPECIFICATION.md](UI_SPECIFICATION.md) §08).
+2. **Milestone 13**, the invited beta (item 13 below).
 
 Each one needs its own approved prompt. The list below records what was planned and built.
 
@@ -37,6 +36,7 @@ Each one needs its own approved prompt. The list below records what was planned 
    - 12c. Polish, help and performance (as built; the owner's iPhone sweep of 22–26 Dec 2026, no migration or dependency): no description line under app page titles; the Overview status line "today, 19:24"/"yesterday, 23:25" and a hero without the provider chip ("Synthetic mock" kept for mock vehicles; ADR-014 amendment); the Maintenance odometer line "Based on 84,555 km · BMW, 34 min ago"; plainer quick-action, expense and BMW wording; Fuel summary of three cards; Expenses "Add expense" and the All-time Cost per km (ADR-020 amendment); Gallery 6 albums then "Show all albums (n)" and 30 photos a page; My Garage odometer history 10 then "Show all (n)"; iOS date-field overflow fix; no mock BMW connection in production; "Import BMW archive (XML)"; Track Days hidden and `/track-days` a 404; Settings › Help with ten guides; a performance baseline (TESTING) with a synthetic 10× dataset, and `packages/domain` marked side-effect free (about 41 KB gzip less JavaScript on every dashboard page).
    - 12d. Email reminders (as built, ADR-028; owner decisions of 21 and 26 Dec 2026): one email per user and day from the worker at 08:00 Europe/Tallinn, only when something is due, covering own maintenance schedules (coming up, due), issues and tasks with a deadline (7 days before, on the day) and a BMW connection that needs a sign-in (and after 3 days); each reminder once per cycle; a database claim per user and day, same-day catch-up and retries, and no blind repeat of an uncertain delivery; Settings › Account "Email reminders" with three switches and a preview; an Administration › Health row; the shared Resend adapter in `packages/integrations`; additive migration `0023`; an optional `MBOARD_REMINDERS=off`; a Help guide; plus and wrench icons on page-level buttons. No new dependency.
    - 12e to 12h. Four fix rounds after an independent code and security review of the whole app: 12e backups, restore, rollback and deploy (ADR-029); 12f BMW reliability and alarms (ADR-030, migration `0024`); 12g sign-in and web security (ADR-031, migration `0025`); 12h forms, data accuracy and docs (ADR-032, migration `0026`): correcting odometer readings, a question before a jump, edits from two places, restoring a vehicle, forms without a connection, honest statistics, tests in Safari's engine.
+   - 12i. Cars without BMW data (as built, ADR-033, migration `0027`): the manual onboarding of an invited person. One definition of "connected"; an optional odometer with a new refuel, saved as a reading; "Update" and a note about an old reading on the Overview; several option codes from a pasted list and 24 more names; an own car picture; BMW-only controls out of the way; and two tire sets that take turns on one wheel set (ADR-018 amendment).
 13. Friends beta: manual invites max10, observe budget and isolation; connected friends only after BMW authorization/legal review. Future product requires privacy/legal/commercial pricing, support, terms, trademark review, billing and scale based on usage; native app optional.
 
 Definition of done each: tests pass and reported, user reviews UI/behavior, migration and data impact documented, no secrets, no invented data, code small and maintainable, docs updated, commit/PR. Do not leap ahead. CI and repo setup in milestone 1; this package not compiled application.

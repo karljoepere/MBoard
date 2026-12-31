@@ -241,8 +241,10 @@ export type GuestView = {
     odometer: { km: number; on: string } | null;
     tires: string | null;
     vin?: string;
-    /** The BMW vehicle image's attachment. */
+    /** The vehicle image's attachment. */
     imageId: string | null;
+    /** The owner's own picture instead of BMW's (M12i): it isn't mirrored. */
+    imageIsOwn?: true;
   };
   history?: { events: GuestEvent[]; previousOwners: GuestEvent[] };
   maintenance?: { services: GuestService[]; items: GuestActionItem[] };
@@ -261,6 +263,7 @@ export type GuestSnapshot = {
   facts: readonly FactoryFactRecord[];
   options: readonly FactoryOptionRecord[];
   imageAttachmentId: string | null;
+  imageIsOwn: boolean;
   wheelSets: readonly WheelSetRecord[];
   tireSets: readonly TireSetRecord[];
   tirePeriods: readonly TireUsagePeriodRecord[];
@@ -344,7 +347,8 @@ export function buildGuestView(
       odometer: odometer ? { km: odometer.km, on: localCalendarDate(odometer.measuredAt) } : null,
       tires: setup ? tireSetName(setup.set) : null,
       ...(scope.vin && vehicle.vin ? { vin: vehicle.vin } : {}),
-      imageId: snapshot.imageAttachmentId
+      imageId: snapshot.imageAttachmentId,
+      ...(snapshot.imageAttachmentId && snapshot.imageIsOwn ? { imageIsOwn: true as const } : {})
     }
   };
 

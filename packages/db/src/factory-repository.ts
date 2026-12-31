@@ -16,7 +16,12 @@ import {
   type ImportApplyInput,
   type ImportApplyOutcome,
   type ImportPlan,
-  type OptionInput
+  type NewAttachment,
+  type OptionInput,
+  type OptionsAdded,
+  type OwnImageInput,
+  type OwnImageOutcome,
+  type VehicleImageSource
 } from "@mboard/domain";
 
 import { linksOf, lockOwnerAttachments, usedBytes } from "./attachment-repository";
@@ -171,7 +176,8 @@ async function readImage(
     .select({
       attachmentId: attachments.id,
       sha256: attachments.sha256,
-      storageKey: attachments.storageKey
+      storageKey: attachments.storageKey,
+      source: factoryAttachments.imageSource
     })
     .from(factoryAttachments)
     .innerJoin(
@@ -192,7 +198,11 @@ async function readImage(
     .limit(1);
   if (!row) return null;
   const links = await linksOf(tx, ownerId, vehicleId, [row.attachmentId]);
-  return { ...row, linkCount: links.get(row.attachmentId)?.length ?? 0 };
+  return {
+    ...row,
+    source: row.source === "owner" ? "owner" : "cardata_archive",
+    linkCount: links.get(row.attachmentId)?.length ?? 0
+  };
 }
 
 /**
@@ -232,6 +242,46 @@ async function detachImage(
   return { ok: true, deletedStorageKey: image.storageKey };
 }
 
+/**
+ * Links a stored picture as the vehicle image in place of the current one (the caller holds the
+ * factory lock). A replaced file without another link is removed after the commit; the quota counts
+ * without it.
+ */
+async function replaceImage(
+  tx: Transaction,
+  ownerId: string,
+  vehicleId: string,
+  current: { attachmentId: string; storageKey: string } | null,
+  next: { attachment: NewAttachment; source: VehicleImageSource; quotaBytes: number }
+): Promise<{ ok: true; removedStorageKeys: string[] } | Failure> {
+  await lockOwnerAttachments(tx, ownerId);
+  const removedStorageKeys: string[] = [];
+  if (current) {
+    const detached = await detachImage(tx, ownerId, vehicleId, current, true);
+    if (!detached.ok) return detached;
+    if (detached.deletedStorageKey) removedStorageKeys.push(detached.deletedStorageKey);
+  }
+  const decision = quotaDecision(
+    await usedBytes(tx, ownerId),
+    next.attachment.byteSize,
+    next.quotaBytes
+  );
+  if (!decision.ok) return fail("quota_exceeded");
+  const [row] = await tx
+    .insert(attachments)
+    .values({ ownerId, vehicleId, ...next.attachment })
+    .returning({ id: attachments.id });
+  if (!row) throw new Error("Vehicle image insert did not return a row.");
+  await tx.insert(factoryAttachments).values({
+    ownerId,
+    vehicleId,
+    attachmentId: row.id,
+    role: "vehicle_image",
+    imageSource: next.source
+  });
+  return { ok: true, removedStorageKeys };
+}
+
 function importSummary(plan: ImportPlan): string {
   const counts = importPlanCounts(plan);
   const image =
@@ -241,7 +291,9 @@ function importSummary(plan: ImportPlan): string {
         ? "image replaced"
         : counts.image === "unchanged"
           ? "image unchanged"
-          : "no image in the archive";
+          : counts.image === "kept_own"
+            ? "own picture kept"
+            : "no image in the archive";
   return `Owner imported a BMW CarData archive: ${plural(counts.factsSet, "fact")} set, ${counts.factsChanged} changed, ${counts.factsKept} kept as entered; ${plural(counts.optionsAdded, "option")} added, ${counts.optionsRemoved} removed; ${image}.`;
 }
 
@@ -288,7 +340,12 @@ export class FactoryRepository implements FactoryRepositoryPort {
         facts,
         options,
         image: image
-          ? { attachmentId: image.attachmentId, sha256: image.sha256, linkCount: image.linkCount }
+          ? {
+              attachmentId: image.attachmentId,
+              sha256: image.sha256,
+              linkCount: image.linkCount,
+              source: image.source
+            }
           : null
       };
     });
@@ -361,30 +418,16 @@ export class FactoryRepository implements FactoryRepositoryPort {
             )
           );
 
-      const removedStorageKeys: string[] = [];
+      let removedStorageKeys: string[] = [];
       let imageAttached = false;
       if (input.image && (plan.image === "new" || plan.image === "replaced")) {
-        await lockOwnerAttachments(tx, ownerId);
-        if (image) {
-          // The replaced image's file is deleted after the commit when it has no other link.
-          const detached = await detachImage(tx, ownerId, vehicleId, image, true);
-          if (!detached.ok) return detached;
-          if (detached.deletedStorageKey) removedStorageKeys.push(detached.deletedStorageKey);
-        }
-        const decision = quotaDecision(
-          await usedBytes(tx, ownerId),
-          input.image.attachment.byteSize,
-          input.quotaBytes
-        );
-        if (!decision.ok) return fail("quota_exceeded");
-        const [row] = await tx
-          .insert(attachments)
-          .values({ ownerId, vehicleId, ...input.image.attachment })
-          .returning({ id: attachments.id });
-        if (!row) throw new Error("Vehicle image insert did not return a row.");
-        await tx
-          .insert(factoryAttachments)
-          .values({ ownerId, vehicleId, attachmentId: row.id, role: "vehicle_image" });
+        const replaced = await replaceImage(tx, ownerId, vehicleId, image, {
+          attachment: input.image.attachment,
+          source: "cardata_archive",
+          quotaBytes: input.quotaBytes
+        });
+        if (!replaced.ok) return replaced;
+        removedStorageKeys = replaced.removedStorageKeys;
         imageAttached = true;
       }
       await audit(tx, {
@@ -500,6 +543,43 @@ export class FactoryRepository implements FactoryRepositoryPort {
     });
   }
 
+  async addOptions(
+    ownerId: string,
+    vehicleId: string,
+    inputs: OptionInput[]
+  ): Promise<FactoryResult<OptionsAdded<FactoryOptionRecord>>> {
+    return this.inTransaction(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId))) return fail("not_found");
+      await lockFactory(tx, ownerId, vehicleId);
+      // Read under the lock: another tab or an import may have added some meanwhile.
+      const existing = new Set(
+        (await readOptions(tx, ownerId, vehicleId)).map((option) => option.code)
+      );
+      const missing = inputs.filter((input) => !existing.has(input.code));
+      const skipped = inputs.length - missing.length;
+      if (missing.length === 0) return { ok: true, value: { added: [], skipped } };
+      const rows = await tx
+        .insert(factoryOptions)
+        .values(
+          missing.map((input) => ({
+            ownerId,
+            vehicleId,
+            code: input.code,
+            nameOverride: input.name,
+            source: input.source
+          }))
+        )
+        .returning();
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: "factory.options_added",
+        summary: `Owner added ${plural(rows.length, "option code")} from a list; ${skipped} already listed.`
+      });
+      return { ok: true, value: { added: rows.map(toOption), skipped } };
+    });
+  }
+
   async renameOption(
     ownerId: string,
     vehicleId: string,
@@ -557,6 +637,41 @@ export class FactoryRepository implements FactoryRepositoryPort {
         summary: `Owner removed an option code (${row.source === "cardata_archive" ? "from the CarData archive" : row.source === "air_report" ? "BMW AIR report" : "own entry"}).`
       });
       return { ok: true, value: true };
+    });
+  }
+
+  async setOwnImage(
+    ownerId: string,
+    vehicleId: string,
+    input: OwnImageInput
+  ): Promise<FactoryResult<OwnImageOutcome>> {
+    return this.inTransaction<OwnImageOutcome>(ownerId, async (tx) => {
+      if (!(await lockActiveVehicle(tx, ownerId, vehicleId))) return fail("not_found");
+      await lockFactory(tx, ownerId, vehicleId);
+      const image = await readImage(tx, ownerId, vehicleId);
+      if (image?.source === "owner" && image.sha256 === input.attachment.sha256)
+        return { ok: true, value: { change: "unchanged", removedStorageKeys: [] } };
+      const replaced = await replaceImage(tx, ownerId, vehicleId, image, {
+        attachment: input.attachment,
+        source: "owner",
+        quotaBytes: input.quotaBytes
+      });
+      if (!replaced.ok) return replaced;
+      await audit(tx, {
+        ownerId,
+        vehicleId,
+        action: image ? "factory.image_replaced" : "factory.image_added",
+        summary: image
+          ? "Owner replaced the vehicle image with an own picture."
+          : "Owner added an own picture as the vehicle image."
+      });
+      return {
+        ok: true,
+        value: {
+          change: image ? "replaced" : "added",
+          removedStorageKeys: replaced.removedStorageKeys
+        }
+      };
     });
   }
 

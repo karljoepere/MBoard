@@ -23,12 +23,16 @@ import {
   SYNTHETIC_ARCHIVE_BASIC_VALUES,
   SYNTHETIC_ARCHIVE_VIN,
   SYNTHETIC_EXCLUDED_MARKERS,
+  SYNTHETIC_SVG,
   imageAlphaSamples,
+  imageMetadataPresence,
   imageSize,
   syntheticCarDataArchive,
+  syntheticOwnCarPicture,
   syntheticPdf,
   syntheticPaddedContentBox,
   syntheticPaddedTransparentPng,
+  syntheticPng,
   syntheticTransparentPng
 } from "@mboard/integrations/testing";
 import { SharpUploadProcessor } from "@mboard/integrations/uploads";
@@ -90,6 +94,8 @@ const factsRoute =
   await import("@/app/api/v1/vehicles/[vehicleId]/factory-specification/facts/route");
 const optionsRoute =
   await import("@/app/api/v1/vehicles/[vehicleId]/factory-specification/options/route");
+const optionListRoute =
+  await import("@/app/api/v1/vehicles/[vehicleId]/factory-specification/option-list/route");
 const optionRoute =
   await import("@/app/api/v1/vehicles/[vehicleId]/factory-specification/options/[code]/route");
 const imageRoute =
@@ -158,6 +164,16 @@ function upload(vehicleId: string, mode: string, bytes: Uint8Array, field = "fil
   });
 }
 
+function pictureUpload(vehicleId: string, bytes: Uint8Array, field = "file"): Request {
+  const form = new FormData();
+  form.set(field, new Blob([new Uint8Array(bytes)], { type: "image/png" }), "ABC 123.png");
+  return new Request(`${base(vehicleId)}/image`, {
+    method: "POST",
+    headers: { origin },
+    body: form
+  });
+}
+
 async function body<T = Record<string, unknown>>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
@@ -171,7 +187,7 @@ type SpecData = {
     rawValue: string | null;
   }>;
   options: Array<{ code: string; name: string | null; source: string; group: string }>;
-  image: { attachmentId: string; contentUrl: string } | null;
+  image: { attachmentId: string; contentUrl: string; source: string } | null;
   documents: Array<{ id: string }>;
   hero: {
     title: string;
@@ -426,6 +442,8 @@ describe("factory routes without a session", () => {
       "addOption",
       "renameOption",
       "removeOption",
+      "addOptions",
+      "saveOwnImage",
       "removeImage"
     ].map((name) => vi.spyOn(factory, name as keyof FactorySpecificationService));
     const archive = await syntheticCarDataArchive({ image: null });
@@ -442,7 +460,12 @@ describe("factory routes without a session", () => {
         json("DELETE", `${base(vehicleA)}/options/0712`),
         optionCtx(vehicleA, "0712")
       ),
-      imageRoute.DELETE(json("DELETE", `${base(vehicleA)}/image`), ctx(vehicleA))
+      imageRoute.DELETE(json("DELETE", `${base(vehicleA)}/image`), ctx(vehicleA)),
+      optionListRoute.POST(
+        json("POST", `${base(vehicleA)}/option-list`, { options: [{ code: "0712" }] }),
+        ctx(vehicleA)
+      ),
+      imageRoute.POST(pictureUpload(vehicleA, await syntheticOwnCarPicture()), ctx(vehicleA))
     ]);
     for (const response of responses) {
       expect(response.status).toBe(401);
@@ -857,6 +880,236 @@ describe("manual facts and options", () => {
   });
 });
 
+describe("several option codes at once (M12i)", () => {
+  const auditRows = async (vehicleId: string) =>
+    (
+      await administrative.pool.query<{ safe_summary: string }>(
+        "select safe_summary from audit_records where vehicle_id = $1 and action = 'factory.options_added'",
+        [vehicleId]
+      )
+    ).rows.map((row) => row.safe_summary);
+  const post = (vehicleId: string, payload: unknown) =>
+    optionListRoute.POST(json("POST", `${base(vehicleId)}/option-list`, payload), ctx(vehicleId));
+  const stored = async (vehicleId: string) =>
+    (await spec(A, vehicleId)).options.map(({ code, name, source }) => [code, name, source]).sort();
+
+  it("adds them in one step, skips the ones that exist and does nothing the second time", async () => {
+    const { id } = await garage.create(ownerA, vehicleWrite("Synthetic list", null));
+    await factory.addOption(A, id, { code: "0302", name: "Own alarm name", source: "owner" });
+    const list = {
+      options: [
+        { code: "210" },
+        { code: "0302", name: "Not used" },
+        { code: "zz17", name: "Synthetic pack" },
+        { code: "0210", name: "Twice" }
+      ],
+      source: "air_report"
+    };
+    const first = await post(id, list);
+    expect(first.status).toBe(201);
+    expect((await body<{ meta: unknown }>(first)).meta).toEqual({ added: 2, skipped: 1 });
+    const expected = [
+      ["0210", "Dynamic Stability Control (DSC)", "air_report"],
+      ["0302", "Own alarm name", "owner"],
+      ["ZZ17", "Synthetic pack", "air_report"]
+    ];
+    expect(await stored(id)).toEqual(expected);
+    const again = await post(id, list);
+    expect(again.status).toBe(200);
+    expect(await body(again)).toEqual({ data: [], meta: { added: 0, skipped: 3 } });
+    expect(await stored(id)).toEqual(expected);
+    // One record for the whole list, without a name typed by the owner.
+    expect(await auditRows(id)).toEqual([
+      "Owner added 2 option codes from a list; 1 already listed."
+    ]);
+    // The single form reads three characters in the same way.
+    const single = await optionsRoute.POST(
+      json("POST", `${base(id)}/options`, { code: "520" }),
+      ctx(id)
+    );
+    expect((await body<{ data: { code: string } }>(single)).data.code).toBe("0520");
+  });
+
+  it("saves nothing when one entry is wrong", async () => {
+    const { id } = await garage.create(ownerA, vehicleWrite("Synthetic list errors", null));
+    const cases: Array<[unknown, number, string]> = [
+      [{ options: [{ code: "0520" }, { code: "ZZ18" }] }, 400, "option_name_required"],
+      [{ options: [{ code: "0520" }, { code: "05-2", name: "x" }] }, 400, "invalid_option_code"],
+      [{ options: [] }, 400, "invalid_request"],
+      [
+        { options: Array.from({ length: 101 }, (_, index) => ({ code: `0${100 + index}` })) },
+        400,
+        "invalid_request"
+      ],
+      [{ options: [{ code: "0520" }], source: "cardata_archive" }, 400, "invalid_request"],
+      [{ options: [{ code: "0520", ownerId: ownerB }] }, 400, "invalid_request"]
+    ];
+    for (const [payload, status, code] of cases) {
+      const response = await post(id, payload);
+      expect(response.status).toBe(status);
+      expect(await body(response)).toMatchObject({ error: { code } });
+    }
+    expect(await stored(id)).toEqual([]);
+    expect(await auditRows(id)).toEqual([]);
+  });
+
+  it("adds each code once when the same list is sent twice at the same time", async () => {
+    const { id } = await garage.create(ownerA, vehicleWrite("Synthetic list race", null));
+    const list = { options: [{ code: "0520" }, { code: "0522" }, { code: "0896" }] };
+    const answers = await Promise.all([post(id, list), post(id, list), post(id, list)]);
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 200, 201]);
+    expect(await stored(id)).toHaveLength(3);
+    expect(await auditRows(id)).toHaveLength(1);
+  });
+});
+
+describe("the owner's own picture (M12i)", () => {
+  const send = (vehicleId: string, bytes: Uint8Array, field?: string) =>
+    imageRoute.POST(pictureUpload(vehicleId, bytes, field), ctx(vehicleId));
+  const change = async (response: Response) =>
+    (await body<{ data: { change: string } }>(response)).data.change;
+  const failure = async (response: Response) => [
+    response.status,
+    (await body<{ error: { code: string; message: string } }>(response)).error.code
+  ];
+  const remove = (vehicleId: string) =>
+    imageRoute.DELETE(
+      json("DELETE", `${base(vehicleId)}/image?confirmFileDeletion=true`),
+      ctx(vehicleId)
+    );
+
+  it("stores it trimmed, as WebP and without its metadata, and replaces and removes it", async () => {
+    const { id } = await garage.create(ownerA, vehicleWrite("Synthetic picture", null));
+    const files = await storedFiles();
+    const added = await send(id, await syntheticOwnCarPicture());
+    expect([added.status, await change(added)]).toEqual([201, "added"]);
+    const first = (await spec(A, id)).image;
+    if (!first) throw new Error("Picture expected.");
+    expect(first.source).toBe("owner");
+    const content = await contentRoute.GET(json("GET", `${origin}${first.contentUrl}`), {
+      params: Promise.resolve({ vehicleId: id, attachmentId: first.attachmentId })
+    });
+    expect(content.headers.get("content-type")).toBe("image/webp");
+    const bytes = new Uint8Array(await content.arrayBuffer());
+    expect(await imageMetadataPresence(bytes)).toMatchObject({ exif: false });
+    const size = await imageSize(bytes);
+    expect(size.hasAlpha).toBe(true);
+    // The canvas is 900 × 500; the car on it is smaller.
+    expect(size.width).toBeLessThan(720);
+    expect(size.height).toBeLessThan(300);
+    // Neither the upload's file name nor any size-only trace of it is kept.
+    const [row] = (
+      await administrative.pool.query<{ display_name: string; image_source: string }>(
+        `select a.display_name, f.image_source from attachments a
+           join factory_attachments f on f.attachment_id = a.id where a.id = $1`,
+        [first.attachmentId]
+      )
+    ).rows;
+    expect(row).toEqual({ display_name: "Car picture.webp", image_source: "owner" });
+    expect(await storedFiles()).toBe(files + 1);
+
+    const same = await send(id, await syntheticOwnCarPicture());
+    expect([same.status, await change(same)]).toEqual([200, "unchanged"]);
+    expect((await spec(A, id)).image?.attachmentId).toBe(first.attachmentId);
+    expect(await storedFiles()).toBe(files + 1);
+
+    const oldKey = await storageKeyOf(first.attachmentId);
+    const other = await send(id, await syntheticOwnCarPicture("webp", "#2a6bb8"));
+    expect([other.status, await change(other)]).toEqual([201, "replaced"]);
+    expect(await storage.exists(oldKey)).toBe(false);
+    expect(await storedFiles()).toBe(files + 1);
+
+    expect((await remove(id)).status).toBe(200);
+    expect((await spec(A, id)).image).toBeNull();
+    expect(await storedFiles()).toBe(files);
+  });
+
+  it("refuses what isn't a transparent PNG or WebP, and leaves nothing behind", async () => {
+    const { id } = await garage.create(ownerA, vehicleWrite("Synthetic refusals", null));
+    const files = await storedFiles();
+    const opaque = await send(id, await syntheticPng(300, 200));
+    expect(opaque.status).toBe(422);
+    expect(await body(opaque)).toMatchObject({
+      error: {
+        code: "picture_not_transparent",
+        message: "This picture has no transparent background, so it can't be used here."
+      }
+    });
+    expect(await failure(await send(id, syntheticPdf("x")))).toEqual([415, "picture_type"]);
+    expect(await failure(await send(id, SYNTHETIC_SVG))).toEqual([415, "picture_type"]);
+    const broken = (await syntheticOwnCarPicture()).slice(0, 60);
+    expect(await failure(await send(id, broken))).toEqual([415, "picture_unreadable"]);
+    expect(await failure(await send(id, new Uint8Array(20 * 1024 * 1024 + 1)))).toEqual([
+      413,
+      "picture_too_large"
+    ]);
+    expect((await send(id, await syntheticOwnCarPicture(), "picture")).status).toBe(400);
+    expect((await spec(A, id)).image).toBeNull();
+    expect(await storedFiles()).toBe(files);
+  });
+
+  it("counts in the storage quota and gives the file back when it doesn't fit", async () => {
+    const { id } = await garage.create(ownerA, vehicleWrite("Synthetic quota", null));
+    const files = await storedFiles();
+    const small = new FactorySpecificationService(
+      garage,
+      new FactoryRepository(runtime.db),
+      new CarDataArchiveParser(),
+      new SharpUploadProcessor(),
+      storage,
+      { quotaBytes: 100, log: vi.fn() }
+    );
+    live.factory = small as unknown as typeof live.factory;
+    try {
+      expect(await failure(await send(id, await syntheticOwnCarPicture()))).toEqual([
+        409,
+        "quota_exceeded"
+      ]);
+    } finally {
+      live.factory = factory as unknown as typeof live.factory;
+    }
+    expect(await storedFiles()).toBe(files);
+  });
+
+  it("is kept by an archive import; removed, the import brings BMW's", async () => {
+    session.currentPrincipal.mockResolvedValue(A);
+    const archive = await syntheticCarDataArchive();
+    const plan = async (mode: string) =>
+      (
+        await body<{ data: { plan: { image: string } } }>(
+          await importRoute.POST(upload(vehicleA, mode, archive), ctx(vehicleA))
+        )
+      ).data.plan.image;
+    // BMW's picture first, replaced by the owner's.
+    expect(await plan("apply")).toBe("new");
+    expect((await spec(A, vehicleA)).image?.source).toBe("cardata_archive");
+    expect(await change(await send(vehicleA, await syntheticOwnCarPicture()))).toBe("replaced");
+    const own = (await spec(A, vehicleA)).image;
+    const files = await storedFiles();
+    expect([await plan("preview"), await plan("apply")]).toEqual(["kept_own", "kept_own"]);
+    expect((await spec(A, vehicleA)).image).toEqual(own);
+    expect(await storedFiles()).toBe(files);
+    expect((await remove(vehicleA)).status).toBe(200);
+    expect(await plan("apply")).toBe("new");
+    expect((await spec(A, vehicleA)).image?.source).toBe("cardata_archive");
+    expect((await remove(vehicleA)).status).toBe(200);
+  });
+
+  it("reads a picture without a source as the archive's (a version before M12i saved it)", async () => {
+    session.currentPrincipal.mockResolvedValue(A);
+    await importRoute.POST(
+      upload(vehicleA, "apply", await syntheticCarDataArchive()),
+      ctx(vehicleA)
+    );
+    await administrative.pool.query(
+      "update factory_attachments set image_source = null where vehicle_id = $1",
+      [vehicleA]
+    );
+    expect((await spec(A, vehicleA)).image?.source).toBe("cardata_archive");
+    expect((await remove(vehicleA)).status).toBe(200);
+  });
+});
+
 describe("documents on the factory specification", () => {
   it("attaches PDFs and images to the factory_specification target", async () => {
     const pdf = await attachments.upload(A, vehicleA, {
@@ -915,6 +1168,11 @@ describe("cross-tenant access", () => {
         json("DELETE", `${base(vehicleA)}/image?confirmFileDeletion=true`),
         ctx(vehicleA)
       ),
+      optionListRoute.POST(
+        json("POST", `${base(vehicleA)}/option-list`, { options: [{ code: "0322" }] }),
+        ctx(vehicleA)
+      ),
+      imageRoute.POST(pictureUpload(vehicleA, await syntheticOwnCarPicture()), ctx(vehicleA)),
       contentRoute.GET(json("GET", `${origin}${own.image.contentUrl}`), {
         params: Promise.resolve({ vehicleId: vehicleA, attachmentId: own.image.attachmentId })
       }),
